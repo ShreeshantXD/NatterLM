@@ -70,12 +70,12 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
                 while (true) {
                     val line = reader.readLine() ?: break
                     if (line.isBlank()) continue
-                    val chunk = JSONObject(line)
-                        .optJSONObject("message")
-                        ?.optString("content")
-                        .orEmpty()
+                    val event = JSONObject(line)
+                    val serverError = event.optString("error")
+                    if (serverError.isNotBlank()) throw java.io.IOException(serverError)
+                    val chunk = event.optJSONObject("message")?.optString("content").orEmpty()
                     if (chunk.isNotEmpty()) onToken(chunk)
-                    if (JSONObject(line).optBoolean("done")) break
+                    if (event.optBoolean("done")) break
                 }
             }
         } finally {
