@@ -111,7 +111,7 @@ private fun NatterScreen() {
     var models by remember { mutableStateOf(emptyList<String>()) }
     var backend by remember { mutableStateOf<InferenceBackend?>(null) }
     var selectedModel by rememberSaveable { mutableStateOf("") }
-    var connected by rememberSaveable { mutableStateOf(false) }
+    var connected by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var generating by remember { mutableStateOf(false) }
     var generationJob by remember { mutableStateOf<Job?>(null) }

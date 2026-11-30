@@ -106,7 +106,7 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
     }
 
     private fun isLocalHost(host: String): Boolean {
-        if (host.endsWith(".local") || host.endsWith(".localhost")) return true
+        if (host.endsWith(".local")) return true
         val octets = host.split('.')
         if (octets.size != 4) return false
         val address = octets.map { it.toIntOrNull()?.takeIf { value -> value in 0..255 } ?: return false }
