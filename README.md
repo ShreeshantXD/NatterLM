@@ -12,6 +12,10 @@ The current milestone is stage 1: enter a laptop's private-network address, load
 
 Chats need local Wi-Fi between the phone and laptop, but do not need internet. The laptop must be on and running Ollama.
 
+## Android local-network permission
+
+The app currently targets Android SDK 36, where `INTERNET` permits local-network connections. Before raising `targetSdk` to 37 or higher, add Android 17's `ACCESS_LOCAL_NETWORK` runtime permission and explain why Natter needs LAN access before requesting it. See the [Android local network permission guide](https://developer.android.com/privacy-and-security/local-network-permission).
+
 ## Laptop setup
 
 1. Install Ollama and make sure at least one model is available on the laptop. For a fully offline setup, transfer the Ollama installer and a GGUF model file to the laptop using USB or another local method.
