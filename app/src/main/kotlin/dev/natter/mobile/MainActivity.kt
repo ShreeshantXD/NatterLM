@@ -31,6 +31,7 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -65,6 +66,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -112,6 +114,8 @@ private fun NatterScreen() {
     var connected by rememberSaveable { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
     var generating by remember { mutableStateOf(false) }
+    var generationJob by remember { mutableStateOf<Job?>(null) }
+    var activeGenerationId by remember { mutableStateOf(0) }
     var messageText by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(true) }
@@ -119,6 +123,16 @@ private fun NatterScreen() {
 
     LaunchedEffect(messages.size, messages.lastOrNull()?.content) {
         if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
+
+    fun stopGeneration() {
+        activeGenerationId += 1
+        generationJob?.cancel()
+        generationJob = null
+        generating = false
+        if (messages.lastOrNull()?.let { it.role == "assistant" && it.content.isBlank() } == true) {
+            messages.removeAt(messages.lastIndex)
+        }
     }
 
     fun connect() {
@@ -158,23 +172,34 @@ private fun NatterScreen() {
         generating = true
         error = null
         val turns = messages.dropLast(1).map { ChatTurn(it.role, it.content) }
-        scope.launch {
+        val requestId = activeGenerationId + 1
+        activeGenerationId = requestId
+        generationJob = scope.launch {
             try {
                 backend?.streamChat(selectedModel, turns) { token ->
                     withContext(Dispatchers.Main.immediate) {
-                        val last = messages.lastIndex
-                        messages[last] = messages[last].copy(content = messages[last].content + token)
+                        if (requestId == activeGenerationId && connected && messages.isNotEmpty()) {
+                            val last = messages.lastIndex
+                            if (messages[last].role == "assistant") {
+                                messages[last] = messages[last].copy(content = messages[last].content + token)
+                            }
+                        }
                     }
                 }
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {
-                error = exception.message ?: "The reply stopped unexpectedly."
-                if (messages.lastOrNull()?.let { it.role == "assistant" && it.content.isBlank() } == true) {
-                    messages.removeAt(messages.lastIndex)
+                if (requestId == activeGenerationId) {
+                    error = exception.message ?: "The reply stopped unexpectedly."
+                    if (messages.lastOrNull()?.let { it.role == "assistant" && it.content.isBlank() } == true) {
+                        messages.removeAt(messages.lastIndex)
+                    }
                 }
             } finally {
-                generating = false
+                if (requestId == activeGenerationId) {
+                    generating = false
+                    generationJob = null
+                }
             }
         }
     }
@@ -192,9 +217,10 @@ private fun NatterScreen() {
                 models = models,
                 modelMenu = modelMenu,
                 onModelMenu = { modelMenu = it },
-                onSelectModel = { selectedModel = it; modelMenu = false; messages.clear() },
+                onSelectModel = { stopGeneration(); selectedModel = it; modelMenu = false; messages.clear() },
                 onSettings = { showSettings = !showSettings },
                 onDisconnect = {
+                    stopGeneration()
                     connected = false
                     models = emptyList()
                     backend = null
@@ -230,9 +256,10 @@ private fun NatterScreen() {
                 }
                 Composer(
                     value = messageText,
-                    enabled = !generating,
+                    generating = generating,
                     onValueChange = { messageText = it },
                     onSend = ::sendMessage,
+                    onStop = ::stopGeneration,
                 )
             } else if (!connected) {
                 EmptyConversation(model = "", modifier = Modifier.weight(1f))
@@ -387,7 +414,13 @@ private fun MessageBubble(message: Message) {
 }
 
 @Composable
-private fun Composer(value: String, enabled: Boolean, onValueChange: (String) -> Unit, onSend: () -> Unit) {
+private fun Composer(
+    value: String,
+    generating: Boolean,
+    onValueChange: (String) -> Unit,
+    onSend: () -> Unit,
+    onStop: () -> Unit,
+) {
     Row(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
         verticalAlignment = Alignment.Bottom,
@@ -398,18 +431,23 @@ private fun Composer(value: String, enabled: Boolean, onValueChange: (String) ->
             modifier = Modifier.weight(1f),
             placeholder = { Text("Message your model…", color = Muted) },
             maxLines = 5,
-            enabled = enabled,
+            enabled = !generating,
             keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
             keyboardActions = KeyboardActions(onSend = { onSend() }),
             shape = RoundedCornerShape(22.dp),
         )
         Spacer(Modifier.width(8.dp))
+        val canSend = !generating && value.isNotBlank()
         IconButton(
-            onClick = onSend,
-            enabled = enabled && value.isNotBlank(),
-            modifier = Modifier.size(52.dp).clip(CircleShape).background(if (enabled && value.isNotBlank()) Mint else SoftPanel),
+            onClick = if (generating) onStop else onSend,
+            enabled = generating || canSend,
+            modifier = Modifier.size(52.dp).clip(CircleShape).background(if (generating || canSend) Mint else SoftPanel),
         ) {
-            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message", tint = if (enabled && value.isNotBlank()) Ink else Muted)
+            if (generating) {
+                Icon(Icons.Default.Stop, contentDescription = "Stop reply", tint = Ink)
+            } else {
+                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message", tint = if (canSend) Ink else Muted)
+            }
         }
     }
 }
