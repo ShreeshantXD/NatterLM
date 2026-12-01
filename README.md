@@ -18,14 +18,87 @@ Chats need local Wi-Fi between the phone and laptop, but do not need internet. T
 
 The app currently targets Android SDK 36, where `INTERNET` permits local-network connections. Before raising `targetSdk` to 37 or higher, add Android 17's `ACCESS_LOCAL_NETWORK` runtime permission and explain why Natter needs LAN access before requesting it. See the [Android local network permission guide](https://developer.android.com/privacy-and-security/local-network-permission).
 
-## Laptop setup
+## Set up Ollama for Natter
 
-1. Install Ollama and make sure at least one model is available on the laptop. For a fully offline setup, transfer the Ollama installer and a GGUF model file to the laptop using USB or another local method.
-2. Configure Ollama to listen on the laptop's LAN interface at port `11434` (for example, `OLLAMA_HOST=0.0.0.0:11434`).
-3. Keep the firewall limited to your trusted private network. The local Ollama API has no authentication by default; do not expose it to the public internet.
-4. Find the laptop's private Wi-Fi IP address and enter `http://<address>:11434` in Natter.
+Natter connects directly from the phone to Ollama on your laptop over the same Wi-Fi network. Ollama normally listens only on the laptop itself (`127.0.0.1:11434`), so the phone cannot reach it until Ollama is configured to listen on the network. Natter's **Find Ollama on this Wi-Fi** action scans the phone's current Wi-Fi subnet for Ollama on port `11434`; you can also enter the laptop's Wi-Fi address yourself. The [discovery code](app/src/main/kotlin/dev/natter/mobile/OllamaDiscovery.kt) checks Ollama's `/api/tags` endpoint, while chats stream directly through `/api/chat`.
 
-To import a transferred GGUF file into Ollama, create a `Modelfile` beside it containing `FROM ./model.gguf`, then run `ollama create offline-model -f Modelfile`. This uses a local model file rather than a cloud model download. See Ollama's [GGUF import guide](https://ollama.com/blog/improved-performance-and-model-support-with-gguf).
+### Windows quick setup
+
+1. Install Ollama on the laptop and make sure it has at least one local model:
+
+   ```powershell
+   ollama list
+   ```
+
+2. From the NatterLM repository folder, open **PowerShell as Administrator**. Allow scripts for this PowerShell window only, then run the helper:
+
+   ```powershell
+   Set-ExecutionPolicy -Scope Process -ExecutionPolicy Bypass -Force
+   .\scripts\setup-ollama-wifi.ps1
+   ```
+
+   The helper sets the current Windows user's `OLLAMA_HOST` to `0.0.0.0:11434` and adds a Windows Firewall rule for TCP port `11434` from the local subnet on the **Private** network profile only. It does not change your router or start Ollama for you.
+
+3. If your home Wi-Fi is marked **Public**, change it to **Private only if you trust that network**: Windows **Settings → Network & Internet → Wi-Fi → your connected network → Network profile type → Private**. Do not mark public, guest, school, or café Wi-Fi as Private just to make Natter connect.
+
+4. Quit Ollama from its system-tray menu, then reopen Ollama from the Start menu so it reads the new environment variable. This restart is required after changing Ollama's environment.
+
+5. Find the laptop's Wi-Fi IPv4 address with:
+
+   ```powershell
+   ipconfig
+   ```
+
+   Look under the connected **Wireless LAN adapter Wi-Fi** for an address such as `192.168.1.45`. Do not enter `localhost` or `0.0.0.0` in Natter; those are not the laptop's phone-reachable address.
+
+6. Open Natter on the phone and tap **Find Ollama on this Wi-Fi**. If it finds more than one server, choose the laptop. If discovery cannot find it or says the Wi-Fi network is too large to scan, enter `http://192.168.1.45:11434` using the laptop's actual Wi-Fi IPv4 address, then tap **Test connection**.
+
+You can check Ollama locally on the laptop before opening Natter:
+
+```powershell
+Invoke-RestMethod http://localhost:11434/api/tags | Select-Object -ExpandProperty models | Select-Object name
+Get-NetTCPConnection -LocalPort 11434 -State Listen | Select-Object LocalAddress, LocalPort
+```
+
+The listener should include `0.0.0.0` or `::` after the restart. If Natter still cannot connect, confirm both devices are on the same non-guest Wi-Fi, the Wi-Fi allows devices to talk to each other, the Windows network is trusted and marked Private, and Ollama has been restarted. No router port-forwarding is needed.
+
+To undo the helper's configuration, run this from an Administrator PowerShell in the repository:
+
+```powershell
+.\scripts\setup-ollama-wifi.ps1 -Remove
+```
+
+Then quit and reopen Ollama. The helper removes its own firewall rule and clears `OLLAMA_HOST` only if it still has the value the helper set.
+
+### macOS and Linux
+
+For the Ollama macOS app, set the server address and restart the app:
+
+```sh
+launchctl setenv OLLAMA_HOST "0.0.0.0:11434"
+```
+
+For Ollama installed as a Linux systemd service, run `sudo systemctl edit ollama.service`, add the following under `[Service]`, then reload and restart it:
+
+```ini
+[Service]
+Environment="OLLAMA_HOST=0.0.0.0:11434"
+```
+
+```sh
+sudo systemctl daemon-reload
+sudo systemctl restart ollama
+```
+
+On either platform, allow inbound TCP `11434` only from your trusted local network in the machine's firewall. The Windows helper above does not configure macOS or Linux firewalls.
+
+### Privacy and offline use
+
+The local Ollama API does not require authentication. `OLLAMA_HOST=0.0.0.0:11434` makes the server listen on network interfaces, so keep the firewall scoped to your trusted local subnet, avoid guest or untrusted Wi-Fi, and never expose port `11434` to the public internet. Natter does not need an `OLLAMA_ORIGINS` change because it is a native Android app, not a browser page.
+
+Chats between the phone and laptop do not need internet. The laptop must stay awake with Ollama running, and the model must already be installed. If you need a fully offline laptop setup, transfer the Ollama installer and a GGUF model file by USB or another local method. To import a transferred GGUF file, create a `Modelfile` beside it containing `FROM ./model.gguf`, then run `ollama create offline-model -f Modelfile`. See Ollama's [GGUF import guide](https://ollama.com/blog/improved-performance-and-model-support-with-gguf).
+
+For the platform-specific Ollama setting, see the official [Ollama server configuration guide](https://github.com/ollama/ollama/blob/main/docs/faq.mdx). The Windows helper uses a Private-profile, local-subnet firewall rule; see Microsoft's [`New-NetFirewallRule` documentation](https://learn.microsoft.com/powershell/module/netsecurity/new-netfirewallrule).
 
 ## Build
 
