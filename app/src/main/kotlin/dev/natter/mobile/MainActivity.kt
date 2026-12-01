@@ -147,6 +147,7 @@ private fun NatterScreen(replyViewModel: ReplyViewModel) {
     var generating by remember { mutableStateOf(false) }
     var messageText by rememberSaveable { mutableStateOf("") }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var regeneratingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editDraft by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(true) }
@@ -418,12 +419,13 @@ private fun NatterScreen(replyViewModel: ReplyViewModel) {
     }
 
     fun regenerateReply(messageId: String) {
-        if (generating || !connected || messages.lastOrNull()?.id != messageId) return
+        if (generating || !connected) return
         val chatId = conversationId ?: return
         val index = messages.indexOfFirst { it.id == messageId }
         if (index < 0 || messages[index].role != "assistant") return
         val model = selectedModel.ifBlank { messages[index].model.orEmpty() }
         if (model.isBlank()) return
+        while (messages.lastIndex > index) messages.removeAt(messages.lastIndex)
         val assistant = messages[index].copy(content = "", status = MessageStatus.WAITING, error = null, model = model)
         messages[index] = assistant
         contextUsage = null
@@ -516,10 +518,12 @@ private fun NatterScreen(replyViewModel: ReplyViewModel) {
                                 MessageBubble(
                                     message = message,
                                     generating = generating,
-                                    isLatestAssistant = index == messages.lastIndex && message.role == "assistant",
                                     onCopy = { copyText("Natter message", message.content) },
                                     onCopyCode = { code -> copyText("Natter code", code) },
-                                    onRetry = { regenerateReply(message.id) },
+                                    onRetry = {
+                                        if (index < messages.lastIndex) regeneratingMessage = message
+                                        else regenerateReply(message.id)
+                                    },
                                     onEdit = {
                                         editingMessage = message
                                         editDraft = message.content
@@ -589,6 +593,17 @@ private fun NatterScreen(replyViewModel: ReplyViewModel) {
                     ) { Text("Edit and resend") }
                 },
                 dismissButton = { TextButton(onClick = { editingMessage = null }) { Text("Cancel") } },
+            )
+        }
+        regeneratingMessage?.let { message ->
+            AlertDialog(
+                onDismissRequest = { regeneratingMessage = null },
+                title = { Text("Regenerate this response?") },
+                text = { Text("This replaces the answer and removes every later message in this chat.") },
+                confirmButton = {
+                    TextButton(onClick = { regenerateReply(message.id); regeneratingMessage = null }) { Text("Regenerate") }
+                },
+                dismissButton = { TextButton(onClick = { regeneratingMessage = null }) { Text("Cancel") } },
             )
         }
     }
@@ -757,7 +772,6 @@ private fun EmptyConversation(model: String, modifier: Modifier = Modifier) {
 private fun MessageBubble(
     message: ChatMessage,
     generating: Boolean,
-    isLatestAssistant: Boolean,
     onCopy: () -> Unit,
     onCopyCode: (String) -> Unit,
     onRetry: () -> Unit,
@@ -817,7 +831,7 @@ private fun MessageBubble(
                         Icon(Icons.Default.Edit, contentDescription = "Edit and resend message", tint = Muted, modifier = Modifier.size(18.dp))
                     }
                 }
-                if (!isUser && isLatestAssistant && !generating && message.status in setOf(MessageStatus.COMPLETE, MessageStatus.STOPPED, MessageStatus.FAILED)) {
+                if (!isUser && !generating && message.status in setOf(MessageStatus.COMPLETE, MessageStatus.STOPPED, MessageStatus.FAILED)) {
                     TextButton(onClick = onRetry, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
                         Icon(Icons.Default.Refresh, contentDescription = null, tint = Muted, modifier = Modifier.size(16.dp))
                         Spacer(Modifier.width(4.dp))
