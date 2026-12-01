@@ -2031,13 +2031,17 @@ private fun Composer(
                         }
                     }
                     Surface(
-                        modifier = Modifier.clip(CircleShape).clickable(enabled = modelAvailable, onClick = onOpenModelPicker),
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .clip(CircleShape)
+                            .clickable(enabled = modelAvailable, onClick = onOpenModelPicker),
                         shape = CircleShape,
                         color = SoftPanel,
                     ) {
                         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 model.ifBlank { "Choose model" }.substringAfterLast("/"),
+                                modifier = Modifier.weight(1f, fill = false),
                                 color = if (modelAvailable) MaterialTheme.colorScheme.onSurface else Muted,
                                 style = MaterialTheme.typography.labelLarge,
                                 maxLines = 1,
