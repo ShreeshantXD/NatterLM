@@ -59,7 +59,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.History
+import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
@@ -77,12 +77,17 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.ModalDrawerSheet
+import androidx.compose.material3.ModalNavigationDrawer
+import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -122,7 +127,7 @@ private val Mint = Color(0xFFA6E8C4)
 private val Warning = Color(0xFFF2CB7E)
 
 private data class NatterUiPreferences(
-    val appearance: String = "Dark",
+    val appearance: String = "System",
     val accent: String = "Mint",
     val textSize: String = "Default",
     val spacing: String = "Comfortable",
@@ -189,7 +194,7 @@ class MainActivity : ComponentActivity() {
             var uiPreferences by remember {
                 mutableStateOf(
                     NatterUiPreferences(
-                        appearance = uiPreferencesStore.getString("appearance", "Dark") ?: "Dark",
+                        appearance = uiPreferencesStore.getString("appearance", "System") ?: "System",
                         accent = uiPreferencesStore.getString("accent", "Mint") ?: "Mint",
                         textSize = uiPreferencesStore.getString("textSize", "Default") ?: "Default",
                         spacing = uiPreferencesStore.getString("spacing", "Comfortable") ?: "Comfortable",
@@ -253,6 +258,7 @@ private fun NatterScreen(
     val scope = rememberCoroutineScope()
     val messages = remember { mutableStateListOf<ChatMessage>() }
     val listState = rememberLazyListState()
+    val drawerState = rememberDrawerState(DrawerValue.Closed)
     val retainedReply by replyViewModel.reply.collectAsState()
     var followLatest by remember { mutableStateOf(true) }
 
@@ -261,7 +267,6 @@ private fun NatterScreen(
     var conversationId by rememberSaveable { mutableStateOf<String?>(null) }
     var conversationTitle by rememberSaveable { mutableStateOf("") }
     var conversationUpdatedAt by rememberSaveable { mutableStateOf(0L) }
-    var showChatHistory by remember { mutableStateOf(false) }
     var showAppearance by remember { mutableStateOf(false) }
     var chatActionMenu by remember { mutableStateOf(false) }
     var contextUsage by remember { mutableStateOf<ContextUsage?>(null) }
@@ -381,7 +386,6 @@ private fun NatterScreen(
         contextUsage = null
         messages.clear()
         error = null
-        showChatHistory = false
     }
 
     fun openChat(conversation: LocalConversation) {
@@ -408,7 +412,6 @@ private fun NatterScreen(
         messages.addAll(restoredMessages)
         followLatest = true
         showSettings = false
-        showChatHistory = false
         error = null
     }
 
@@ -599,6 +602,28 @@ private fun NatterScreen(
         clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
     }
 
+    ModalNavigationDrawer(
+        drawerState = drawerState,
+        drawerContent = {
+            ModalDrawerSheet {
+                ChatDrawer(
+                    conversations = conversations,
+                    selectedId = conversationId,
+                    connected = connected,
+                    onNewChat = { startNewChat(); scope.launch { drawerState.close() } },
+                    onOpenChat = { chat -> openChat(chat); scope.launch { drawerState.close() } },
+                    onRenameChat = ::renameChat,
+                    onDeleteChat = ::deleteChat,
+                    onAppearance = { scope.launch { drawerState.close() }; showAppearance = true },
+                    onConnectionSettings = { scope.launch { drawerState.close() }; showSettings = true },
+                    onDisconnect = {
+                        stopGeneration(); connected = false; models = emptyList(); backend = null; showSettings = true
+                        scope.launch { drawerState.close() }
+                    },
+                )
+            }
+        },
+    ) {
     Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
         Column(
             modifier = Modifier
@@ -617,8 +642,8 @@ private fun NatterScreen(
                 onSelectModel = { stopGeneration(); selectedModel = it; preferences.edit().putString("model", it).apply(); contextUsage = null; modelMenu = false },
                 chatActionMenu = chatActionMenu,
                 onChatActionMenu = { chatActionMenu = it },
-                onOpenChats = { chatActionMenu = false; showChatHistory = true },
-                onNewChat = { chatActionMenu = false; startNewChat() },
+                onOpenChats = { chatActionMenu = false; scope.launch { drawerState.open() } },
+                onNewChat = { chatActionMenu = false; startNewChat(); scope.launch { drawerState.close() } },
                 onAppearance = { chatActionMenu = false; showAppearance = true },
                 onSettings = { showSettings = !showSettings },
                 onDisconnect = {
@@ -715,17 +740,6 @@ private fun NatterScreen(
                 }
             }
         }
-        if (showChatHistory) {
-            ChatHistorySheet(
-                conversations = conversations,
-                selectedId = conversationId,
-                onDismiss = { showChatHistory = false },
-                onNewChat = ::startNewChat,
-                onOpenChat = ::openChat,
-                onRenameChat = ::renameChat,
-                onDeleteChat = ::deleteChat,
-            )
-        }
         if (showAppearance) {
             AppearanceSheet(
                 preferences = uiPreferences,
@@ -774,6 +788,7 @@ private fun NatterScreen(
             )
         }
     }
+    }
 }
 
 @Composable
@@ -804,7 +819,7 @@ private fun TopBar(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         IconButton(onClick = onOpenChats, modifier = Modifier.size(44.dp)) {
-            Icon(Icons.Default.History, contentDescription = "Chat history", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            Icon(Icons.Default.Menu, contentDescription = "Open chat sidebar", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
             if (connected) {
@@ -1331,6 +1346,94 @@ private fun ChatHistorySheet(
                 TextButton(onClick = { onDeleteChat(chat.id); deletingChat = null }) { Text("Delete") }
             },
             dismissButton = { TextButton(onClick = { deletingChat = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun ChatDrawer(
+    conversations: List<LocalConversation>,
+    selectedId: String?,
+    connected: Boolean,
+    onNewChat: () -> Unit,
+    onOpenChat: (LocalConversation) -> Unit,
+    onRenameChat: (String, String) -> Unit,
+    onDeleteChat: (String) -> Unit,
+    onAppearance: () -> Unit,
+    onConnectionSettings: () -> Unit,
+    onDisconnect: () -> Unit,
+) {
+    var renameTarget by remember { mutableStateOf<LocalConversation?>(null) }
+    var deleteTarget by remember { mutableStateOf<LocalConversation?>(null) }
+    var draftTitle by rememberSaveable { mutableStateOf("") }
+    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp)) {
+        Text("NatterLM", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp))
+        NavigationDrawerItem(
+            label = { Text("New chat") },
+            selected = false,
+            onClick = onNewChat,
+            icon = { Icon(Icons.Default.Add, contentDescription = null) },
+        )
+        Text("Recent", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp))
+        if (conversations.isEmpty()) {
+            Text("Your chats will appear here.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+        } else {
+            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+                items(conversations, key = { it.id }) { chat ->
+                    var actionsExpanded by remember(chat.id) { mutableStateOf(false) }
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        NavigationDrawerItem(
+                            label = { Text(chat.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+                            selected = chat.id == selectedId,
+                            onClick = { onOpenChat(chat) },
+                            modifier = Modifier.weight(1f),
+                        )
+                        Box {
+                            IconButton(onClick = { actionsExpanded = true }, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.MoreVert, contentDescription = "Actions for ${chat.title}", modifier = Modifier.size(18.dp))
+                            }
+                            DropdownMenu(expanded = actionsExpanded, onDismissRequest = { actionsExpanded = false }) {
+                                DropdownMenuItem(text = { Text("Rename") }, onClick = { actionsExpanded = false; renameTarget = chat; draftTitle = chat.title })
+                                DropdownMenuItem(text = { Text("Delete") }, onClick = { actionsExpanded = false; deleteTarget = chat })
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
+        NavigationDrawerItem(
+            label = { Text("Appearance") },
+            selected = false,
+            onClick = onAppearance,
+            icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+        )
+        NavigationDrawerItem(
+            label = { Text(if (connected) "Connection settings" else "Connect to Ollama") },
+            selected = false,
+            onClick = onConnectionSettings,
+            icon = { Icon(Icons.Default.Wifi, contentDescription = null) },
+        )
+        if (connected) {
+            NavigationDrawerItem(label = { Text("Disconnect") }, selected = false, onClick = onDisconnect)
+        }
+    }
+    renameTarget?.let { chat ->
+        AlertDialog(
+            onDismissRequest = { renameTarget = null },
+            title = { Text("Rename chat") },
+            text = { OutlinedTextField(value = draftTitle, onValueChange = { draftTitle = it }, singleLine = true, label = { Text("Chat name") }) },
+            confirmButton = { TextButton(onClick = { onRenameChat(chat.id, draftTitle); renameTarget = null }) { Text("Save") } },
+            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } },
+        )
+    }
+    deleteTarget?.let { chat ->
+        AlertDialog(
+            onDismissRequest = { deleteTarget = null },
+            title = { Text("Delete chat?") },
+            text = { Text("\"${chat.title}\" will be permanently deleted from this phone.") },
+            confirmButton = { TextButton(onClick = { onDeleteChat(chat.id); deleteTarget = null }) { Text("Delete") } },
+            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } },
         )
     }
 }
