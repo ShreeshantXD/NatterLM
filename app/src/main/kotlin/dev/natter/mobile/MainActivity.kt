@@ -724,7 +724,7 @@ private fun ConnectionPanel(
                 if (connecting) CircularProgressIndicator(Modifier.size(19.dp), strokeWidth = 2.dp, color = Ink)
                 else Icon(if (connected) Icons.Default.Refresh else Icons.Default.Check, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
-                Text(if (connecting) "Checking…" else if (connected) "Refresh models" else "Connect")
+                Text(if (connecting) "Checking…" else if (connected) "Refresh models" else "Test connection")
             }
             TextButton(onClick = onDiscover, enabled = !discovering && !connecting, modifier = Modifier.fillMaxWidth()) {
                 if (discovering) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp, color = Mint)
