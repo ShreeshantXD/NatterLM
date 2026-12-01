@@ -23,6 +23,7 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -81,6 +82,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
+import androidx.compose.material3.lightColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -100,8 +102,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.ImeAction
@@ -110,18 +112,69 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.Density
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val Ink = Color(0xFF0B100E)
-private val Panel = Color(0xFF141B18)
-private val SoftPanel = Color(0xFF1C2621)
-private val Outline = Color(0xFF2A3730)
 private val Mint = Color(0xFFA6E8C4)
-private val Muted = Color(0xFFA5B2AB)
 private val Warning = Color(0xFFF2CB7E)
+
+private data class NatterUiPreferences(
+    val appearance: String = "Dark",
+    val accent: String = "Mint",
+    val textSize: String = "Default",
+    val spacing: String = "Comfortable",
+)
+
+private fun NatterUiPreferences.textScale(): Float = when (textSize) {
+    "Small" -> 0.92f
+    "Large" -> 1.10f
+    else -> 1f
+}
+
+private fun natterColorScheme(isDark: Boolean, accentName: String) = if (isDark) {
+    val accent = when (accentName) {
+        "Blue" -> Color(0xFF91BFFF)
+        "Violet" -> Color(0xFFC7A5FF)
+        else -> Mint
+    }
+    darkColorScheme(
+        primary = accent,
+        onPrimary = Color(0xFF101317),
+        background = Color(0xFF101113),
+        surface = Color(0xFF191A1D),
+        surfaceVariant = Color(0xFF26282C),
+        onSurface = Color(0xFFE9E9EB),
+        onSurfaceVariant = Color(0xFFA9AAAF),
+        secondary = Color(0xFFA9AAAF),
+        outline = Color(0xFF3A3C41),
+        surfaceTint = accent,
+        tertiary = Warning,
+        error = Color(0xFFFF8F83),
+    )
+} else {
+    val accent = when (accentName) {
+        "Blue" -> Color(0xFF225FC0)
+        "Violet" -> Color(0xFF6941A5)
+        else -> Color(0xFF23774E)
+    }
+    lightColorScheme(
+        primary = accent,
+        onPrimary = Color.White,
+        background = Color(0xFFF7F7F8),
+        surface = Color.White,
+        surfaceVariant = Color(0xFFECEDEF),
+        onSurface = Color(0xFF1B1C1F),
+        onSurfaceVariant = Color(0xFF62646A),
+        secondary = Color(0xFF62646A),
+        outline = Color(0xFFD4D6DA),
+        surfaceTint = accent,
+        tertiary = Color(0xFF8B5C00),
+        error = Color(0xFFB3261E),
+    )
+}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -131,29 +184,69 @@ class MainActivity : ComponentActivity() {
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         val replyViewModel = ViewModelProvider(this)[ReplyViewModel::class.java]
+        val uiPreferencesStore = getSharedPreferences("natter_appearance", android.content.Context.MODE_PRIVATE)
         setContent {
-            MaterialTheme(
-                colorScheme = darkColorScheme(
-                    primary = Mint,
-                    onPrimary = Ink,
-                    background = Ink,
-                    surface = Panel,
-                    onSurface = Color(0xFFEAF1ED),
-                    onSurfaceVariant = Muted,
-                    secondary = Muted,
-                    outline = Outline,
-                    surfaceTint = Mint,
-                    error = Color(0xFFFF8F83),
-                ),
+            var uiPreferences by remember {
+                mutableStateOf(
+                    NatterUiPreferences(
+                        appearance = uiPreferencesStore.getString("appearance", "Dark") ?: "Dark",
+                        accent = uiPreferencesStore.getString("accent", "Mint") ?: "Mint",
+                        textSize = uiPreferencesStore.getString("textSize", "Default") ?: "Default",
+                        spacing = uiPreferencesStore.getString("spacing", "Comfortable") ?: "Comfortable",
+                    ),
+                )
+            }
+            val systemDark = isSystemInDarkTheme()
+            val isDark = when (uiPreferences.appearance) {
+                "Light" -> false
+                "System" -> systemDark
+                else -> true
+            }
+            val density = LocalDensity.current
+            LaunchedEffect(isDark) {
+                val style = if (isDark) {
+                    SystemBarStyle.dark(android.graphics.Color.TRANSPARENT)
+                } else {
+                    SystemBarStyle.light(android.graphics.Color.TRANSPARENT, android.graphics.Color.TRANSPARENT)
+                }
+                enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
+            }
+            androidx.compose.runtime.CompositionLocalProvider(
+                LocalDensity provides Density(density.density, density.fontScale * uiPreferences.textScale()),
             ) {
-                NatterScreen(replyViewModel)
+                MaterialTheme(colorScheme = natterColorScheme(isDark, uiPreferences.accent)) {
+                    NatterScreen(
+                        replyViewModel = replyViewModel,
+                        uiPreferences = uiPreferences,
+                        onUiPreferencesChange = { updated ->
+                            uiPreferences = updated
+                            uiPreferencesStore.edit()
+                                .putString("appearance", updated.appearance)
+                                .putString("accent", updated.accent)
+                                .putString("textSize", updated.textSize)
+                                .putString("spacing", updated.spacing)
+                                .apply()
+                        },
+                    )
+                }
             }
         }
     }
 }
 
 @Composable
-private fun NatterScreen(replyViewModel: ReplyViewModel) {
+private fun NatterScreen(
+    replyViewModel: ReplyViewModel,
+    uiPreferences: NatterUiPreferences,
+    onUiPreferencesChange: (NatterUiPreferences) -> Unit,
+) {
+    val Ink = MaterialTheme.colorScheme.background
+    val Panel = MaterialTheme.colorScheme.surface
+    val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
+    val Outline = MaterialTheme.colorScheme.outline
+    val Mint = MaterialTheme.colorScheme.primary
+    val Muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val Warning = MaterialTheme.colorScheme.tertiary
     val context = androidx.compose.ui.platform.LocalContext.current
     val preferences = remember { context.getSharedPreferences("natter", android.content.Context.MODE_PRIVATE) }
     val chatStore = remember { ChatStore(context) }
@@ -169,6 +262,7 @@ private fun NatterScreen(replyViewModel: ReplyViewModel) {
     var conversationTitle by rememberSaveable { mutableStateOf("") }
     var conversationUpdatedAt by rememberSaveable { mutableStateOf(0L) }
     var showChatHistory by remember { mutableStateOf(false) }
+    var showAppearance by remember { mutableStateOf(false) }
     var chatActionMenu by remember { mutableStateOf(false) }
     var contextUsage by remember { mutableStateOf<ContextUsage?>(null) }
     var models by remember { mutableStateOf(emptyList<String>()) }
@@ -509,7 +603,7 @@ private fun NatterScreen(replyViewModel: ReplyViewModel) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
-                .background(Brush.verticalGradient(listOf(Ink, Color(0xFF101713), Ink)))
+                .background(MaterialTheme.colorScheme.background)
                 // safeDrawing already includes the IME. Apply and consume it once so
                 // the composer tracks the keyboard without jumping by a second inset.
                 .windowInsetsPadding(WindowInsets.safeDrawing),
@@ -525,6 +619,7 @@ private fun NatterScreen(replyViewModel: ReplyViewModel) {
                 onChatActionMenu = { chatActionMenu = it },
                 onOpenChats = { chatActionMenu = false; showChatHistory = true },
                 onNewChat = { chatActionMenu = false; startNewChat() },
+                onAppearance = { chatActionMenu = false; showAppearance = true },
                 onSettings = { showSettings = !showSettings },
                 onDisconnect = {
                     stopGeneration()
@@ -576,13 +671,14 @@ private fun NatterScreen(replyViewModel: ReplyViewModel) {
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 state = listState,
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = if (uiPreferences.spacing == "Compact") 12.dp else 18.dp),
+                                verticalArrangement = Arrangement.spacedBy(if (uiPreferences.spacing == "Compact") 8.dp else 14.dp),
                             ) {
                                 itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
                                     MessageBubble(
                                         message = message,
                                         generating = generating,
+                                        compact = uiPreferences.spacing == "Compact",
                                         onCopy = { copyText("Natter message", message.content) },
                                         onCopyCode = { code -> copyText("Natter code", code) },
                                         onRetry = {
@@ -611,6 +707,7 @@ private fun NatterScreen(replyViewModel: ReplyViewModel) {
                         value = messageText,
                         generating = generating,
                         modelAvailable = selectedModel.isNotBlank(),
+                        compact = uiPreferences.spacing == "Compact",
                         onValueChange = { messageText = it },
                         onSend = ::sendMessage,
                         onStop = ::stopGeneration,
@@ -627,6 +724,13 @@ private fun NatterScreen(replyViewModel: ReplyViewModel) {
                 onOpenChat = ::openChat,
                 onRenameChat = ::renameChat,
                 onDeleteChat = ::deleteChat,
+            )
+        }
+        if (showAppearance) {
+            AppearanceSheet(
+                preferences = uiPreferences,
+                onDismiss = { showAppearance = false },
+                onChange = onUiPreferencesChange,
             )
         }
         editingMessage?.let { message ->
@@ -684,9 +788,12 @@ private fun TopBar(
     onChatActionMenu: (Boolean) -> Unit,
     onOpenChats: () -> Unit,
     onNewChat: () -> Unit,
+    onAppearance: () -> Unit,
     onSettings: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
+    val Mint = MaterialTheme.colorScheme.primary
+    val Muted = MaterialTheme.colorScheme.onSurfaceVariant
     val statusColor by animateColorAsState(
         targetValue = if (connected) Mint else Muted,
         animationSpec = tween(260),
@@ -748,6 +855,7 @@ private fun TopBar(
             DropdownMenu(expanded = chatActionMenu, onDismissRequest = { onChatActionMenu(false) }) {
                 DropdownMenuItem(text = { Text("Chat history") }, onClick = onOpenChats)
                 DropdownMenuItem(text = { Text("New chat") }, onClick = onNewChat)
+                DropdownMenuItem(text = { Text("Appearance") }, onClick = onAppearance)
                 if (connected) {
                     DropdownMenuItem(text = { Text("Connection settings") }, onClick = { onChatActionMenu(false); onSettings() })
                     DropdownMenuItem(text = { Text("Disconnect") }, onClick = { onChatActionMenu(false); onDisconnect() })
@@ -759,6 +867,9 @@ private fun TopBar(
 
 @Composable
 private fun JumpToLatestButton(visible: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
+    val Outline = MaterialTheme.colorScheme.outline
+    val Mint = MaterialTheme.colorScheme.primary
     AnimatedVisibility(visible = visible, modifier = modifier, enter = fadeIn(tween(140)), exit = fadeOut(tween(120))) {
         Surface(
             modifier = Modifier.clickable(onClick = onClick),
@@ -786,6 +897,11 @@ private fun ConnectionPanel(
     onDiscover: () -> Unit,
     onUseServer: (DiscoveredOllama) -> Unit,
 ) {
+    val Ink = MaterialTheme.colorScheme.onPrimary
+    val Panel = MaterialTheme.colorScheme.surface
+    val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
+    val Mint = MaterialTheme.colorScheme.primary
+    val Muted = MaterialTheme.colorScheme.onSurfaceVariant
     Card(
         modifier = modifier
             .fillMaxWidth()
@@ -878,13 +994,18 @@ private fun ConnectionPanel(
 
 @Composable
 private fun EmptyConversation(model: String, modifier: Modifier = Modifier, onPromptSelected: (String) -> Unit) {
+    val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
+    val Mint = MaterialTheme.colorScheme.primary
+    val Muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val Panel = MaterialTheme.colorScheme.surface
+    val Outline = MaterialTheme.colorScheme.outline
     val suggestions = listOf("Explain an idea simply", "Help me plan a project", "Improve a piece of writing")
     Column(
         modifier = modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 26.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(Modifier.size(68.dp).clip(RoundedCornerShape(24.dp)).background(Brush.linearGradient(listOf(SoftPanel, Color(0xFF26352D)))), contentAlignment = Alignment.Center) {
+        Box(Modifier.size(68.dp).clip(RoundedCornerShape(24.dp)).background(SoftPanel), contentAlignment = Alignment.Center) {
             Text("✦", color = Mint, style = MaterialTheme.typography.headlineMedium)
         }
         Spacer(Modifier.height(22.dp))
@@ -922,11 +1043,14 @@ private fun EmptyConversation(model: String, modifier: Modifier = Modifier, onPr
 private fun MessageBubble(
     message: ChatMessage,
     generating: Boolean,
+    compact: Boolean,
     onCopy: () -> Unit,
     onCopyCode: (String) -> Unit,
     onRetry: () -> Unit,
     onEdit: () -> Unit,
 ) {
+    val Muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
     val isUser = message.role == "user"
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
         Column(Modifier.fillMaxWidth(if (isUser) 0.86f else 0.96f)) {
@@ -950,7 +1074,7 @@ private fun MessageBubble(
                         onLongClick = { if (isUser && !generating) onEdit() },
                     ),
             ) {
-                Column(Modifier.padding(horizontal = if (isUser) 15.dp else 2.dp, vertical = if (isUser) 12.dp else 3.dp)) {
+                Column(Modifier.padding(horizontal = if (isUser) 15.dp else 2.dp, vertical = if (isUser) { if (compact) 9.dp else 12.dp } else 3.dp)) {
                     if (message.content.isNotBlank()) {
                         SelectionContainer {
                             MarkdownMessage(message.content, onCopyCode)
@@ -994,6 +1118,8 @@ private fun MessageBubble(
 
 @Composable
 private fun ReplyStatus(label: String) {
+    val Mint = MaterialTheme.colorScheme.primary
+    val Muted = MaterialTheme.colorScheme.onSurfaceVariant
     Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
         CircularProgressIndicator(Modifier.size(13.dp), color = Mint, strokeWidth = 2.dp)
         Text(label, color = Muted, style = MaterialTheme.typography.labelSmall)
@@ -1033,6 +1159,9 @@ private fun parseMarkdownParts(content: String): List<MarkdownPart> {
 
 @Composable
 private fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
+    val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
+    val Muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val Mint = MaterialTheme.colorScheme.primary
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         parseMarkdownParts(content).forEach { part ->
             when (part) {
@@ -1077,13 +1206,13 @@ private fun MarkdownTextLine(line: String) {
     val weight = if (headingMatch != null) FontWeight.Bold else FontWeight.Normal
     val size = if (headingMatch != null) (20 - headingMatch.groupValues[1].length).coerceAtLeast(15).sp else MaterialTheme.typography.bodyLarge.fontSize
     Text(
-        text = inlineMarkdown(text),
+        text = inlineMarkdown(text, MaterialTheme.colorScheme.surfaceVariant),
         style = MaterialTheme.typography.bodyLarge.copy(fontWeight = weight, fontSize = size),
         color = MaterialTheme.colorScheme.onSurface,
     )
 }
 
-private fun inlineMarkdown(text: String): AnnotatedString = buildAnnotatedString {
+private fun inlineMarkdown(text: String, codeBackground: Color): AnnotatedString = buildAnnotatedString {
     var cursor = 0
     inlineMarkdownPattern.findAll(text).forEach { match ->
         append(text.substring(cursor, match.range.first))
@@ -1092,7 +1221,7 @@ private fun inlineMarkdown(text: String): AnnotatedString = buildAnnotatedString
         val italic = match.groups[5]?.value
         when {
             bold != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(bold) }
-            code != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = SoftPanel)) { append(code) }
+            code != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground)) { append(code) }
             italic != null -> withStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append(italic) }
         }
         cursor = match.range.last + 1
@@ -1111,6 +1240,10 @@ private fun ChatHistorySheet(
     onRenameChat: (String, String) -> Unit,
     onDeleteChat: (String) -> Unit,
 ) {
+    val Panel = MaterialTheme.colorScheme.surface
+    val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
+    val Muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val Mint = MaterialTheme.colorScheme.primary
     var editingChat by remember { mutableStateOf<LocalConversation?>(null) }
     var deletingChat by remember { mutableStateOf<LocalConversation?>(null) }
     var editedTitle by rememberSaveable { mutableStateOf("") }
@@ -1146,8 +1279,8 @@ private fun ChatHistorySheet(
                         Surface(
                             modifier = Modifier.fillMaxWidth().animateContentSize(tween(160)).clickable { onOpenChat(chat) },
                             shape = RoundedCornerShape(17.dp),
-                            color = if (chat.id == selectedId) Color(0xFF20372C) else Color.Transparent,
-                            border = BorderStroke(1.dp, if (chat.id == selectedId) Color(0xFF315440) else Color.Transparent),
+                            color = if (chat.id == selectedId) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                            border = BorderStroke(1.dp, if (chat.id == selectedId) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f) else Color.Transparent),
                         ) {
                             Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
                                 Column(Modifier.weight(1f).padding(end = 8.dp)) {
@@ -1202,16 +1335,98 @@ private fun ChatHistorySheet(
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun AppearanceSheet(
+    preferences: NatterUiPreferences,
+    onDismiss: () -> Unit,
+    onChange: (NatterUiPreferences) -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(horizontal = 22.dp)
+                .padding(bottom = 30.dp),
+        ) {
+            Text("Personalization", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text(
+                "Make the chat feel right for you. Changes are saved on this phone.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 4.dp, bottom = 20.dp),
+            )
+            PreferenceOptions("Appearance", preferences.appearance, listOf("Dark", "Light", "System")) {
+                onChange(preferences.copy(appearance = it))
+            }
+            PreferenceOptions("Accent color", preferences.accent, listOf("Mint", "Blue", "Violet")) {
+                onChange(preferences.copy(accent = it))
+            }
+            PreferenceOptions("Text size", preferences.textSize, listOf("Small", "Default", "Large")) {
+                onChange(preferences.copy(textSize = it))
+            }
+            PreferenceOptions("Message spacing", preferences.spacing, listOf("Compact", "Comfortable")) {
+                onChange(preferences.copy(spacing = it))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PreferenceOptions(
+    title: String,
+    selected: String,
+    options: List<String>,
+    onSelect: (String) -> Unit,
+) {
+    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
+        Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(top = 9.dp).horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            options.forEach { option ->
+                val isSelected = option == selected
+                Surface(
+                    modifier = Modifier.clip(CircleShape).clickable { onSelect(option) },
+                    shape = CircleShape,
+                    color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(
+                        1.dp,
+                        if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline,
+                    ),
+                ) {
+                    Text(
+                        option,
+                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelLarge,
+                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
+                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
 @Composable
 private fun Composer(
     contextUsage: ContextUsage?,
     value: String,
     generating: Boolean,
     modelAvailable: Boolean,
+    compact: Boolean,
     onValueChange: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
 ) {
+    val Ink = MaterialTheme.colorScheme.onPrimary
+    val Panel = MaterialTheme.colorScheme.surface
+    val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
+    val Outline = MaterialTheme.colorScheme.outline
+    val Mint = MaterialTheme.colorScheme.primary
+    val Muted = MaterialTheme.colorScheme.onSurfaceVariant
     Column {
         AnimatedVisibility(visible = contextUsage != null, enter = fadeIn(tween(180)), exit = fadeOut(tween(140))) {
             contextUsage?.let { usage -> ContextMeter(usage) }
@@ -1227,14 +1442,14 @@ private fun Composer(
             label = "composer action color",
         )
         Surface(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp).animateContentSize(tween(180)),
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 10.dp).animateContentSize(tween(160)),
             shape = RoundedCornerShape(27.dp),
             color = Panel,
-            border = BorderStroke(1.dp, if (generating) Color(0xFF66413D) else Outline),
+            border = BorderStroke(1.dp, if (generating) MaterialTheme.colorScheme.error.copy(alpha = 0.55f) else Outline),
             tonalElevation = 3.dp,
         ) {
             Row(
-                modifier = Modifier.padding(6.dp),
+                modifier = Modifier.padding(if (compact) 4.dp else 6.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
                 BasicTextField(
@@ -1242,7 +1457,7 @@ private fun Composer(
                     onValueChange = onValueChange,
                     modifier = Modifier
                         .weight(1f)
-                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                        .padding(horizontal = 12.dp, vertical = if (compact) 7.dp else 9.dp)
                         .defaultMinSize(minHeight = 30.dp)
                         .semantics { contentDescription = "Message your model" },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
@@ -1284,6 +1499,12 @@ private fun Composer(
 
 @Composable
 private fun ContextMeter(usage: ContextUsage) {
+    val Panel = MaterialTheme.colorScheme.surface
+    val Outline = MaterialTheme.colorScheme.outline
+    val Warning = MaterialTheme.colorScheme.tertiary
+    val Mint = MaterialTheme.colorScheme.primary
+    val Muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
     val percentage = (usage.promptTokens.toFloat() / usage.contextLength.toFloat()).coerceIn(0f, 1f)
     val animatedPercentage by animateFloatAsState(percentage, animationSpec = tween(360), label = "context usage")
     val nearLimit = percentage >= 0.8f

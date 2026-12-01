@@ -12,6 +12,8 @@ The current milestone is stage 1: find Ollama on the phone's current Wi-Fi subne
 
 Conversations are stored in a private database on the phone. The chat menu can create, reopen, rename, and delete conversations. Switching models keeps the current conversation context. After a reply, the context meter shows Ollama's prompt-token count against the context length reported for the running model.
 
+The **Appearance** menu lets each person choose dark, light, or system appearance; a mint, blue, or violet accent; text size; and compact or comfortable message spacing. These preferences are stored locally on the phone.
+
 Chats need local Wi-Fi between the phone and laptop, but do not need internet. The laptop must be on and running Ollama.
 
 ## Upcoming additions
