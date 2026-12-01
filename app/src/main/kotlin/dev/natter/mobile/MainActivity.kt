@@ -3,6 +3,7 @@ package dev.natter.mobile
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
+import androidx.lifecycle.ViewModelProvider
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -62,6 +63,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -83,9 +85,7 @@ import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -99,6 +99,7 @@ private val Muted = Color(0xFFA5B0AD)
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        val replyViewModel = ViewModelProvider(this)[ReplyViewModel::class.java]
         setContent {
             MaterialTheme(
                 colorScheme = darkColorScheme(
@@ -111,20 +112,21 @@ class MainActivity : ComponentActivity() {
                     error = Color(0xFFFF8F83),
                 ),
             ) {
-                NatterScreen()
+                NatterScreen(replyViewModel)
             }
         }
     }
 }
 
 @Composable
-private fun NatterScreen() {
+private fun NatterScreen(replyViewModel: ReplyViewModel) {
     val context = androidx.compose.ui.platform.LocalContext.current
     val preferences = remember { context.getSharedPreferences("natter", android.content.Context.MODE_PRIVATE) }
     val chatStore = remember { ChatStore(context) }
     val scope = rememberCoroutineScope()
     val messages = remember { mutableStateListOf<ChatMessage>() }
     val listState = rememberLazyListState()
+    val retainedReply by replyViewModel.reply.collectAsState()
     var followLatest by remember { mutableStateOf(true) }
 
     var endpoint by rememberSaveable { mutableStateOf(preferences.getString("endpoint", "") ?: "") }
@@ -136,17 +138,13 @@ private fun NatterScreen() {
     var chatActionMenu by remember { mutableStateOf(false) }
     var contextUsage by remember { mutableStateOf<ContextUsage?>(null) }
     var models by remember { mutableStateOf(emptyList<String>()) }
-    var backend by remember { mutableStateOf<InferenceBackend?>(null) }
     var selectedModel by rememberSaveable { mutableStateOf("") }
-    var connected by remember { mutableStateOf(false) }
+    var connected by rememberSaveable { mutableStateOf(false) }
+    var backend by remember { mutableStateOf<InferenceBackend?>(if (connected) OllamaBackend(endpoint) else null) }
     var connecting by remember { mutableStateOf(false) }
     var discovering by remember { mutableStateOf(false) }
     var discoveredServers by remember { mutableStateOf(emptyList<DiscoveredOllama>()) }
     var generating by remember { mutableStateOf(false) }
-    var generationJob by remember { mutableStateOf<Job?>(null) }
-    var activeGenerationId by remember { mutableStateOf(0) }
-    var generationChatId by remember { mutableStateOf<String?>(null) }
-    var generationMessageId by remember { mutableStateOf<String?>(null) }
     var messageText by rememberSaveable { mutableStateOf("") }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editDraft by rememberSaveable { mutableStateOf("") }
@@ -193,17 +191,12 @@ private fun NatterScreen() {
     }
 
     fun stopGeneration(persist: Boolean = true) {
-        val chatId = generationChatId
-        val messageId = generationMessageId
-        if (chatId != null && messageId != null && conversationId == chatId) {
-            val index = messages.indexOfFirst { it.id == messageId }
+        val activeReply = replyViewModel.reply.value
+        if (activeReply != null && activeReply.active && conversationId == activeReply.chatId) {
+            val index = messages.indexOfFirst { it.id == activeReply.messageId }
             if (index >= 0) messages[index] = messages[index].copy(status = MessageStatus.STOPPED, error = null)
         }
-        activeGenerationId += 1
-        generationJob?.cancel()
-        generationJob = null
-        generationChatId = null
-        generationMessageId = null
+        replyViewModel.stop()
         generating = false
         if (persist) persistCurrentChat()
     }
@@ -213,47 +206,31 @@ private fun NatterScreen() {
         if (index >= 0) messages[index] = update(messages[index])
     }
 
+    LaunchedEffect(retainedReply, conversationId, messages.size) {
+        val reply = retainedReply
+        if (reply == null) {
+            generating = false
+            return@LaunchedEffect
+        }
+        if (conversationId == reply.chatId) {
+            updateMessage(reply.messageId) {
+                it.copy(content = reply.content, model = reply.model, status = reply.status, error = reply.error)
+            }
+            generating = reply.active
+            if (!reply.active) contextUsage = reply.contextUsage
+        } else {
+            generating = false
+        }
+    }
+
     fun startReply(chatId: String, assistantId: String, model: String, turns: List<ChatTurn>) {
         val engine = backend ?: run {
             updateMessage(assistantId) { it.copy(status = MessageStatus.FAILED, error = "Connect to Ollama before retrying.") }
             return
         }
-        val requestId = activeGenerationId + 1
-        activeGenerationId = requestId
-        generationChatId = chatId
-        generationMessageId = assistantId
         generating = true
         error = null
-        generationJob = scope.launch {
-            try {
-                val usage = engine.streamChat(model, turns) { token ->
-                    if (requestId == activeGenerationId && conversationId == chatId) {
-                        updateMessage(assistantId) {
-                            it.copy(content = it.content + token, status = MessageStatus.STREAMING, model = model)
-                        }
-                    }
-                }
-                if (requestId == activeGenerationId && conversationId == chatId) {
-                    updateMessage(assistantId) { it.copy(status = MessageStatus.COMPLETE, model = model, error = null) }
-                    contextUsage = usage
-                }
-            } catch (exception: CancellationException) {
-                throw exception
-            } catch (exception: Exception) {
-                if (requestId == activeGenerationId && conversationId == chatId) {
-                    updateMessage(assistantId) {
-                        it.copy(status = MessageStatus.FAILED, model = model, error = exception.message ?: "The reply stopped unexpectedly.")
-                    }
-                }
-            } finally {
-                if (requestId == activeGenerationId) {
-                    generating = false
-                    generationJob = null
-                    generationChatId = null
-                    generationMessageId = null
-                }
-            }
-        }
+        replyViewModel.start(engine, chatId, assistantId, model, turns)
     }
 
     fun startNewChat() {
@@ -269,7 +246,8 @@ private fun NatterScreen() {
 
     fun openChat(conversation: LocalConversation) {
         persistCurrentChat()
-        stopGeneration()
+        val activeReply = replyViewModel.reply.value?.takeIf { it.active && it.chatId == conversation.id }
+        if (activeReply == null) stopGeneration()
         conversationId = conversation.id
         conversationTitle = conversation.title
         conversationUpdatedAt = conversation.updatedAt
@@ -280,7 +258,10 @@ private fun NatterScreen() {
         messages.clear()
         val restoredMessages = conversation.messages.map { message ->
             val withModel = if (message.role == "assistant" && message.model == null) message.copy(model = conversation.model) else message
-            if (withModel.status == MessageStatus.WAITING || withModel.status == MessageStatus.STREAMING) {
+            val liveReply = activeReply?.takeIf { it.messageId == withModel.id }
+            if (liveReply != null) {
+                withModel.copy(content = liveReply.content, model = liveReply.model, status = liveReply.status, error = liveReply.error)
+            } else if (withModel.status == MessageStatus.WAITING || withModel.status == MessageStatus.STREAMING) {
                 withModel.copy(status = MessageStatus.STOPPED, error = "Reply interrupted when Natter closed. Retry to continue.")
             } else withModel
         }
@@ -318,7 +299,8 @@ private fun NatterScreen() {
 
     LaunchedEffect(Unit) {
         conversations = withContext(Dispatchers.IO) { chatStore.loadAll() }
-        conversations.firstOrNull()?.let(::openChat)
+        val savedConversation = conversations.firstOrNull { it.id == conversationId } ?: conversations.firstOrNull()
+        savedConversation?.let(::openChat)
     }
 
     LaunchedEffect(conversationId, conversationTitle, conversationUpdatedAt, selectedModel, messages.toList(), contextUsage) {
@@ -369,6 +351,28 @@ private fun NatterScreen() {
         }
     }
 
+    LaunchedEffect(connected, endpoint) {
+        if (!connected || models.isNotEmpty()) return@LaunchedEffect
+        val connection = backend ?: OllamaBackend(endpoint).also { backend = it }
+        try {
+            val found = connection.listModels()
+            if (found.isEmpty()) {
+                connected = false
+                showSettings = true
+                error = "Ollama is reachable, but it has no models yet. Install one on your laptop first."
+            } else {
+                models = found
+                if (selectedModel !in found) {
+                    selectedModel = found.firstOrNull { it == preferences.getString("model", "") } ?: found.first()
+                }
+            }
+        } catch (exception: Exception) {
+            connected = false
+            showSettings = true
+            error = exception.message ?: "Could not reconnect to Ollama after rotating the phone."
+        }
+    }
+
     fun discover() {
         if (discovering || connecting) return
         discovering = true
@@ -408,6 +412,7 @@ private fun NatterScreen() {
         messages.add(assistant)
         contextUsage = null
         messageText = ""
+        persistCurrentChat()
         val turns = messages.dropLast(1).map { ChatTurn(it.role, it.content) }
         startReply(chatId, assistant.id, selectedModel, turns)
     }
@@ -423,6 +428,7 @@ private fun NatterScreen() {
         messages[index] = assistant
         contextUsage = null
         conversationUpdatedAt = System.currentTimeMillis()
+        persistCurrentChat()
         val turns = messages.take(index).map { ChatTurn(it.role, it.content) }
         startReply(chatId, assistant.id, model, turns)
     }
@@ -442,6 +448,7 @@ private fun NatterScreen() {
         messages.add(assistant)
         contextUsage = null
         conversationUpdatedAt = System.currentTimeMillis()
+        persistCurrentChat()
         val turns = messages.dropLast(1).map { ChatTurn(it.role, it.content) }
         startReply(chatId, assistant.id, selectedModel, turns)
     }
