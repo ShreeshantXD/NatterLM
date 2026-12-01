@@ -38,6 +38,7 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
@@ -751,9 +752,10 @@ private fun NatterScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                // safeDrawing already includes the IME. Apply and consume it once so
-                // the composer tracks the keyboard without jumping by a second inset.
-                .windowInsetsPadding(WindowInsets.safeDrawing),
+                // Keep chat content inside the system bars, and resize the column
+                // above the keyboard so the composer remains directly above it.
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .imePadding(),
         ) {
             TopBar(
                 title = if (incognitoChat) "Incognito chat" else conversationTitle.ifBlank { "NatterLM" },
