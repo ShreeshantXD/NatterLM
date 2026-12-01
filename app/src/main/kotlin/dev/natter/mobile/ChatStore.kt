@@ -9,6 +9,13 @@ import org.json.JSONObject
 
 enum class MessageStatus { WAITING, STREAMING, COMPLETE, STOPPED, FAILED }
 
+data class ChatAttachment(
+    val name: String,
+    val mimeType: String,
+    val localPath: String? = null,
+    val textContent: String? = null,
+)
+
 data class ChatMessage(
     val role: String,
     val content: String,
@@ -16,6 +23,7 @@ data class ChatMessage(
     val model: String? = null,
     val status: MessageStatus = MessageStatus.COMPLETE,
     val error: String? = null,
+    val attachments: List<ChatAttachment> = emptyList(),
 )
 
 data class LocalConversation(
@@ -31,6 +39,7 @@ data class LocalConversation(
 data class LocalMemory(val id: Long, val content: String, val createdAt: Long)
 
 class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
+    private val appContext = context.applicationContext
     override fun onCreate(database: SQLiteDatabase) {
         database.execSQL(
             """CREATE TABLE $TABLE_NAME (
@@ -133,6 +142,18 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
     }
 
     fun delete(id: String) {
+        val encodedMessages = readableDatabase.query(
+            TABLE_NAME,
+            arrayOf("messages_json"),
+            "id = ?",
+            arrayOf(id),
+            null,
+            null,
+            null,
+        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+        encodedMessages?.let { encoded ->
+            decodeMessages(encoded).flatMap { it.attachments }.forEach { discardLocalAttachment(appContext, it) }
+        }
         writableDatabase.delete(TABLE_NAME, "id = ?", arrayOf(id))
     }
 
@@ -145,7 +166,18 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                     .put("content", message.content)
                     .put("model", message.model)
                     .put("status", message.status.name)
-                    .put("error", message.error),
+                    .put("error", message.error)
+                    .put("attachments", JSONArray().apply {
+                        message.attachments.forEach { attachment ->
+                            put(
+                                JSONObject()
+                                    .put("name", attachment.name)
+                                    .put("mimeType", attachment.mimeType)
+                                    .put("localPath", attachment.localPath)
+                                    .put("textContent", attachment.textContent),
+                            )
+                        }
+                    }),
             )
         }
     }.toString()
@@ -168,6 +200,21 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                             model = if (item.isNull("model")) null else item.optString("model").takeIf { it.isNotBlank() },
                             status = status,
                             error = if (item.isNull("error")) null else item.optString("error").takeIf { it.isNotBlank() },
+                            attachments = item.optJSONArray("attachments")?.let { attachments ->
+                                buildList {
+                                    for (attachmentIndex in 0 until attachments.length()) {
+                                        val attachment = attachments.optJSONObject(attachmentIndex) ?: continue
+                                        add(
+                                            ChatAttachment(
+                                                name = attachment.optString("name").ifBlank { "Attachment" },
+                                                mimeType = attachment.optString("mimeType").ifBlank { "application/octet-stream" },
+                                                localPath = if (attachment.isNull("localPath")) null else attachment.optString("localPath").takeIf { it.isNotBlank() },
+                                                textContent = if (attachment.isNull("textContent")) null else attachment.optString("textContent").takeIf { it.isNotBlank() },
+                                            ),
+                                        )
+                                    }
+                                }
+                            }.orEmpty(),
                         ),
                     )
                 }

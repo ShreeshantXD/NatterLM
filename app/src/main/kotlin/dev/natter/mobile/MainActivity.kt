@@ -4,7 +4,10 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
+import androidx.activity.result.PickVisualMediaRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.ViewModelProvider
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
@@ -34,6 +37,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
@@ -52,10 +56,12 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
+import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
@@ -77,6 +83,7 @@ import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
@@ -285,12 +292,67 @@ private fun NatterScreen(
     var discoveredServers by remember { mutableStateOf(emptyList<DiscoveredOllama>()) }
     var generating by remember { mutableStateOf(false) }
     var messageText by rememberSaveable { mutableStateOf("") }
+    var pendingAttachments by remember { mutableStateOf(emptyList<ChatAttachment>()) }
+    var importingAttachments by remember { mutableStateOf(false) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var regeneratingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editDraft by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(true) }
-    var modelMenu by remember { mutableStateOf(false) }
+    var showModelPicker by remember { mutableStateOf(false) }
+
+    val photoPicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.PickMultipleVisualMedia(4),
+    ) { selectedUris ->
+        if (selectedUris.isNotEmpty()) {
+            scope.launch {
+                importingAttachments = true
+                val availableSlots = (4 - pendingAttachments.size).coerceAtLeast(0)
+                selectedUris.take(availableSlots).forEach { uri ->
+                    runCatching { withContext(Dispatchers.IO) { importPhotoAttachment(context, uri, temporary = incognitoChat) } }
+                        .onSuccess { attachment -> pendingAttachments = pendingAttachments + attachment }
+                        .onFailure { exception ->
+                            android.widget.Toast.makeText(context, exception.message ?: "Could not add this image", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                }
+                if (selectedUris.size > availableSlots) {
+                    android.widget.Toast.makeText(context, "A message can include up to four attachments", android.widget.Toast.LENGTH_SHORT).show()
+                }
+                importingAttachments = false
+            }
+        }
+    }
+    val textFilePicker = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument(),
+    ) { uri ->
+        if (uri != null) {
+            scope.launch {
+                val remainingTextBudget = (80_000 - pendingAttachments.sumOf { it.textContent?.length ?: 0 }).coerceAtLeast(0)
+                if (remainingTextBudget == 0) {
+                    android.widget.Toast.makeText(context, "Text attachments are limited to 80,000 characters per message", android.widget.Toast.LENGTH_LONG).show()
+                    return@launch
+                }
+                importingAttachments = true
+                runCatching { withContext(Dispatchers.IO) { importTextAttachment(context, uri, remainingTextBudget) } }
+                    .onSuccess { attachment ->
+                        if (pendingAttachments.size < 4) pendingAttachments = pendingAttachments + attachment
+                        else {
+                            discardLocalAttachment(context, attachment)
+                            android.widget.Toast.makeText(context, "A message can include up to four attachments", android.widget.Toast.LENGTH_SHORT).show()
+                        }
+                    }
+                    .onFailure { exception ->
+                        android.widget.Toast.makeText(context, exception.message ?: "Could not read this text file", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                importingAttachments = false
+            }
+        }
+    }
+
+    fun clearPendingAttachments() {
+        pendingAttachments.forEach { discardLocalAttachment(context, it) }
+        pendingAttachments = emptyList()
+    }
 
     LaunchedEffect(listState) {
         var userScrollInProgress = false
@@ -399,6 +461,8 @@ private fun NatterScreen(
 
     fun startNewChat(incognito: Boolean = false) {
         stopGeneration()
+        if (incognitoChat) messages.flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
+        clearPendingAttachments()
         conversationId = null
         conversationTitle = ""
         conversationUpdatedAt = 0L
@@ -410,6 +474,8 @@ private fun NatterScreen(
 
     fun openChat(conversation: LocalConversation) {
         persistCurrentChat()
+        if (incognitoChat) messages.flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
+        clearPendingAttachments()
         incognitoChat = false
         val activeReply = replyViewModel.reply.value?.takeIf { it.active && it.chatId == conversation.id }
         if (activeReply == null) stopGeneration()
@@ -448,7 +514,9 @@ private fun NatterScreen(
 
     fun deleteChat(id: String) {
         if (conversationId == id) {
+            messages.flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
             stopGeneration(persist = false)
+            clearPendingAttachments()
             conversationId = null
             conversationTitle = ""
             conversationUpdatedAt = 0L
@@ -573,20 +641,28 @@ private fun NatterScreen(
     }
 
     fun sendMessage() {
-        val prompt = messageText.trim()
-        if (prompt.isEmpty() || !connected || selectedModel.isBlank() || generating) return
+        val typedPrompt = messageText.trim()
+        val attachments = pendingAttachments.toList()
+        if ((typedPrompt.isEmpty() && attachments.isEmpty()) || !connected || selectedModel.isBlank() || generating) return
+        val prompt = typedPrompt.ifBlank {
+            if (attachments.any { it.mimeType.startsWith("image/") }) "Please describe the attached image(s)."
+            else "Please read the attached file(s) and help me with them."
+        }
         if (conversationId == null) conversationId = java.util.UUID.randomUUID().toString()
-        if (conversationTitle.isBlank()) conversationTitle = prompt.replace('\n', ' ').take(60)
+        if (conversationTitle.isBlank()) {
+            conversationTitle = typedPrompt.ifBlank { attachments.firstOrNull()?.name ?: "New chat" }.replace('\n', ' ').take(60)
+        }
         conversationUpdatedAt = System.currentTimeMillis()
         val chatId = conversationId ?: return
         followLatest = true
-        messages.add(ChatMessage("user", prompt))
+        messages.add(ChatMessage("user", prompt, attachments = attachments))
         val assistant = ChatMessage("assistant", "", model = selectedModel, status = MessageStatus.WAITING)
         messages.add(assistant)
         contextUsage = null
         messageText = ""
+        pendingAttachments = emptyList()
         persistCurrentChat()
-        val turns = messages.dropLast(1).map { ChatTurn(it.role, it.content) }
+        val turns = messages.dropLast(1).map(ChatMessage::toChatTurn)
         startReply(chatId, assistant.id, selectedModel, turns)
     }
 
@@ -597,13 +673,14 @@ private fun NatterScreen(
         if (index < 0 || messages[index].role != "assistant") return
         val model = selectedModel.ifBlank { messages[index].model.orEmpty() }
         if (model.isBlank()) return
+        messages.drop(index + 1).flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
         while (messages.lastIndex > index) messages.removeAt(messages.lastIndex)
         val assistant = messages[index].copy(content = "", status = MessageStatus.WAITING, error = null, model = model)
         messages[index] = assistant
         contextUsage = null
         conversationUpdatedAt = System.currentTimeMillis()
         persistCurrentChat()
-        val turns = messages.take(index).map { ChatTurn(it.role, it.content) }
+        val turns = messages.take(index).map(ChatMessage::toChatTurn)
         startReply(chatId, assistant.id, model, turns)
     }
 
@@ -614,6 +691,7 @@ private fun NatterScreen(
         val index = messages.indexOfFirst { it.id == messageId }
         if (index < 0 || messages[index].role != "user") return
         messages[index] = messages[index].copy(content = prompt)
+        messages.drop(index + 1).flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
         while (messages.size > index + 1) messages.removeAt(messages.lastIndex)
         if (index == messages.indexOfFirst { it.role == "user" }) {
             conversationTitle = prompt.replace('\n', ' ').take(60)
@@ -623,7 +701,7 @@ private fun NatterScreen(
         contextUsage = null
         conversationUpdatedAt = System.currentTimeMillis()
         persistCurrentChat()
-        val turns = messages.dropLast(1).map { ChatTurn(it.role, it.content) }
+        val turns = messages.dropLast(1).map(ChatMessage::toChatTurn)
         startReply(chatId, assistant.id, selectedModel, turns)
     }
 
@@ -679,28 +757,10 @@ private fun NatterScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
             TopBar(
-                connected = connected,
-                model = selectedModel,
-                models = models,
-                refreshingModels = connecting,
-                canRefreshModels = connected && !connecting && !generating,
-                modelMenu = modelMenu,
-                onModelMenu = { modelMenu = it },
-                onRefreshModels = ::connect,
-                onSelectModel = { stopGeneration(); selectedModel = it; preferences.edit().putString("model", it).apply(); contextUsage = null; modelMenu = false },
-                chatActionMenu = chatActionMenu,
-                onChatActionMenu = { chatActionMenu = it },
-                onOpenChats = { chatActionMenu = false; scope.launch { drawerState.open() } },
-                onNewChat = { chatActionMenu = false; startNewChat(); scope.launch { drawerState.close() } },
-                onAppearance = { chatActionMenu = false; showAppearance = true },
-                onSettings = { showSettings = !showSettings },
-                onDisconnect = {
-                    stopGeneration()
-                    connected = false
-                    models = emptyList()
-                    backend = null
-                    showSettings = true
-                },
+                title = if (incognitoChat) "Incognito chat" else conversationTitle.ifBlank { "NatterLM" },
+                incognito = incognitoChat,
+                onOpenChats = { scope.launch { drawerState.open() } },
+                onIncognito = { startNewChat(incognito = !incognitoChat) },
             )
 
             AnimatedVisibility(
@@ -793,8 +853,43 @@ private fun NatterScreen(
                     Composer(
                         contextUsage = contextUsage,
                         value = messageText,
+                        attachments = pendingAttachments,
+                        importingAttachments = importingAttachments,
                         generating = generating,
                         modelAvailable = selectedModel.isNotBlank(),
+                        model = selectedModel,
+                        models = models,
+                        refreshingModels = connecting,
+                        canRefreshModels = connected && !connecting && !generating,
+                        modelPickerVisible = showModelPicker,
+                        onOpenModelPicker = { showModelPicker = true },
+                        onCloseModelPicker = { showModelPicker = false },
+                        onSelectModel = { stopGeneration(); selectedModel = it; preferences.edit().putString("model", it).apply(); contextUsage = null; showModelPicker = false },
+                        onRefreshModels = ::connect,
+                        actionsExpanded = chatActionMenu,
+                        onActionsExpandedChange = { chatActionMenu = it },
+                        onNewChat = { chatActionMenu = false; startNewChat() },
+                        onIncognito = { chatActionMenu = false; startNewChat(incognito = true) },
+                        onShowMemories = { chatActionMenu = false; showMemories = true },
+                        onShowAppearance = { chatActionMenu = false; showAppearance = true },
+                        onShowConnection = { chatActionMenu = false; showSettings = true },
+                        onAddPhotos = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onAddTextFile = {
+                            textFilePicker.launch(
+                                arrayOf(
+                                    "text/*",
+                                    "application/json",
+                                    "application/xml",
+                                    "application/yaml",
+                                    "application/x-yaml",
+                                    "application/javascript",
+                                ),
+                            )
+                        },
+                        onRemoveAttachment = { attachment ->
+                            pendingAttachments = pendingAttachments - attachment
+                            discardLocalAttachment(context, attachment)
+                        },
                         compact = uiPreferences.spacing == "Compact",
                         onValueChange = { messageText = it },
                         onSend = ::sendMessage,
@@ -879,100 +974,46 @@ private fun NatterScreen(
 
 @Composable
 private fun TopBar(
-    connected: Boolean,
-    model: String,
-    models: List<String>,
-    refreshingModels: Boolean,
-    canRefreshModels: Boolean,
-    modelMenu: Boolean,
-    onModelMenu: (Boolean) -> Unit,
-    onRefreshModels: () -> Unit,
-    onSelectModel: (String) -> Unit,
-    chatActionMenu: Boolean,
-    onChatActionMenu: (Boolean) -> Unit,
+    title: String,
+    incognito: Boolean,
     onOpenChats: () -> Unit,
-    onNewChat: () -> Unit,
-    onAppearance: () -> Unit,
-    onSettings: () -> Unit,
-    onDisconnect: () -> Unit,
+    onIncognito: () -> Unit,
 ) {
-    val Mint = MaterialTheme.colorScheme.primary
-    val Muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val statusColor by animateColorAsState(
-        targetValue = if (connected) Mint else Muted,
-        animationSpec = tween(260),
-        label = "connection status color",
+    val incognitoColor by animateColorAsState(
+        targetValue = if (incognito) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
+        animationSpec = tween(180),
+        label = "incognito button surface",
     )
     Row(
-        modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
+        modifier = Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         IconButton(onClick = onOpenChats, modifier = Modifier.size(44.dp)) {
             Icon(Icons.Default.Menu, contentDescription = "Open chat sidebar", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
-            if (connected) {
-                Box {
-                    Surface(
-                        modifier = Modifier.clip(CircleShape).clickable { onModelMenu(true) },
-                        shape = CircleShape,
-                        color = Color.Transparent,
-                    ) {
-                        Row(
-                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                            horizontalArrangement = Arrangement.Center,
-                        ) {
-                            Text(
-                                model.substringAfterLast("/"),
-                                color = MaterialTheme.colorScheme.onSurface,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.titleSmall,
-                                fontWeight = FontWeight.SemiBold,
-                            )
-                            Icon(Icons.Default.ExpandMore, contentDescription = "Choose model", tint = Muted, modifier = Modifier.size(20.dp))
-                        }
-                    }
-                    DropdownMenu(expanded = modelMenu, onDismissRequest = { onModelMenu(false) }) {
-                        models.forEach { item -> DropdownMenuItem(text = { Text(item) }, onClick = { onSelectModel(item) }) }
-                    }
-                }
-            } else {
-                Column(horizontalAlignment = Alignment.CenterHorizontally) {
-                    Text("Natter", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        Box(Modifier.size(6.dp).clip(CircleShape).background(statusColor))
-                        Spacer(Modifier.width(5.dp))
-                        Text("Private model chat", color = Muted, style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-        }
-        if (connected) {
-            IconButton(onClick = onRefreshModels, enabled = canRefreshModels, modifier = Modifier.size(40.dp)) {
-                if (refreshingModels) {
-                    CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
-                } else {
-                    Icon(Icons.Default.Refresh, contentDescription = "Refresh Ollama models", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-        IconButton(onClick = onNewChat, modifier = Modifier.size(44.dp)) {
-            Icon(Icons.Default.Add, contentDescription = "New chat", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Box {
-            IconButton(onClick = { onChatActionMenu(true) }, modifier = Modifier.size(44.dp)) {
-                Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            DropdownMenu(expanded = chatActionMenu, onDismissRequest = { onChatActionMenu(false) }) {
-                DropdownMenuItem(text = { Text("Chat history") }, onClick = onOpenChats)
-                DropdownMenuItem(text = { Text("New chat") }, onClick = onNewChat)
-                DropdownMenuItem(text = { Text("Appearance") }, onClick = onAppearance)
-                if (connected) {
-                    DropdownMenuItem(text = { Text("Connection settings") }, onClick = { onChatActionMenu(false); onSettings() })
-                    DropdownMenuItem(text = { Text("Disconnect") }, onClick = { onChatActionMenu(false); onDisconnect() })
-                }
+        Text(
+            title,
+            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
+            color = MaterialTheme.colorScheme.onSurface,
+            style = MaterialTheme.typography.titleSmall,
+            fontWeight = FontWeight.SemiBold,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
+        )
+        Surface(
+            modifier = Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onIncognito),
+            shape = CircleShape,
+            color = incognitoColor,
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    Icons.Default.VisibilityOff,
+                    contentDescription = if (incognito) "Leave incognito chat" else "Start incognito chat",
+                    tint = if (incognito) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.size(21.dp),
+                )
             }
         }
     }
@@ -1108,43 +1149,35 @@ private fun ConnectionPanel(
 @Composable
 private fun EmptyConversation(model: String, modifier: Modifier = Modifier, onPromptSelected: (String) -> Unit) {
     val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
-    val Mint = MaterialTheme.colorScheme.primary
     val Muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val Panel = MaterialTheme.colorScheme.surface
     val Outline = MaterialTheme.colorScheme.outline
     val suggestions = listOf("Explain an idea simply", "Help me plan a project", "Improve a piece of writing")
     Column(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 26.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(Modifier.size(68.dp).clip(RoundedCornerShape(24.dp)).background(SoftPanel), contentAlignment = Alignment.Center) {
-            Text("✦", color = Mint, style = MaterialTheme.typography.headlineMedium)
-        }
-        Spacer(Modifier.height(22.dp))
-        Text("What’s on your mind?", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp)
-        Spacer(Modifier.height(8.dp))
+        Text("What would you like to explore?", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.35).sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
+        Spacer(Modifier.height(10.dp))
         Text(
-            "Chat privately with $model running on your laptop. Your messages stay on your network.",
+            "Chat with $model on your laptop. Your conversation stays on your local network.",
             color = Muted,
             style = MaterialTheme.typography.bodyMedium,
             textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
-        Spacer(Modifier.height(24.dp))
-        Text("TRY A STARTER", color = Muted, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.1.sp)
-        Spacer(Modifier.height(10.dp))
+        Spacer(Modifier.height(22.dp))
         Row(
             modifier = Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+            horizontalArrangement = Arrangement.spacedBy(9.dp),
         ) {
             suggestions.forEach { suggestion ->
                 Surface(
                     modifier = Modifier.clickable { onPromptSelected(suggestion) },
-                    shape = CircleShape,
-                    color = Panel,
+                    shape = RoundedCornerShape(18.dp),
+                    color = Color.Transparent,
                     border = BorderStroke(1.dp, Outline),
                 ) {
-                    Text(suggestion, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp), maxLines = 1)
+                    Text(suggestion, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp), maxLines = 1)
                 }
             }
         }
@@ -1190,6 +1223,12 @@ private fun MessageBubble(
                     ),
             ) {
                 Column(Modifier.padding(horizontal = if (isUser) 15.dp else 2.dp, vertical = if (isUser) { if (compact) 9.dp else 12.dp } else 3.dp)) {
+                    if (message.attachments.isNotEmpty()) {
+                        AttachmentStrip(
+                            attachments = message.attachments,
+                            modifier = Modifier.padding(bottom = if (message.content.isNotBlank()) 8.dp else 0.dp),
+                        )
+                    }
                     if (message.content.isNotBlank()) {
                         SelectionContainer {
                             MarkdownMessage(message.content, onCopyCode)
@@ -1237,6 +1276,53 @@ private fun MessageBubble(
 }
 
 @Composable
+private fun AttachmentStrip(
+    attachments: List<ChatAttachment>,
+    modifier: Modifier = Modifier,
+    onRemove: ((ChatAttachment) -> Unit)? = null,
+) {
+    Row(
+        modifier = modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+        horizontalArrangement = Arrangement.spacedBy(7.dp),
+        verticalAlignment = Alignment.CenterVertically,
+    ) {
+        attachments.forEach { attachment ->
+            Surface(
+                shape = RoundedCornerShape(13.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+            ) {
+                Row(
+                    modifier = Modifier.padding(start = 9.dp, end = if (onRemove == null) 10.dp else 3.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(
+                        if (attachment.mimeType.startsWith("image/")) Icons.Default.Image else Icons.AutoMirrored.Filled.InsertDriveFile,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        attachment.name,
+                        modifier = Modifier.width(112.dp),
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    if (onRemove != null) {
+                        IconButton(onClick = { onRemove(attachment) }, modifier = Modifier.size(26.dp)) {
+                            Icon(Icons.Default.Close, contentDescription = "Remove ${attachment.name}", modifier = Modifier.size(15.dp))
+                        }
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
 private fun ReplyStatus(label: String) {
     val Mint = MaterialTheme.colorScheme.primary
     val Muted = MaterialTheme.colorScheme.onSurfaceVariant
@@ -1249,33 +1335,58 @@ private fun ReplyStatus(label: String) {
 private sealed interface MarkdownPart {
     data class TextLine(val value: String) : MarkdownPart
     data class Code(val value: String, val language: String) : MarkdownPart
+    data class Table(val header: List<String>, val rows: List<List<String>>) : MarkdownPart
+    data object Divider : MarkdownPart
 }
 
 private fun parseMarkdownParts(content: String): List<MarkdownPart> {
     val parts = mutableListOf<MarkdownPart>()
-    val codeLines = mutableListOf<String>()
-    var inCode = false
-    var language = ""
-    content.split('\n').forEach { line ->
+    val lines = content.split('\n')
+    var index = 0
+    while (index < lines.size) {
+        val line = lines[index]
         if (line.trimStart().startsWith("```")) {
-            if (inCode) {
-                parts += MarkdownPart.Code(codeLines.joinToString("\n"), language)
-                codeLines.clear()
-                language = ""
-                inCode = false
-            } else {
-                inCode = true
-                language = line.trim().removePrefix("```").trim()
+            val language = line.trim().removePrefix("```").trim()
+            val codeLines = mutableListOf<String>()
+            index++
+            while (index < lines.size && !lines[index].trimStart().startsWith("```")) {
+                codeLines += lines[index++]
             }
-        } else if (inCode) {
-            codeLines += line
+            if (index < lines.size) index++
+            parts += MarkdownPart.Code(codeLines.joinToString("\n"), language)
+            continue
+        }
+
+        if (line.contains('|') && index + 1 < lines.size && isMarkdownTableSeparator(lines[index + 1])) {
+            val header = splitMarkdownTableRow(line)
+            val rows = mutableListOf<List<String>>()
+            index += 2
+            while (index < lines.size && lines[index].contains('|') && lines[index].isNotBlank()) {
+                rows += splitMarkdownTableRow(lines[index])
+                index++
+            }
+            parts += MarkdownPart.Table(header, rows)
+            continue
+        }
+
+        if (line.trim().matches(Regex("^(---+|___+|\\*\\*\\*+)$"))) {
+            parts += MarkdownPart.Divider
         } else {
             parts += MarkdownPart.TextLine(line)
         }
+        index++
     }
-    if (inCode) parts += MarkdownPart.Code(codeLines.joinToString("\n"), language)
     return parts
 }
+
+private fun isMarkdownTableSeparator(line: String): Boolean {
+    val cells = splitMarkdownTableRow(line)
+    return cells.size >= 2 && cells.all { it.matches(Regex("^:?-{3,}:?$")) }
+}
+
+private fun splitMarkdownTableRow(line: String): List<String> = line.trim().removePrefix("|").removeSuffix("|")
+    .split('|')
+    .map { it.trim().replace("\\|", "|") }
 
 @Composable
 private fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
@@ -1296,17 +1407,26 @@ private fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
                                     Text("Copy", color = Mint, style = MaterialTheme.typography.labelSmall)
                                 }
                             }
-                            Text(part.value, color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                            Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
+                                Text(
+                                    syntaxHighlightedCode(part.value, part.language),
+                                    color = MaterialTheme.colorScheme.onSurface,
+                                    fontFamily = FontFamily.Monospace,
+                                    style = MaterialTheme.typography.bodySmall,
+                                )
+                            }
                         }
                     }
                 }
                 is MarkdownPart.TextLine -> MarkdownTextLine(part.value)
+                is MarkdownPart.Table -> MarkdownTable(part.header, part.rows)
+                MarkdownPart.Divider -> HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), modifier = Modifier.padding(vertical = 6.dp))
             }
         }
     }
 }
 
-private val inlineMarkdownPattern = Regex("""(\*\*(.+?)\*\*|__(.+?)__|`([^`]+)`|\*(.+?)\*)""")
+private val inlineMarkdownPattern = Regex("""(\[([^\]]+)\]\((https?://[^ )]+)\)|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|`([^`]+)`|\*(?!\*)(.+?)\*)""")
 
 @Composable
 private fun MarkdownTextLine(line: String) {
@@ -1317,36 +1437,126 @@ private fun MarkdownTextLine(line: String) {
     val headingMatch = Regex("^(#{1,6})\\s+(.*)$").matchEntire(line)
     val bulletMatch = Regex("^\\s*[-*+]\\s+(.*)$").matchEntire(line)
     val numberMatch = Regex("^\\s*(\\d+[.)])\\s+(.*)$").matchEntire(line)
+    val quote = line.trimStart().startsWith(">")
     val text = when {
         headingMatch != null -> headingMatch.groupValues[2]
         bulletMatch != null -> "•  ${bulletMatch.groupValues[1]}"
         numberMatch != null -> "${numberMatch.groupValues[1]}  ${numberMatch.groupValues[2]}"
+        quote -> line.trimStart().removePrefix(">").trimStart()
         else -> line
     }
     val weight = if (headingMatch != null) FontWeight.Bold else FontWeight.Normal
     val size = if (headingMatch != null) (20 - headingMatch.groupValues[1].length).coerceAtLeast(15).sp else MaterialTheme.typography.bodyLarge.fontSize
-    Text(
-        text = inlineMarkdown(text, MaterialTheme.colorScheme.surfaceVariant),
-        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = weight, fontSize = size),
-        color = MaterialTheme.colorScheme.onSurface,
-    )
+    val content: @Composable () -> Unit = {
+        Text(
+            text = inlineMarkdown(text, MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.primary),
+            style = MaterialTheme.typography.bodyLarge.copy(
+                fontWeight = weight,
+                fontSize = size,
+                fontStyle = if (quote) androidx.compose.ui.text.font.FontStyle.Italic else androidx.compose.ui.text.font.FontStyle.Normal,
+            ),
+            color = if (quote) MaterialTheme.colorScheme.onSurfaceVariant else MaterialTheme.colorScheme.onSurface,
+        )
+    }
+    if (quote) {
+        Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            Surface(Modifier.width(3.dp).height(24.dp), shape = CircleShape, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)) {}
+            Box(Modifier.weight(1f)) { content() }
+        }
+    } else content()
 }
 
-private fun inlineMarkdown(text: String, codeBackground: Color): AnnotatedString = buildAnnotatedString {
+private fun inlineMarkdown(text: String, codeBackground: Color, linkColor: Color): AnnotatedString = buildAnnotatedString {
     var cursor = 0
     inlineMarkdownPattern.findAll(text).forEach { match ->
         append(text.substring(cursor, match.range.first))
-        val bold = match.groups[2]?.value ?: match.groups[3]?.value
-        val code = match.groups[4]?.value
-        val italic = match.groups[5]?.value
+        val link = match.groups[2]?.value
+        val bold = match.groups[4]?.value ?: match.groups[5]?.value
+        val strike = match.groups[6]?.value
+        val code = match.groups[7]?.value
+        val italic = match.groups[8]?.value
         when {
+            link != null -> withStyle(SpanStyle(color = linkColor, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)) { append(link) }
             bold != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(bold) }
+            strike != null -> withStyle(SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)) { append(strike) }
             code != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground)) { append(code) }
             italic != null -> withStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append(italic) }
         }
         cursor = match.range.last + 1
     }
     append(text.substring(cursor))
+}
+
+@Composable
+private fun MarkdownTable(header: List<String>, rows: List<List<String>>) {
+    val outline = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
+    val headerColor = MaterialTheme.colorScheme.surfaceVariant
+    val cells = listOf(header) + rows
+    Surface(
+        modifier = Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+        shape = RoundedCornerShape(14.dp),
+        color = MaterialTheme.colorScheme.surface,
+        border = BorderStroke(1.dp, outline),
+    ) {
+        Column {
+            cells.forEachIndexed { rowIndex, row ->
+                Row(verticalAlignment = Alignment.Top) {
+                    header.indices.forEach { columnIndex ->
+                        val cellText = row.getOrElse(columnIndex) { "" }
+                        Box(
+                            modifier = Modifier
+                                .width(168.dp)
+                                .background(if (rowIndex == 0) headerColor else Color.Transparent)
+                                .padding(horizontal = 12.dp, vertical = 10.dp),
+                        ) {
+                            Text(
+                                inlineMarkdown(cellText, headerColor, MaterialTheme.colorScheme.primary),
+                                style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (rowIndex == 0) FontWeight.SemiBold else FontWeight.Normal),
+                                color = MaterialTheme.colorScheme.onSurface,
+                            )
+                        }
+                        if (columnIndex < header.lastIndex) {
+                            androidx.compose.material3.VerticalDivider(color = outline)
+                        }
+                    }
+                }
+                if (rowIndex < cells.lastIndex) HorizontalDivider(color = outline)
+            }
+        }
+    }
+}
+
+private val codeTokenPattern = Regex("""("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*'|`(?:\\.|[^`\\])*`|//[^\n]*|#[^\n]*|\b[A-Za-z_][A-Za-z0-9_]*\b|\b\d+(?:\.\d+)?\b)""")
+private val codeKeywords = setOf(
+    "as", "async", "await", "break", "case", "catch", "class", "const", "continue", "def", "do", "else", "enum", "export", "extends",
+    "false", "final", "finally", "for", "from", "fun", "function", "if", "implements", "import", "in", "interface", "let", "new",
+    "null", "of", "package", "private", "protected", "public", "return", "self", "static", "super", "switch", "this", "throw", "true",
+    "try", "type", "val", "var", "void", "while", "yield",
+)
+
+@Composable
+private fun syntaxHighlightedCode(code: String, language: String): AnnotatedString {
+    val comments = MaterialTheme.colorScheme.onSurfaceVariant
+    val strings = MaterialTheme.colorScheme.tertiary
+    val keywords = MaterialTheme.colorScheme.primary
+    val numbers = MaterialTheme.colorScheme.secondary
+    return buildAnnotatedString {
+        var cursor = 0
+        codeTokenPattern.findAll(code).forEach { match ->
+            append(code.substring(cursor, match.range.first))
+            val token = match.value
+            val color = when {
+                token.startsWith("//") || token.startsWith("#") -> comments
+                token.startsWith("\"") || token.startsWith("'") || token.startsWith("`") -> strings
+                token.firstOrNull()?.isDigit() == true -> numbers
+                token in codeKeywords -> keywords
+                else -> null
+            }
+            if (color == null) append(token) else withStyle(SpanStyle(color = color)) { append(token) }
+            cursor = match.range.last + 1
+        }
+        append(code.substring(cursor))
+    }
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -1695,8 +1905,29 @@ private fun PreferenceOptions(
 private fun Composer(
     contextUsage: ContextUsage?,
     value: String,
+    attachments: List<ChatAttachment>,
+    importingAttachments: Boolean,
     generating: Boolean,
     modelAvailable: Boolean,
+    model: String,
+    models: List<String>,
+    refreshingModels: Boolean,
+    canRefreshModels: Boolean,
+    modelPickerVisible: Boolean,
+    onOpenModelPicker: () -> Unit,
+    onCloseModelPicker: () -> Unit,
+    onSelectModel: (String) -> Unit,
+    onRefreshModels: () -> Unit,
+    actionsExpanded: Boolean,
+    onActionsExpandedChange: (Boolean) -> Unit,
+    onNewChat: () -> Unit,
+    onIncognito: () -> Unit,
+    onShowMemories: () -> Unit,
+    onShowAppearance: () -> Unit,
+    onShowConnection: () -> Unit,
+    onAddPhotos: () -> Unit,
+    onAddTextFile: () -> Unit,
+    onRemoveAttachment: (ChatAttachment) -> Unit,
     compact: Boolean,
     onValueChange: (String) -> Unit,
     onSend: () -> Unit,
@@ -1712,7 +1943,7 @@ private fun Composer(
         AnimatedVisibility(visible = contextUsage != null, enter = fadeIn(tween(180)), exit = fadeOut(tween(140))) {
             contextUsage?.let { usage -> ContextMeter(usage) }
         }
-        val canSend = !generating && modelAvailable && value.isNotBlank()
+        val canSend = !generating && modelAvailable && (value.isNotBlank() || attachments.isNotEmpty())
         val actionColor by animateColorAsState(
             targetValue = when {
                 generating -> Color(0xFFF29B91)
@@ -1723,22 +1954,36 @@ private fun Composer(
             label = "composer action color",
         )
         Surface(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 10.dp).animateContentSize(tween(160)),
-            shape = RoundedCornerShape(27.dp),
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 10.dp)
+                .animateContentSize(animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 520f)),
+            shape = RoundedCornerShape(28.dp),
             color = Panel,
             border = BorderStroke(1.dp, if (generating) MaterialTheme.colorScheme.error.copy(alpha = 0.55f) else Outline),
-            tonalElevation = 3.dp,
         ) {
-            Row(
-                modifier = Modifier.padding(if (compact) 4.dp else 6.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
+            Column(Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
+                if (attachments.isNotEmpty()) {
+                    AttachmentStrip(
+                        attachments = attachments,
+                        onRemove = onRemoveAttachment,
+                        modifier = Modifier.padding(start = 5.dp, top = 3.dp, bottom = 4.dp),
+                    )
+                    if (attachments.any { it.mimeType.startsWith("image/") }) {
+                        Text(
+                            "Image understanding needs a vision-capable Ollama model.",
+                            modifier = Modifier.padding(start = 9.dp, bottom = 5.dp),
+                            color = Muted,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                }
                 BasicTextField(
                     value = value,
                     onValueChange = onValueChange,
                     modifier = Modifier
-                        .weight(1f)
-                        .padding(horizontal = 12.dp, vertical = if (compact) 7.dp else 9.dp)
+                        .fillMaxWidth()
+                        .padding(horizontal = 8.dp, vertical = if (compact) 5.dp else 8.dp)
                         .defaultMinSize(minHeight = 30.dp)
                         .semantics { contentDescription = "Message your model" },
                     textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
@@ -1760,16 +2005,125 @@ private fun Composer(
                         }
                     },
                 )
-                IconButton(
-                    onClick = if (generating) onStop else onSend,
-                    enabled = generating || canSend,
-                    modifier = Modifier.size(48.dp).clip(CircleShape).background(actionColor),
-                ) {
-                    AnimatedContent(targetState = generating, label = "composer action icon") { isGenerating ->
-                        if (isGenerating) {
-                            Icon(Icons.Default.Stop, contentDescription = "Stop reply", tint = Ink)
-                        } else {
-                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message", tint = if (canSend) Ink else Muted)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Box {
+                        IconButton(onClick = { onActionsExpandedChange(true) }, enabled = !importingAttachments, modifier = Modifier.size(42.dp)) {
+                            if (importingAttachments) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Mint)
+                            else Icon(Icons.Default.Add, contentDescription = "Add attachments or open chat actions", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                        DropdownMenu(expanded = actionsExpanded, onDismissRequest = { onActionsExpandedChange(false) }) {
+                            DropdownMenuItem(
+                                text = { Text("Photo or screenshot") },
+                                leadingIcon = { Icon(Icons.Default.Image, contentDescription = null) },
+                                onClick = { onActionsExpandedChange(false); onAddPhotos() },
+                            )
+                            DropdownMenuItem(
+                                text = { Text("Text file") },
+                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, contentDescription = null) },
+                                onClick = { onActionsExpandedChange(false); onAddTextFile() },
+                            )
+                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                            DropdownMenuItem(text = { Text("New chat") }, onClick = onNewChat)
+                            DropdownMenuItem(text = { Text("Incognito chat") }, onClick = onIncognito)
+                            DropdownMenuItem(text = { Text("Memory") }, onClick = onShowMemories)
+                            DropdownMenuItem(text = { Text("Appearance") }, onClick = onShowAppearance)
+                            DropdownMenuItem(text = { Text("Connection settings") }, onClick = onShowConnection)
+                        }
+                    }
+                    Surface(
+                        modifier = Modifier.clip(CircleShape).clickable(enabled = modelAvailable, onClick = onOpenModelPicker),
+                        shape = CircleShape,
+                        color = SoftPanel,
+                    ) {
+                        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(
+                                model.ifBlank { "Choose model" }.substringAfterLast("/"),
+                                color = if (modelAvailable) MaterialTheme.colorScheme.onSurface else Muted,
+                                style = MaterialTheme.typography.labelLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            Icon(Icons.Default.ExpandMore, contentDescription = "Choose model", tint = Muted, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    if (modelAvailable) {
+                        IconButton(onClick = onRefreshModels, enabled = canRefreshModels, modifier = Modifier.size(40.dp)) {
+                            if (refreshingModels) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = Mint)
+                            else Icon(Icons.Default.Refresh, contentDescription = "Refresh Ollama models", tint = Muted, modifier = Modifier.size(18.dp))
+                        }
+                    }
+                    Spacer(Modifier.weight(1f))
+                    IconButton(
+                        onClick = if (generating) onStop else onSend,
+                        enabled = generating || canSend,
+                        modifier = Modifier.size(42.dp).clip(CircleShape).background(actionColor),
+                    ) {
+                        AnimatedContent(targetState = generating, label = "composer action icon") { isGenerating ->
+                            if (isGenerating) Icon(Icons.Default.Stop, contentDescription = "Stop reply", tint = Ink)
+                            else Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message", tint = if (canSend) Ink else Muted)
+                        }
+                    }
+                }
+            }
+        }
+    }
+    if (modelPickerVisible) {
+        ModelPickerSheet(
+            models = models,
+            selectedModel = model,
+            refreshing = refreshingModels,
+            canRefresh = canRefreshModels,
+            onRefresh = onRefreshModels,
+            onSelect = onSelectModel,
+            onDismiss = onCloseModelPicker,
+        )
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun ModelPickerSheet(
+    models: List<String>,
+    selectedModel: String,
+    refreshing: Boolean,
+    canRefresh: Boolean,
+    onRefresh: () -> Unit,
+    onSelect: (String) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = MaterialTheme.colorScheme.surface,
+        dragHandle = null,
+    ) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 12.dp, bottom = 24.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Choose a model", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text("Installed on your laptop", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
+                IconButton(onClick = onRefresh, enabled = canRefresh) {
+                    if (refreshing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                    else Icon(Icons.Default.Refresh, contentDescription = "Refresh models")
+                }
+                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close model picker") }
+            }
+            Spacer(Modifier.height(14.dp))
+            LazyColumn(
+                modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
+                verticalArrangement = Arrangement.spacedBy(5.dp),
+            ) {
+                items(models, key = { it }) { item ->
+                    val selected = item == selectedModel
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { onSelect(item) },
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.32f) else Color.Transparent),
+                    ) {
+                        Row(Modifier.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Text(item, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (selected) Icon(Icons.Default.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
                         }
                     }
                 }

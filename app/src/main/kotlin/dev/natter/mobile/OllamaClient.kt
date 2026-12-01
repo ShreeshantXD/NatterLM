@@ -19,12 +19,13 @@ import org.json.JSONObject
 import java.io.IOException
 import java.io.BufferedReader
 import java.io.InputStreamReader
+import java.io.File
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.util.concurrent.TimeUnit
 
-data class ChatTurn(val role: String, val content: String)
+data class ChatTurn(val role: String, val content: String, val imagePaths: List<String> = emptyList())
 data class ContextUsage(val promptTokens: Int, val contextLength: Int)
 
 interface InferenceBackend {
@@ -66,15 +67,27 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
         onToken: suspend (String) -> Unit,
     ): ContextUsage? {
         val base = validateEndpoint(endpoint)
-        val messages = JSONArray().apply {
-            turns.forEach { turn ->
-                put(JSONObject().put("role", turn.role).put("content", turn.content))
+        val payload = withContext(Dispatchers.IO) {
+            val messages = JSONArray().apply {
+                turns.forEach { turn ->
+                    val message = JSONObject().put("role", turn.role).put("content", turn.content)
+                    if (turn.imagePaths.isNotEmpty()) {
+                        message.put("images", JSONArray().apply {
+                            turn.imagePaths.forEach { path ->
+                                val image = File(path)
+                                if (!image.isFile) throw IOException("An attached image is no longer available. Remove it and attach it again.")
+                                put(java.util.Base64.getEncoder().encodeToString(image.readBytes()))
+                            }
+                        })
+                    }
+                    put(message)
+                }
             }
+            JSONObject()
+                .put("model", model)
+                .put("messages", messages)
+                .put("stream", true)
         }
-        val payload = JSONObject()
-            .put("model", model)
-            .put("messages", messages)
-            .put("stream", true)
 
         var promptTokens: Int? = null
         streamEvents(base, payload).collect { event ->
