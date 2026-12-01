@@ -2,13 +2,27 @@ package dev.natter.mobile
 
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import androidx.activity.SystemBarStyle
+import androidx.activity.enableEdgeToEdge
 import androidx.activity.compose.setContent
 import androidx.lifecycle.ViewModelProvider
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.animateContentSize
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.DragInteraction
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -18,9 +32,10 @@ import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.imePadding
-import androidx.compose.foundation.layout.navigationBars
+import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -30,6 +45,8 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.selection.SelectionContainer
@@ -38,12 +55,16 @@ import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.History
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
@@ -80,9 +101,14 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.Dispatchers
@@ -90,15 +116,21 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
-private val Ink = Color(0xFF111416)
-private val Panel = Color(0xFF1B2022)
-private val SoftPanel = Color(0xFF242B2D)
-private val Mint = Color(0xFF9BE7C3)
-private val Muted = Color(0xFFA5B0AD)
+private val Ink = Color(0xFF0B100E)
+private val Panel = Color(0xFF141B18)
+private val SoftPanel = Color(0xFF1C2621)
+private val Outline = Color(0xFF2A3730)
+private val Mint = Color(0xFFA6E8C4)
+private val Muted = Color(0xFFA5B2AB)
+private val Warning = Color(0xFFF2CB7E)
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        enableEdgeToEdge(
+            statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+            navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
+        )
         val replyViewModel = ViewModelProvider(this)[ReplyViewModel::class.java]
         setContent {
             MaterialTheme(
@@ -107,8 +139,11 @@ class MainActivity : ComponentActivity() {
                     onPrimary = Ink,
                     background = Ink,
                     surface = Panel,
-                    onSurface = Color(0xFFEAF0EE),
+                    onSurface = Color(0xFFEAF1ED),
+                    onSurfaceVariant = Muted,
                     secondary = Muted,
+                    outline = Outline,
+                    surfaceTint = Mint,
                     error = Color(0xFFFF8F83),
                 ),
             ) {
@@ -464,8 +499,9 @@ private fun NatterScreen(replyViewModel: ReplyViewModel) {
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .background(Brush.verticalGradient(listOf(Ink, Color(0xFF101713), Ink)))
                 .imePadding()
-                .padding(WindowInsets.navigationBars.asPaddingValues()),
+                .padding(WindowInsets.safeDrawing.asPaddingValues()),
         ) {
             TopBar(
                 connected = connected,
@@ -488,71 +524,87 @@ private fun NatterScreen(replyViewModel: ReplyViewModel) {
                 },
             )
 
-            if (showSettings || !connected) {
-                ConnectionPanel(
-                    endpoint = endpoint,
-                    onEndpointChange = { endpoint = it; discoveredServers = emptyList() },
-                    connecting = connecting,
-                    discovering = discovering,
-                    discoveredServers = discoveredServers,
-                    error = error,
-                    connected = connected,
-                    onConnect = ::connect,
-                    onDiscover = ::discover,
-                    onUseServer = { server -> endpoint = server.endpoint; discoveredServers = emptyList(); connect() },
-                )
+            AnimatedVisibility(
+                visible = showSettings || !connected,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 18 },
+                exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 18 },
+            ) {
+                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                    ConnectionPanel(
+                        modifier = Modifier.fillMaxWidth(),
+                        endpoint = endpoint,
+                        onEndpointChange = { endpoint = it; discoveredServers = emptyList() },
+                        connecting = connecting,
+                        discovering = discovering,
+                        discoveredServers = discoveredServers,
+                        error = error,
+                        connected = connected,
+                        onConnect = ::connect,
+                        onDiscover = ::discover,
+                        onUseServer = { server -> endpoint = server.endpoint; discoveredServers = emptyList(); connect() },
+                    )
+                }
             }
 
-            if (connected && !showSettings) {
-                if (messages.isEmpty()) {
-                    EmptyConversation(model = selectedModel, modifier = Modifier.weight(1f))
-                } else {
-                    Box(Modifier.weight(1f).fillMaxWidth()) {
-                        LazyColumn(
-                            modifier = Modifier.fillMaxSize(),
-                            state = listState,
-                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-                            verticalArrangement = Arrangement.spacedBy(14.dp),
-                        ) {
-                            itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
-                                MessageBubble(
-                                    message = message,
-                                    generating = generating,
-                                    onCopy = { copyText("Natter message", message.content) },
-                                    onCopyCode = { code -> copyText("Natter code", code) },
-                                    onRetry = {
-                                        if (index < messages.lastIndex) regeneratingMessage = message
-                                        else regenerateReply(message.id)
-                                    },
-                                    onEdit = {
-                                        editingMessage = message
-                                        editDraft = message.content
-                                    },
-                                )
+            AnimatedVisibility(
+                visible = connected && !showSettings,
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 24 },
+                exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 24 },
+            ) {
+                Column(Modifier.fillMaxSize()) {
+                    if (messages.isEmpty()) {
+                        EmptyConversation(
+                            model = selectedModel,
+                            modifier = Modifier.weight(1f),
+                            onPromptSelected = { messageText = it },
+                        )
+                    } else {
+                        Box(Modifier.weight(1f).fillMaxWidth()) {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize(),
+                                state = listState,
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                                verticalArrangement = Arrangement.spacedBy(14.dp),
+                            ) {
+                                itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
+                                    MessageBubble(
+                                        message = message,
+                                        generating = generating,
+                                        onCopy = { copyText("Natter message", message.content) },
+                                        onCopyCode = { code -> copyText("Natter code", code) },
+                                        onRetry = {
+                                            if (index < messages.lastIndex) regeneratingMessage = message
+                                            else regenerateReply(message.id)
+                                        },
+                                        onEdit = {
+                                            editingMessage = message
+                                            editDraft = message.content
+                                        },
+                                    )
+                                }
                             }
-                        }
-                        if (!followLatest) {
-                            TextButton(
+                            JumpToLatestButton(
+                                visible = !followLatest,
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
                                 onClick = {
                                     followLatest = true
                                     scope.launch { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex) }
                                 },
-                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
-                            ) { Text("Jump to latest ↓", color = Mint) }
+                            )
                         }
                     }
+                    Composer(
+                        contextUsage = contextUsage,
+                        value = messageText,
+                        generating = generating,
+                        modelAvailable = selectedModel.isNotBlank(),
+                        onValueChange = { messageText = it },
+                        onSend = ::sendMessage,
+                        onStop = ::stopGeneration,
+                    )
                 }
-                Composer(
-                    contextUsage = contextUsage,
-                    value = messageText,
-                    generating = generating,
-                    modelAvailable = selectedModel.isNotBlank(),
-                    onValueChange = { messageText = it },
-                    onSend = ::sendMessage,
-                    onStop = ::stopGeneration,
-                )
-            } else if (!connected) {
-                EmptyConversation(model = "", modifier = Modifier.weight(1f))
             }
         }
         if (showChatHistory) {
@@ -624,39 +676,59 @@ private fun TopBar(
     onSettings: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
+    val statusColor by animateColorAsState(
+        targetValue = if (connected) Mint else Muted,
+        animationSpec = tween(260),
+        label = "connection status color",
+    )
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 14.dp),
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(38.dp).clip(RoundedCornerShape(13.dp)).background(Mint), contentAlignment = Alignment.Center) {
-                Text("n", color = Ink, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
+            Box(Modifier.size(40.dp).clip(RoundedCornerShape(15.dp)).background(Brush.linearGradient(listOf(Mint, Color(0xFF79CBA1)))), contentAlignment = Alignment.Center) {
+                Text("N", color = Ink, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
             }
-            Spacer(Modifier.width(11.dp))
+            Spacer(Modifier.width(10.dp))
             Column {
-                Text("Natter", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleMedium)
+                Text("Natter", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, letterSpacing = (-0.3).sp)
                 Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(if (connected) Mint else Muted))
+                    Box(Modifier.size(6.dp).clip(CircleShape).background(statusColor))
                     Spacer(Modifier.width(6.dp))
-                    Text(if (connected) "LOCAL CONNECTION" else "PRIVATE MODEL CHAT", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    Text(if (connected) "On your network" else "Private model chat", color = Muted, style = MaterialTheme.typography.labelSmall)
                 }
             }
         }
-        Row(verticalAlignment = Alignment.CenterVertically) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
             if (connected) {
                 Box {
-                    TextButton(onClick = { onModelMenu(true) }) {
-                        Text(model.substringAfterLast("/").substringBefore(":"), color = Mint, maxLines = 1)
+                    Surface(shape = CircleShape, color = SoftPanel, border = BorderStroke(1.dp, Outline)) {
+                        TextButton(onClick = { onModelMenu(true) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)) {
+                            Text(
+                                model.substringAfterLast("/").substringBefore(":"),
+                                color = Mint,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                style = MaterialTheme.typography.labelLarge,
+                            )
+                            Icon(Icons.Default.ExpandMore, contentDescription = "Choose model", tint = Mint, modifier = Modifier.size(18.dp))
+                        }
                     }
                     DropdownMenu(expanded = modelMenu, onDismissRequest = { onModelMenu(false) }) {
                         models.forEach { item -> DropdownMenuItem(text = { Text(item) }, onClick = { onSelectModel(item) }) }
                     }
                 }
             }
+            IconButton(onClick = onOpenChats) {
+                Icon(Icons.Default.History, contentDescription = "Chat history", tint = Muted)
+            }
+            IconButton(onClick = onNewChat) {
+                Icon(Icons.Default.Add, contentDescription = "New chat", tint = Muted)
+            }
             Box {
                 IconButton(onClick = { onChatActionMenu(true) }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Chat menu", tint = Muted)
+                    Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = Muted)
                 }
                 DropdownMenu(expanded = chatActionMenu, onDismissRequest = { onChatActionMenu(false) }) {
                     DropdownMenuItem(text = { Text("Chat history") }, onClick = onOpenChats)
@@ -672,7 +744,23 @@ private fun TopBar(
 }
 
 @Composable
+private fun JumpToLatestButton(visible: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    AnimatedVisibility(visible = visible, modifier = modifier, enter = fadeIn(tween(140)), exit = fadeOut(tween(120))) {
+        Surface(
+            modifier = Modifier.clickable(onClick = onClick),
+            shape = CircleShape,
+            color = SoftPanel,
+            border = BorderStroke(1.dp, Outline),
+            tonalElevation = 4.dp,
+        ) {
+            Text("Jump to latest ↓", color = Mint, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+        }
+    }
+}
+
+@Composable
 private fun ConnectionPanel(
+    modifier: Modifier = Modifier,
     endpoint: String,
     onEndpointChange: (String) -> Unit,
     connecting: Boolean,
@@ -685,19 +773,31 @@ private fun ConnectionPanel(
     onUseServer: (DiscoveredOllama) -> Unit,
 ) {
     Card(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
-        shape = RoundedCornerShape(24.dp),
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 18.dp, vertical = 12.dp)
+            .animateContentSize(),
+        shape = RoundedCornerShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = Panel),
     ) {
-        Column(Modifier.padding(20.dp)) {
-            Text(if (connected) "Connection" else "Connect to your laptop", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.height(6.dp))
+        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(22.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(Modifier.size(48.dp).clip(RoundedCornerShape(17.dp)).background(SoftPanel), contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.Wifi, contentDescription = null, tint = Mint, modifier = Modifier.size(23.dp))
+                }
+                Spacer(Modifier.width(14.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (connected) "Connection settings" else "Your model, your network", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text(if (connected) "Manage your Ollama server" else "Connect to Ollama on your laptop", color = Muted, style = MaterialTheme.typography.bodySmall)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
             Text(
-                "Your model stays on Ollama. Natter sends chats over your local Wi-Fi; it does not use a cloud service.",
+                "Your model stays on your computer. Chats travel over your local Wi-Fi and never use a cloud service.",
                 color = Muted,
                 style = MaterialTheme.typography.bodyMedium,
             )
-            Spacer(Modifier.height(18.dp))
+            Spacer(Modifier.height(20.dp))
             OutlinedTextField(
                 value = endpoint,
                 onValueChange = onEndpointChange,
@@ -709,16 +809,22 @@ private fun ConnectionPanel(
                 keyboardActions = KeyboardActions(onDone = { onConnect() }),
                 shape = RoundedCornerShape(16.dp),
             )
-            if (error != null) {
-                Spacer(Modifier.height(10.dp))
-                Text(error, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall)
+            AnimatedVisibility(visible = error != null, enter = fadeIn(tween(160)), exit = fadeOut(tween(120))) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
+                    shape = RoundedCornerShape(14.dp),
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.10f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
+                ) {
+                    Text(error.orEmpty(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+                }
             }
-            Spacer(Modifier.height(14.dp))
+            Spacer(Modifier.height(16.dp))
             Button(
                 onClick = onConnect,
                 enabled = endpoint.isNotBlank() && !connecting,
-                modifier = Modifier.fillMaxWidth().height(50.dp),
-                shape = RoundedCornerShape(16.dp),
+                modifier = Modifier.fillMaxWidth().height(54.dp),
+                shape = RoundedCornerShape(18.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Ink),
             ) {
                 if (connecting) CircularProgressIndicator(Modifier.size(19.dp), strokeWidth = 2.dp, color = Ink)
@@ -726,44 +832,74 @@ private fun ConnectionPanel(
                 Spacer(Modifier.width(8.dp))
                 Text(if (connecting) "Checking…" else if (connected) "Refresh models" else "Test connection")
             }
-            TextButton(onClick = onDiscover, enabled = !discovering && !connecting, modifier = Modifier.fillMaxWidth()) {
+            TextButton(onClick = onDiscover, enabled = !discovering && !connecting, modifier = Modifier.fillMaxWidth().height(48.dp)) {
                 if (discovering) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp, color = Mint)
-                else Text("Find Ollama on this Wi-Fi", color = Mint)
-                if (discovering) {
-                    Spacer(Modifier.width(8.dp))
-                    Text("Searching…", color = Mint)
-                }
+                else Icon(Icons.Default.Wifi, contentDescription = null, tint = Mint)
+                Spacer(Modifier.width(8.dp))
+                Text(if (discovering) "Searching this Wi-Fi…" else "Find Ollama on this Wi-Fi", color = Mint)
             }
             discoveredServers.forEach { server ->
-                TextButton(onClick = { onUseServer(server) }, modifier = Modifier.fillMaxWidth()) {
-                    Text("${server.endpoint} · ${server.modelCount} models", color = Mint, maxLines = 1)
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp).clickable { onUseServer(server) },
+                    shape = RoundedCornerShape(14.dp),
+                    color = SoftPanel,
+                ) {
+                    Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
+                        Text(server.endpoint, color = Mint, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
+                        Text("${server.modelCount} installed models · Tap to connect", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    }
                 }
             }
-            Spacer(Modifier.height(14.dp))
-            Text("Keep both devices on the same Wi-Fi. No internet is needed for chats.", color = Muted, style = MaterialTheme.typography.labelSmall)
+            Spacer(Modifier.height(16.dp))
+            Surface(shape = RoundedCornerShape(14.dp), color = SoftPanel) {
+                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.Wifi, contentDescription = null, tint = Mint, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(9.dp))
+                    Text("Keep your phone and laptop on the same Wi-Fi. Internet is not needed.", color = Muted, style = MaterialTheme.typography.labelSmall)
+                }
+            }
         }
     }
 }
 
 @Composable
-private fun EmptyConversation(model: String, modifier: Modifier = Modifier) {
+private fun EmptyConversation(model: String, modifier: Modifier = Modifier, onPromptSelected: (String) -> Unit) {
+    val suggestions = listOf("Explain an idea simply", "Help me plan a project", "Improve a piece of writing")
     Column(
-        modifier = modifier.fillMaxWidth().padding(28.dp),
+        modifier = modifier.fillMaxWidth().padding(horizontal = 22.dp, vertical = 26.dp),
         horizontalAlignment = Alignment.CenterHorizontally,
         verticalArrangement = Arrangement.Center,
     ) {
-        Box(Modifier.size(58.dp).clip(RoundedCornerShape(20.dp)).background(SoftPanel), contentAlignment = Alignment.Center) {
-            Text("✳", color = Mint, style = MaterialTheme.typography.headlineMedium)
+        Box(Modifier.size(68.dp).clip(RoundedCornerShape(24.dp)).background(Brush.linearGradient(listOf(SoftPanel, Color(0xFF26352D)))), contentAlignment = Alignment.Center) {
+            Text("✦", color = Mint, style = MaterialTheme.typography.headlineMedium)
         }
-        Spacer(Modifier.height(20.dp))
-        Text(if (model.isBlank()) "Your model stays yours." else "Start a conversation", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+        Spacer(Modifier.height(22.dp))
+        Text("What’s on your mind?", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.Bold, letterSpacing = (-0.4).sp)
         Spacer(Modifier.height(8.dp))
         Text(
-            if (model.isBlank()) "Connect to Ollama on your laptop over local Wi-Fi."
-            else "Chatting with $model on your local network.",
+            "Chat privately with $model running on your laptop. Your messages stay on your network.",
             color = Muted,
             style = MaterialTheme.typography.bodyMedium,
+            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
         )
+        Spacer(Modifier.height(24.dp))
+        Text("TRY A STARTER", color = Muted, style = MaterialTheme.typography.labelSmall, letterSpacing = 1.1.sp)
+        Spacer(Modifier.height(10.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            suggestions.forEach { suggestion ->
+                Surface(
+                    modifier = Modifier.clickable { onPromptSelected(suggestion) },
+                    shape = CircleShape,
+                    color = Panel,
+                    border = BorderStroke(1.dp, Outline),
+                ) {
+                    Text(suggestion, color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp), maxLines = 1)
+                }
+            }
+        }
     }
 }
 
@@ -781,35 +917,38 @@ private fun MessageBubble(
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
         Column(Modifier.fillMaxWidth(if (isUser) 0.86f else 0.96f)) {
             if (!isUser) {
-                Text(
-                    message.model ?: "Assistant",
-                    color = Muted,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
-                )
+                Surface(shape = CircleShape, color = SoftPanel, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)) {
+                    Text(
+                        message.model ?: "Assistant",
+                        color = Muted,
+                        style = MaterialTheme.typography.labelSmall,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
             Surface(
-                color = if (isUser) SoftPanel else Panel,
+                color = if (isUser) Color(0xFF20372C) else Panel,
                 shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = if (isUser) 6.dp else 20.dp, bottomStart = if (isUser) 20.dp else 6.dp),
                 modifier = Modifier
                     .fillMaxWidth()
+                    .animateContentSize(tween(180))
                     .combinedClickable(
                         onClick = {},
                         onLongClick = { if (isUser && !generating) onEdit() },
                     ),
+                border = BorderStroke(1.dp, if (isUser) Color(0xFF315440) else Outline),
             ) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 13.dp)) {
-                    when (message.status) {
-                        MessageStatus.WAITING -> Text("Waiting for model…", color = Muted, style = MaterialTheme.typography.bodyMedium)
-                        MessageStatus.STREAMING -> { if (message.content.isBlank()) Text("Waiting for model…", color = Muted, style = MaterialTheme.typography.bodyMedium) }
-                        else -> Unit
-                    }
                     if (message.content.isNotBlank()) {
                         SelectionContainer {
                             MarkdownMessage(message.content, onCopyCode)
                         }
                     }
                     when (message.status) {
+                        MessageStatus.WAITING -> ReplyStatus("Waiting for model…")
+                        MessageStatus.STREAMING -> ReplyStatus(if (message.content.isBlank()) "Waiting for model…" else "Generating")
                         MessageStatus.STOPPED -> Text("Stopped · partial reply kept.", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp))
                         MessageStatus.FAILED -> Text(message.error ?: "Reply failed. Your prompt is still here.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
                         else -> Unit
@@ -840,6 +979,14 @@ private fun MessageBubble(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ReplyStatus(label: String) {
+    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+        CircularProgressIndicator(Modifier.size(13.dp), color = Mint, strokeWidth = 2.dp)
+        Text(label, color = Muted, style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -965,27 +1112,44 @@ private fun ChatHistorySheet(
                 verticalAlignment = Alignment.CenterVertically,
                 horizontalArrangement = Arrangement.SpaceBetween,
             ) {
-                Text("Your chats", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                TextButton(onClick = onNewChat) { Text("New chat", color = Mint) }
+                Column {
+                    Text("Your chats", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+                    Text("Saved locally on this phone", color = Muted, style = MaterialTheme.typography.labelSmall)
+                }
+                TextButton(onClick = onNewChat) {
+                    Icon(Icons.Default.Add, contentDescription = null, tint = Mint)
+                    Spacer(Modifier.width(4.dp))
+                    Text("New chat", color = Mint)
+                }
             }
             if (conversations.isEmpty()) {
-                Text("Your saved conversations will appear here.", color = Muted, modifier = Modifier.padding(vertical = 24.dp))
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
+                    shape = RoundedCornerShape(18.dp),
+                    color = SoftPanel,
+                ) {
+                    Text("Your saved conversations will appear here.", color = Muted, modifier = Modifier.padding(18.dp), style = MaterialTheme.typography.bodyMedium)
+                }
             } else {
-                LazyColumn(modifier = Modifier.fillMaxWidth().height(420.dp)) {
+                LazyColumn(modifier = Modifier.fillMaxWidth().height(420.dp).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
                     items(conversations, key = { it.id }) { chat ->
-                        Row(
-                            modifier = Modifier.fillMaxWidth().clickable { onOpenChat(chat) }.padding(vertical = 8.dp),
-                            verticalAlignment = Alignment.CenterVertically,
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().animateContentSize(tween(160)).clickable { onOpenChat(chat) },
+                            shape = RoundedCornerShape(17.dp),
+                            color = if (chat.id == selectedId) Color(0xFF20372C) else Color.Transparent,
+                            border = BorderStroke(1.dp, if (chat.id == selectedId) Color(0xFF315440) else Color.Transparent),
                         ) {
-                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                Text(chat.title, maxLines = 1, fontWeight = if (chat.id == selectedId) FontWeight.SemiBold else FontWeight.Normal)
-                                Text(chat.model.ifBlank { "No model selected" }, maxLines = 1, color = Muted, style = MaterialTheme.typography.labelSmall)
-                            }
-                            IconButton(onClick = { editingChat = chat; editedTitle = chat.title }) {
-                                Icon(Icons.Default.Edit, contentDescription = "Rename ${chat.title}", tint = Muted)
-                            }
-                            IconButton(onClick = { deletingChat = chat }) {
-                                Icon(Icons.Default.Delete, contentDescription = "Delete ${chat.title}", tint = Muted)
+                            Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                    Text(chat.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (chat.id == selectedId) FontWeight.SemiBold else FontWeight.Medium)
+                                    Text(chat.model.ifBlank { "No model selected" }, maxLines = 1, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                }
+                                IconButton(onClick = { editingChat = chat; editedTitle = chat.title }) {
+                                    Icon(Icons.Default.Edit, contentDescription = "Rename ${chat.title}", tint = Muted)
+                                }
+                                IconButton(onClick = { deletingChat = chat }) {
+                                    Icon(Icons.Default.Delete, contentDescription = "Delete ${chat.title}", tint = Muted)
+                                }
                             }
                         }
                     }
@@ -1039,32 +1203,69 @@ private fun Composer(
     onStop: () -> Unit,
 ) {
     Column {
-        if (contextUsage != null) ContextMeter(contextUsage)
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-            verticalAlignment = Alignment.Bottom,
+        AnimatedVisibility(visible = contextUsage != null, enter = fadeIn(tween(180)), exit = fadeOut(tween(140))) {
+            contextUsage?.let { usage -> ContextMeter(usage) }
+        }
+        val canSend = !generating && modelAvailable && value.isNotBlank()
+        val actionColor by animateColorAsState(
+            targetValue = when {
+                generating -> Color(0xFFF29B91)
+                canSend -> Mint
+                else -> SoftPanel
+            },
+            animationSpec = tween(180),
+            label = "composer action color",
+        )
+        Surface(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp).animateContentSize(tween(180)),
+            shape = RoundedCornerShape(27.dp),
+            color = Panel,
+            border = BorderStroke(1.dp, if (generating) Color(0xFF66413D) else Outline),
+            tonalElevation = 3.dp,
         ) {
-            OutlinedTextField(
-                value = value,
-                onValueChange = onValueChange,
-                modifier = Modifier.weight(1f),
-                placeholder = { Text("Message your model…", color = Muted) },
-                maxLines = 5,
-                enabled = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                shape = RoundedCornerShape(22.dp),
-            )
-            Spacer(Modifier.width(8.dp))
-            val canSend = !generating && modelAvailable && value.isNotBlank()
-            IconButton(
-                onClick = if (generating) onStop else onSend,
-                enabled = generating || canSend,
-                modifier = Modifier.size(52.dp).clip(CircleShape).background(if (generating || canSend) Mint else SoftPanel),
+            Row(
+                modifier = Modifier.padding(6.dp),
+                verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (generating) {
-                    Icon(Icons.Default.Stop, contentDescription = "Stop reply", tint = Ink)
-                } else {
-                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message", tint = if (canSend) Ink else Muted)
+                BasicTextField(
+                    value = value,
+                    onValueChange = onValueChange,
+                    modifier = Modifier
+                        .weight(1f)
+                        .padding(horizontal = 12.dp, vertical = 9.dp)
+                        .defaultMinSize(minHeight = 30.dp)
+                        .semantics { contentDescription = "Message your model" },
+                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
+                    cursorBrush = SolidColor(Mint),
+                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
+                    maxLines = 5,
+                    decorationBox = { innerTextField ->
+                        Box(contentAlignment = Alignment.CenterStart) {
+                            if (value.isEmpty()) {
+                                Text(
+                                    if (modelAvailable) "Message your model…" else "Choose a model to begin",
+                                    color = Muted,
+                                    style = MaterialTheme.typography.bodyLarge,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                            innerTextField()
+                        }
+                    },
+                )
+                IconButton(
+                    onClick = if (generating) onStop else onSend,
+                    enabled = generating || canSend,
+                    modifier = Modifier.size(48.dp).clip(CircleShape).background(actionColor),
+                ) {
+                    AnimatedContent(targetState = generating, label = "composer action icon") { isGenerating ->
+                        if (isGenerating) {
+                            Icon(Icons.Default.Stop, contentDescription = "Stop reply", tint = Ink)
+                        } else {
+                            Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message", tint = if (canSend) Ink else Muted)
+                        }
+                    }
                 }
             }
         }
@@ -1074,19 +1275,31 @@ private fun Composer(
 @Composable
 private fun ContextMeter(usage: ContextUsage) {
     val percentage = (usage.promptTokens.toFloat() / usage.contextLength.toFloat()).coerceIn(0f, 1f)
+    val animatedPercentage by animateFloatAsState(percentage, animationSpec = tween(360), label = "context usage")
     val nearLimit = percentage >= 0.8f
-    val label = "Last request: ${usage.promptTokens} / ${usage.contextLength} context tokens · ${(percentage * 100).toInt()}%"
-    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
-        Text(label, color = if (nearLimit) MaterialTheme.colorScheme.error else Muted, style = MaterialTheme.typography.labelSmall)
-        if (nearLimit) {
-            Text("Near the context limit; older messages may not fit.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp),
+        shape = RoundedCornerShape(17.dp),
+        color = Panel,
+        border = BorderStroke(1.dp, Outline),
+    ) {
+        Column(Modifier.padding(horizontal = 13.dp, vertical = 10.dp)) {
+            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Context window", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+                Text("${(percentage * 100).toInt()}%", color = if (nearLimit) Warning else Mint, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold)
+            }
+            Spacer(Modifier.height(2.dp))
+            Text("${usage.promptTokens} of ${usage.contextLength} tokens in the last request", color = Muted, style = MaterialTheme.typography.labelSmall)
+            if (nearLimit) {
+                Text("Older messages may not fit in the model’s context.", color = Warning, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 4.dp))
+            }
+            Spacer(Modifier.height(8.dp))
+            androidx.compose.material3.LinearProgressIndicator(
+                progress = { animatedPercentage },
+                modifier = Modifier.fillMaxWidth().height(5.dp).clip(CircleShape),
+                color = if (nearLimit) Warning else Mint,
+                trackColor = SoftPanel,
+            )
         }
-        Spacer(Modifier.height(5.dp))
-        androidx.compose.material3.LinearProgressIndicator(
-            progress = { percentage },
-            modifier = Modifier.fillMaxWidth().height(4.dp),
-            color = Mint,
-            trackColor = SoftPanel,
-        )
     }
 }
