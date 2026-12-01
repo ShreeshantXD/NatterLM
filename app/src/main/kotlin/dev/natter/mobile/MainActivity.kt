@@ -497,13 +497,19 @@ private fun NatterScreen(
                 val found = connection.listModels()
                 if (found.isEmpty()) {
                     connected = false
+                    models = emptyList()
                     error = "Ollama is reachable, but it has no models yet. Install one on your laptop first."
                 } else {
                     models = found
                     backend = connection
-                    selectedModel = found.firstOrNull { it == selectedModel }
+                    val refreshedSelection = found.firstOrNull { it == selectedModel }
                         ?: found.firstOrNull { it == preferences.getString("model", "") }
                         ?: found.first()
+                    if (selectedModel.isNotBlank() && selectedModel != refreshedSelection) {
+                        stopGeneration()
+                        contextUsage = null
+                    }
+                    selectedModel = refreshedSelection
                     preferences.edit().putString("model", selectedModel).apply()
                     connected = true
                     showSettings = false
@@ -676,8 +682,11 @@ private fun NatterScreen(
                 connected = connected,
                 model = selectedModel,
                 models = models,
+                refreshingModels = connecting,
+                canRefreshModels = connected && !connecting && !generating,
                 modelMenu = modelMenu,
                 onModelMenu = { modelMenu = it },
+                onRefreshModels = ::connect,
                 onSelectModel = { stopGeneration(); selectedModel = it; preferences.edit().putString("model", it).apply(); contextUsage = null; modelMenu = false },
                 chatActionMenu = chatActionMenu,
                 onChatActionMenu = { chatActionMenu = it },
@@ -873,8 +882,11 @@ private fun TopBar(
     connected: Boolean,
     model: String,
     models: List<String>,
+    refreshingModels: Boolean,
+    canRefreshModels: Boolean,
     modelMenu: Boolean,
     onModelMenu: (Boolean) -> Unit,
+    onRefreshModels: () -> Unit,
     onSelectModel: (String) -> Unit,
     chatActionMenu: Boolean,
     onChatActionMenu: (Boolean) -> Unit,
@@ -934,6 +946,15 @@ private fun TopBar(
                         Spacer(Modifier.width(5.dp))
                         Text("Private model chat", color = Muted, style = MaterialTheme.typography.labelSmall)
                     }
+                }
+            }
+        }
+        if (connected) {
+            IconButton(onClick = onRefreshModels, enabled = canRefreshModels, modifier = Modifier.size(40.dp)) {
+                if (refreshingModels) {
+                    CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp, color = MaterialTheme.colorScheme.primary)
+                } else {
+                    Icon(Icons.Default.Refresh, contentDescription = "Refresh Ollama models", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
