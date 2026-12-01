@@ -113,6 +113,8 @@ private fun NatterScreen() {
     var selectedModel by rememberSaveable { mutableStateOf("") }
     var connected by remember { mutableStateOf(false) }
     var connecting by remember { mutableStateOf(false) }
+    var discovering by remember { mutableStateOf(false) }
+    var discoveredServers by remember { mutableStateOf(emptyList<DiscoveredOllama>()) }
     var generating by remember { mutableStateOf(false) }
     var generationJob by remember { mutableStateOf<Job?>(null) }
     var activeGenerationId by remember { mutableStateOf(0) }
@@ -159,6 +161,32 @@ private fun NatterScreen() {
                 error = exception.message ?: "Could not connect to Ollama. Check the address and laptop network settings."
             } finally {
                 connecting = false
+            }
+        }
+    }
+
+    fun discover() {
+        if (discovering || connecting) return
+        discovering = true
+        discoveredServers = emptyList()
+        error = null
+        scope.launch {
+            try {
+                val found = discoverOllamaOnWifi(context)
+                discoveredServers = found
+                when (found.size) {
+                    0 -> error = "No Ollama server found on this Wi-Fi. Make sure it is running, or enter the laptop address manually."
+                    1 -> {
+                        endpoint = found.single().endpoint
+                        discoveredServers = emptyList()
+                        connect()
+                    }
+                    else -> error = "More than one Ollama server was found. Choose the laptop you want to use."
+                }
+            } catch (exception: Exception) {
+                error = exception.message ?: "Could not search this Wi-Fi network. Enter the laptop address manually."
+            } finally {
+                discovering = false
             }
         }
     }
@@ -217,7 +245,7 @@ private fun NatterScreen() {
                 models = models,
                 modelMenu = modelMenu,
                 onModelMenu = { modelMenu = it },
-                onSelectModel = { stopGeneration(); selectedModel = it; modelMenu = false; messages.clear() },
+                onSelectModel = { stopGeneration(); selectedModel = it; modelMenu = false },
                 onSettings = { showSettings = !showSettings },
                 onDisconnect = {
                     stopGeneration()
@@ -232,11 +260,15 @@ private fun NatterScreen() {
             if (showSettings || !connected) {
                 ConnectionPanel(
                     endpoint = endpoint,
-                    onEndpointChange = { endpoint = it },
+                    onEndpointChange = { endpoint = it; discoveredServers = emptyList() },
                     connecting = connecting,
+                    discovering = discovering,
+                    discoveredServers = discoveredServers,
                     error = error,
                     connected = connected,
                     onConnect = ::connect,
+                    onDiscover = ::discover,
+                    onUseServer = { server -> endpoint = server.endpoint; discoveredServers = emptyList(); connect() },
                 )
             }
 
@@ -302,7 +334,7 @@ private fun TopBar(
             if (connected) {
                 Box {
                     TextButton(onClick = { onModelMenu(true) }) {
-                        Text(model.substringBefore(":"), color = Mint, maxLines = 1)
+                        Text(model.substringAfterLast("/").substringBefore(":"), color = Mint, maxLines = 1)
                     }
                     DropdownMenu(expanded = modelMenu, onDismissRequest = { onModelMenu(false) }) {
                         models.forEach { item -> DropdownMenuItem(text = { Text(item) }, onClick = { onSelectModel(item) }) }
@@ -320,9 +352,13 @@ private fun ConnectionPanel(
     endpoint: String,
     onEndpointChange: (String) -> Unit,
     connecting: Boolean,
+    discovering: Boolean,
+    discoveredServers: List<DiscoveredOllama>,
     error: String?,
     connected: Boolean,
     onConnect: () -> Unit,
+    onDiscover: () -> Unit,
+    onUseServer: (DiscoveredOllama) -> Unit,
 ) {
     Card(
         modifier = Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 8.dp),
@@ -365,6 +401,19 @@ private fun ConnectionPanel(
                 else Icon(if (connected) Icons.Default.Refresh else Icons.Default.Check, contentDescription = null)
                 Spacer(Modifier.width(8.dp))
                 Text(if (connecting) "Checking…" else if (connected) "Refresh models" else "Connect")
+            }
+            TextButton(onClick = onDiscover, enabled = !discovering && !connecting, modifier = Modifier.fillMaxWidth()) {
+                if (discovering) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp, color = Mint)
+                else Text("Find Ollama on this Wi-Fi", color = Mint)
+                if (discovering) {
+                    Spacer(Modifier.width(8.dp))
+                    Text("Searching…", color = Mint)
+                }
+            }
+            discoveredServers.forEach { server ->
+                TextButton(onClick = { onUseServer(server) }, modifier = Modifier.fillMaxWidth()) {
+                    Text("${server.endpoint} · ${server.modelCount} models", color = Mint, maxLines = 1)
+                }
             }
             Spacer(Modifier.height(14.dp))
             Text("Keep both devices on the same Wi-Fi. No internet is needed for chats.", color = Muted, style = MaterialTheme.typography.labelSmall)

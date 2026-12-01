@@ -8,7 +8,7 @@ An Android client for chatting with models that you run yourself. The first rele
 2. **On-device engine:** Run supported GGUF models on Android through llama.cpp.
 3. **Hybrid app:** Let people choose a laptop-hosted or on-device model in the same app.
 
-The current milestone is stage 1: enter a laptop's private-network address, load models already installed on its Ollama server, and stream chat replies over local Wi-Fi. The app rejects public internet hosts in its client and has no account, cloud endpoint, analytics, or automatic cloud fallback.
+The current milestone is stage 1: find Ollama on the phone's current Wi-Fi subnet or enter the laptop's private-network address, load models already installed on its Ollama server, and stream chat replies over local Wi-Fi. Automatic discovery probes only the current Wi-Fi subnet on Ollama's default port. The app rejects public internet hosts in its client and has no account, cloud endpoint, analytics, or automatic cloud fallback.
 
 Chats need local Wi-Fi between the phone and laptop, but do not need internet. The laptop must be on and running Ollama.
 
