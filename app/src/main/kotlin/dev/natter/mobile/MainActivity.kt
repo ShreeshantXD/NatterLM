@@ -29,13 +29,12 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.asPaddingValues
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.safeDrawing
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -198,17 +197,28 @@ private fun NatterScreen(replyViewModel: ReplyViewModel) {
                 }
             }
         }
-        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-            if (!scrolling && userScrollInProgress) {
-                val layout = listState.layoutInfo
-                followLatest = layout.totalItemsCount > 0 && layout.visibleItemsInfo.lastOrNull()?.index == layout.totalItemsCount - 1
-                userScrollInProgress = false
+        launch {
+            snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+                if (!scrolling && userScrollInProgress) {
+                    val layout = listState.layoutInfo
+                    followLatest = layout.totalItemsCount > 0 && layout.visibleItemsInfo.lastOrNull()?.index == layout.totalItemsCount - 1
+                    userScrollInProgress = false
+                }
             }
         }
-    }
-
-    LaunchedEffect(messages.size, messages.lastOrNull()?.content, messages.lastOrNull()?.status) {
-        if (followLatest && messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+        launch {
+            var previousCount = -1
+            snapshotFlow { messages.size to messages.lastOrNull()?.content?.length }
+                .collect { (count, _) ->
+                    if (!followLatest || count == 0) {
+                        previousCount = count
+                        return@collect
+                    }
+                    if (count != previousCount) listState.animateScrollToItem(count - 1)
+                    else listState.scrollToItem(count - 1)
+                    previousCount = count
+                }
+        }
     }
 
     fun persistCurrentChat() {
@@ -500,8 +510,9 @@ private fun NatterScreen(replyViewModel: ReplyViewModel) {
             modifier = Modifier
                 .fillMaxSize()
                 .background(Brush.verticalGradient(listOf(Ink, Color(0xFF101713), Ink)))
-                .imePadding()
-                .padding(WindowInsets.safeDrawing.asPaddingValues()),
+                // safeDrawing already includes the IME. Apply and consume it once so
+                // the composer tracks the keyboard without jumping by a second inset.
+                .windowInsetsPadding(WindowInsets.safeDrawing),
         ) {
             TopBar(
                 connected = connected,
@@ -682,61 +693,64 @@ private fun TopBar(
         label = "connection status color",
     )
     Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp),
+        modifier = Modifier.fillMaxWidth().height(56.dp).padding(horizontal = 8.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Box(Modifier.size(40.dp).clip(RoundedCornerShape(15.dp)).background(Brush.linearGradient(listOf(Mint, Color(0xFF79CBA1)))), contentAlignment = Alignment.Center) {
-                Text("N", color = Ink, fontWeight = FontWeight.Black, style = MaterialTheme.typography.titleLarge)
-            }
-            Spacer(Modifier.width(10.dp))
-            Column {
-                Text("Natter", fontWeight = FontWeight.Bold, style = MaterialTheme.typography.titleMedium, letterSpacing = (-0.3).sp)
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Box(Modifier.size(6.dp).clip(CircleShape).background(statusColor))
-                    Spacer(Modifier.width(6.dp))
-                    Text(if (connected) "On your network" else "Private model chat", color = Muted, style = MaterialTheme.typography.labelSmall)
-                }
-            }
+        IconButton(onClick = onOpenChats, modifier = Modifier.size(44.dp)) {
+            Icon(Icons.Default.History, contentDescription = "Chat history", tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(2.dp)) {
+        Box(modifier = Modifier.weight(1f), contentAlignment = Alignment.Center) {
             if (connected) {
                 Box {
-                    Surface(shape = CircleShape, color = SoftPanel, border = BorderStroke(1.dp, Outline)) {
-                        TextButton(onClick = { onModelMenu(true) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(start = 12.dp, end = 8.dp, top = 4.dp, bottom = 4.dp)) {
+                    Surface(
+                        modifier = Modifier.clip(CircleShape).clickable { onModelMenu(true) },
+                        shape = CircleShape,
+                        color = Color.Transparent,
+                    ) {
+                        Row(
+                            modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center,
+                        ) {
                             Text(
-                                model.substringAfterLast("/").substringBefore(":"),
-                                color = Mint,
+                                model.substringAfterLast("/"),
+                                color = MaterialTheme.colorScheme.onSurface,
                                 maxLines = 1,
                                 overflow = TextOverflow.Ellipsis,
-                                style = MaterialTheme.typography.labelLarge,
+                                style = MaterialTheme.typography.titleSmall,
+                                fontWeight = FontWeight.SemiBold,
                             )
-                            Icon(Icons.Default.ExpandMore, contentDescription = "Choose model", tint = Mint, modifier = Modifier.size(18.dp))
+                            Icon(Icons.Default.ExpandMore, contentDescription = "Choose model", tint = Muted, modifier = Modifier.size(20.dp))
                         }
                     }
                     DropdownMenu(expanded = modelMenu, onDismissRequest = { onModelMenu(false) }) {
                         models.forEach { item -> DropdownMenuItem(text = { Text(item) }, onClick = { onSelectModel(item) }) }
                     }
                 }
-            }
-            IconButton(onClick = onOpenChats) {
-                Icon(Icons.Default.History, contentDescription = "Chat history", tint = Muted)
-            }
-            IconButton(onClick = onNewChat) {
-                Icon(Icons.Default.Add, contentDescription = "New chat", tint = Muted)
-            }
-            Box {
-                IconButton(onClick = { onChatActionMenu(true) }) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = Muted)
-                }
-                DropdownMenu(expanded = chatActionMenu, onDismissRequest = { onChatActionMenu(false) }) {
-                    DropdownMenuItem(text = { Text("Chat history") }, onClick = onOpenChats)
-                    DropdownMenuItem(text = { Text("New chat") }, onClick = onNewChat)
-                    if (connected) {
-                        DropdownMenuItem(text = { Text("Connection settings") }, onClick = { onChatActionMenu(false); onSettings() })
-                        DropdownMenuItem(text = { Text("Disconnect") }, onClick = { onChatActionMenu(false); onDisconnect() })
+            } else {
+                Column(horizontalAlignment = Alignment.CenterHorizontally) {
+                    Text("Natter", fontWeight = FontWeight.SemiBold, style = MaterialTheme.typography.titleSmall)
+                    Row(verticalAlignment = Alignment.CenterVertically) {
+                        Box(Modifier.size(6.dp).clip(CircleShape).background(statusColor))
+                        Spacer(Modifier.width(5.dp))
+                        Text("Private model chat", color = Muted, style = MaterialTheme.typography.labelSmall)
                     }
+                }
+            }
+        }
+        IconButton(onClick = onNewChat, modifier = Modifier.size(44.dp)) {
+            Icon(Icons.Default.Add, contentDescription = "New chat", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Box {
+            IconButton(onClick = { onChatActionMenu(true) }, modifier = Modifier.size(44.dp)) {
+                Icon(Icons.Default.MoreVert, contentDescription = "More options", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            DropdownMenu(expanded = chatActionMenu, onDismissRequest = { onChatActionMenu(false) }) {
+                DropdownMenuItem(text = { Text("Chat history") }, onClick = onOpenChats)
+                DropdownMenuItem(text = { Text("New chat") }, onClick = onNewChat)
+                if (connected) {
+                    DropdownMenuItem(text = { Text("Connection settings") }, onClick = { onChatActionMenu(false); onSettings() })
+                    DropdownMenuItem(text = { Text("Disconnect") }, onClick = { onChatActionMenu(false); onDisconnect() })
                 }
             }
         }
@@ -917,30 +931,26 @@ private fun MessageBubble(
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
         Column(Modifier.fillMaxWidth(if (isUser) 0.86f else 0.96f)) {
             if (!isUser) {
-                Surface(shape = CircleShape, color = SoftPanel, modifier = Modifier.padding(start = 4.dp, bottom = 6.dp)) {
-                    Text(
-                        message.model ?: "Assistant",
-                        color = Muted,
-                        style = MaterialTheme.typography.labelSmall,
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 5.dp),
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
+                Text(
+                    message.model ?: "Assistant",
+                    color = Muted,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(start = 2.dp, bottom = 5.dp),
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
             }
             Surface(
-                color = if (isUser) Color(0xFF20372C) else Panel,
-                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = if (isUser) 6.dp else 20.dp, bottomStart = if (isUser) 20.dp else 6.dp),
+                color = if (isUser) SoftPanel else Color.Transparent,
+                shape = RoundedCornerShape(20.dp),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .animateContentSize(tween(180))
                     .combinedClickable(
                         onClick = {},
                         onLongClick = { if (isUser && !generating) onEdit() },
                     ),
-                border = BorderStroke(1.dp, if (isUser) Color(0xFF315440) else Outline),
             ) {
-                Column(Modifier.padding(horizontal = 16.dp, vertical = 13.dp)) {
+                Column(Modifier.padding(horizontal = if (isUser) 15.dp else 2.dp, vertical = if (isUser) 12.dp else 3.dp)) {
                     if (message.content.isNotBlank()) {
                         SelectionContainer {
                             MarkdownMessage(message.content, onCopyCode)

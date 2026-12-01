@@ -14,6 +14,15 @@ Conversations are stored in a private database on the phone. The chat menu can c
 
 Chats need local Wi-Fi between the phone and laptop, but do not need internet. The laptop must be on and running Ollama.
 
+## Upcoming additions
+
+These are planned follow-up milestones, not features in the current app:
+
+- **Safer direct Wi-Fi mode:** let the laptop listen on its Wi-Fi address and scope its firewall rule to the phone's reserved DHCP address. This keeps the setup internet-free and limits which LAN device can reach Ollama. The user should get clear setup guidance because the phone's address can change unless the router reserves it.
+- **NatterLM laptop companion with phone pairing:** keep Ollama bound to the laptop itself and run a small NatterLM companion service on the laptop. Pair the phone locally (for example, by scanning a one-time QR code), authorize only paired devices, and carry chat requests over the local network. Pairing, recovery, revocation, and firewall behavior need a documented design before implementation.
+- **On-device inference:** add llama.cpp for supported Android devices and models.
+- **Hybrid mode:** make laptop-hosted and on-device models available through one app experience.
+
 ## Android local-network permission
 
 The app currently targets Android SDK 36, where `INTERNET` permits local-network connections. Before raising `targetSdk` to 37 or higher, add Android 17's `ACCESS_LOCAL_NETWORK` runtime permission and explain why Natter needs LAN access before requesting it. See the [Android local network permission guide](https://developer.android.com/privacy-and-security/local-network-permission).
