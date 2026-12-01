@@ -10,6 +10,8 @@ An Android client for chatting with models that you run yourself. The first rele
 
 The current milestone is stage 1: find Ollama on the phone's current Wi-Fi subnet or enter the laptop's private-network address, load models already installed on its Ollama server, and stream chat replies over local Wi-Fi. Automatic discovery probes only the current Wi-Fi subnet on Ollama's default port. The app rejects public internet hosts in its client and has no account, cloud endpoint, analytics, or automatic cloud fallback.
 
+Conversations are stored in a private database on the phone. The chat menu can create, reopen, rename, and delete conversations. Switching models keeps the current conversation context. After a reply, the context meter shows Ollama's prompt-token count against the context length reported for the running model.
+
 Chats need local Wi-Fi between the phone and laptop, but do not need internet. The laptop must be on and running Ollama.
 
 ## Android local-network permission

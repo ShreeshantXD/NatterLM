@@ -4,6 +4,7 @@ import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -21,6 +22,7 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -30,11 +32,15 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
@@ -43,6 +49,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -67,6 +74,7 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -97,17 +105,23 @@ class MainActivity : ComponentActivity() {
     }
 }
 
-private data class Message(val role: String, val content: String)
-
 @Composable
 private fun NatterScreen() {
     val context = androidx.compose.ui.platform.LocalContext.current
     val preferences = remember { context.getSharedPreferences("natter", android.content.Context.MODE_PRIVATE) }
+    val chatStore = remember { ChatStore(context) }
     val scope = rememberCoroutineScope()
-    val messages = remember { mutableStateListOf<Message>() }
+    val messages = remember { mutableStateListOf<ChatMessage>() }
     val listState = rememberLazyListState()
 
     var endpoint by rememberSaveable { mutableStateOf(preferences.getString("endpoint", "") ?: "") }
+    var conversations by remember { mutableStateOf(emptyList<LocalConversation>()) }
+    var conversationId by rememberSaveable { mutableStateOf<String?>(null) }
+    var conversationTitle by rememberSaveable { mutableStateOf("") }
+    var conversationUpdatedAt by rememberSaveable { mutableStateOf(0L) }
+    var showChatHistory by remember { mutableStateOf(false) }
+    var chatActionMenu by remember { mutableStateOf(false) }
+    var contextUsage by remember { mutableStateOf<ContextUsage?>(null) }
     var models by remember { mutableStateOf(emptyList<String>()) }
     var backend by remember { mutableStateOf<InferenceBackend?>(null) }
     var selectedModel by rememberSaveable { mutableStateOf("") }
@@ -135,6 +149,73 @@ private fun NatterScreen() {
         if (messages.lastOrNull()?.let { it.role == "assistant" && it.content.isBlank() } == true) {
             messages.removeAt(messages.lastIndex)
         }
+    }
+
+    fun startNewChat() {
+        stopGeneration()
+        conversationId = null
+        conversationTitle = ""
+        conversationUpdatedAt = 0L
+        contextUsage = null
+        messages.clear()
+        error = null
+        showChatHistory = false
+    }
+
+    fun openChat(conversation: LocalConversation) {
+        stopGeneration()
+        conversationId = conversation.id
+        conversationTitle = conversation.title
+        conversationUpdatedAt = conversation.updatedAt
+        contextUsage = if (conversation.promptTokens != null && conversation.contextLength != null) {
+            ContextUsage(conversation.promptTokens, conversation.contextLength)
+        } else null
+        selectedModel = conversation.model
+        messages.clear()
+        messages.addAll(conversation.messages)
+        showSettings = false
+        showChatHistory = false
+        error = null
+    }
+
+    fun renameChat(id: String, newTitle: String) {
+        val title = newTitle.trim().take(60)
+        if (title.isEmpty()) return
+        scope.launch {
+            withContext(Dispatchers.IO) { chatStore.rename(id, title) }
+            conversations = conversations.map { if (it.id == id) it.copy(title = title) else it }
+            if (conversationId == id) conversationTitle = title
+        }
+    }
+
+    fun deleteChat(id: String) {
+        scope.launch {
+            withContext(Dispatchers.IO) { chatStore.delete(id) }
+            conversations = conversations.filterNot { it.id == id }
+            if (conversationId == id) startNewChat()
+        }
+    }
+
+    LaunchedEffect(Unit) {
+        conversations = withContext(Dispatchers.IO) { chatStore.loadAll() }
+        conversations.firstOrNull()?.let(::openChat)
+    }
+
+    LaunchedEffect(conversationId, conversationTitle, conversationUpdatedAt, selectedModel, messages.toList(), contextUsage) {
+        val id = conversationId ?: return@LaunchedEffect
+        if (messages.none { it.role == "user" }) return@LaunchedEffect
+        delay(650)
+        val conversation = LocalConversation(
+            id = id,
+            title = conversationTitle.ifBlank { "New chat" },
+            model = selectedModel,
+            updatedAt = conversationUpdatedAt,
+            messages = messages.toList(),
+            promptTokens = contextUsage?.promptTokens,
+            contextLength = contextUsage?.contextLength,
+        )
+        withContext(Dispatchers.IO) { chatStore.save(conversation) }
+        conversations = (conversations.filterNot { it.id == id } + conversation).sortedByDescending { it.updatedAt }
     }
 
     fun connect() {
@@ -194,8 +275,12 @@ private fun NatterScreen() {
     fun sendMessage() {
         val prompt = messageText.trim()
         if (prompt.isEmpty() || !connected || generating) return
-        messages.add(Message("user", prompt))
-        messages.add(Message("assistant", ""))
+        if (conversationId == null) conversationId = java.util.UUID.randomUUID().toString()
+        if (conversationTitle.isBlank()) conversationTitle = prompt.replace('\n', ' ').take(60)
+        conversationUpdatedAt = System.currentTimeMillis()
+        messages.add(ChatMessage("user", prompt))
+        messages.add(ChatMessage("assistant", ""))
+        contextUsage = null
         messageText = ""
         generating = true
         error = null
@@ -204,16 +289,17 @@ private fun NatterScreen() {
         activeGenerationId = requestId
         generationJob = scope.launch {
             try {
-                backend?.streamChat(selectedModel, turns) { token ->
+                val usage = backend?.streamChat(selectedModel, turns) { token ->
                     withContext(Dispatchers.Main.immediate) {
                         if (requestId == activeGenerationId && connected && messages.isNotEmpty()) {
                             val last = messages.lastIndex
                             if (messages[last].role == "assistant") {
-                                messages[last] = messages[last].copy(content = messages[last].content + token)
+                    messages[last] = messages[last].copy(content = messages[last].content + token)
                             }
                         }
                     }
                 }
+                if (requestId == activeGenerationId) contextUsage = usage
             } catch (exception: CancellationException) {
                 throw exception
             } catch (exception: Exception) {
@@ -245,14 +331,17 @@ private fun NatterScreen() {
                 models = models,
                 modelMenu = modelMenu,
                 onModelMenu = { modelMenu = it },
-                onSelectModel = { stopGeneration(); selectedModel = it; modelMenu = false },
+                onSelectModel = { stopGeneration(); selectedModel = it; contextUsage = null; modelMenu = false },
+                chatActionMenu = chatActionMenu,
+                onChatActionMenu = { chatActionMenu = it },
+                onOpenChats = { chatActionMenu = false; showChatHistory = true },
+                onNewChat = { chatActionMenu = false; startNewChat() },
                 onSettings = { showSettings = !showSettings },
                 onDisconnect = {
                     stopGeneration()
                     connected = false
                     models = emptyList()
                     backend = null
-                    messages.clear()
                     showSettings = true
                 },
             )
@@ -287,6 +376,7 @@ private fun NatterScreen() {
                     }
                 }
                 Composer(
+                    contextUsage = contextUsage,
                     value = messageText,
                     generating = generating,
                     onValueChange = { messageText = it },
@@ -296,6 +386,17 @@ private fun NatterScreen() {
             } else if (!connected) {
                 EmptyConversation(model = "", modifier = Modifier.weight(1f))
             }
+        }
+        if (showChatHistory) {
+            ChatHistorySheet(
+                conversations = conversations,
+                selectedId = conversationId,
+                onDismiss = { showChatHistory = false },
+                onNewChat = ::startNewChat,
+                onOpenChat = ::openChat,
+                onRenameChat = ::renameChat,
+                onDeleteChat = ::deleteChat,
+            )
         }
     }
 }
@@ -308,6 +409,10 @@ private fun TopBar(
     modelMenu: Boolean,
     onModelMenu: (Boolean) -> Unit,
     onSelectModel: (String) -> Unit,
+    chatActionMenu: Boolean,
+    onChatActionMenu: (Boolean) -> Unit,
+    onOpenChats: () -> Unit,
+    onNewChat: () -> Unit,
     onSettings: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
@@ -340,8 +445,19 @@ private fun TopBar(
                         models.forEach { item -> DropdownMenuItem(text = { Text(item) }, onClick = { onSelectModel(item) }) }
                     }
                 }
-                IconButton(onClick = onSettings) { Icon(Icons.Default.Settings, contentDescription = "Connection settings", tint = Muted) }
-                IconButton(onClick = onDisconnect) { Icon(Icons.Default.Close, contentDescription = "Disconnect", tint = Muted) }
+            }
+            Box {
+                IconButton(onClick = { onChatActionMenu(true) }) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Chat menu", tint = Muted)
+                }
+                DropdownMenu(expanded = chatActionMenu, onDismissRequest = { onChatActionMenu(false) }) {
+                    DropdownMenuItem(text = { Text("Chat history") }, onClick = onOpenChats)
+                    DropdownMenuItem(text = { Text("New chat") }, onClick = onNewChat)
+                    if (connected) {
+                        DropdownMenuItem(text = { Text("Connection settings") }, onClick = { onChatActionMenu(false); onSettings() })
+                        DropdownMenuItem(text = { Text("Disconnect") }, onClick = { onChatActionMenu(false); onDisconnect() })
+                    }
+                }
             }
         }
     }
@@ -444,7 +560,7 @@ private fun EmptyConversation(model: String, modifier: Modifier = Modifier) {
 }
 
 @Composable
-private fun MessageBubble(message: Message) {
+private fun MessageBubble(message: ChatMessage) {
     val isUser = message.role == "user"
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
         Surface(
@@ -462,41 +578,133 @@ private fun MessageBubble(message: Message) {
     }
 }
 
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun ChatHistorySheet(
+    conversations: List<LocalConversation>,
+    selectedId: String?,
+    onDismiss: () -> Unit,
+    onNewChat: () -> Unit,
+    onOpenChat: (LocalConversation) -> Unit,
+    onRenameChat: (String, String) -> Unit,
+    onDeleteChat: (String) -> Unit,
+) {
+    var editingChat by remember { mutableStateOf<LocalConversation?>(null) }
+    var editedTitle by rememberSaveable { mutableStateOf("") }
+
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.SpaceBetween,
+            ) {
+                Text("Your chats", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                TextButton(onClick = onNewChat) { Text("New chat", color = Mint) }
+            }
+            if (conversations.isEmpty()) {
+                Text("Your saved conversations will appear here.", color = Muted, modifier = Modifier.padding(vertical = 24.dp))
+            } else {
+                LazyColumn(modifier = Modifier.fillMaxWidth().height(420.dp)) {
+                    items(conversations, key = { it.id }) { chat ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth().clickable { onOpenChat(chat) }.padding(vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically,
+                        ) {
+                            Column(Modifier.weight(1f).padding(end = 8.dp)) {
+                                Text(chat.title, maxLines = 1, fontWeight = if (chat.id == selectedId) FontWeight.SemiBold else FontWeight.Normal)
+                                Text(chat.model.ifBlank { "No model selected" }, maxLines = 1, color = Muted, style = MaterialTheme.typography.labelSmall)
+                            }
+                            IconButton(onClick = { editingChat = chat; editedTitle = chat.title }) {
+                                Icon(Icons.Default.Edit, contentDescription = "Rename ${chat.title}", tint = Muted)
+                            }
+                            IconButton(onClick = { onDeleteChat(chat.id) }) {
+                                Icon(Icons.Default.Delete, contentDescription = "Delete ${chat.title}", tint = Muted)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    editingChat?.let { chat ->
+        AlertDialog(
+            onDismissRequest = { editingChat = null },
+            title = { Text("Rename chat") },
+            text = {
+                OutlinedTextField(
+                    value = editedTitle,
+                    onValueChange = { editedTitle = it },
+                    singleLine = true,
+                    label = { Text("Chat name") },
+                )
+            },
+            confirmButton = {
+                TextButton(onClick = { onRenameChat(chat.id, editedTitle); editingChat = null }) { Text("Save") }
+            },
+            dismissButton = {
+                TextButton(onClick = { editingChat = null }) { Text("Cancel") }
+            },
+        )
+    }
+}
+
 @Composable
 private fun Composer(
+    contextUsage: ContextUsage?,
     value: String,
     generating: Boolean,
     onValueChange: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
 ) {
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-        verticalAlignment = Alignment.Bottom,
-    ) {
-        OutlinedTextField(
-            value = value,
-            onValueChange = onValueChange,
-            modifier = Modifier.weight(1f),
-            placeholder = { Text("Message your model…", color = Muted) },
-            maxLines = 5,
-            enabled = !generating,
-            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-            keyboardActions = KeyboardActions(onSend = { onSend() }),
-            shape = RoundedCornerShape(22.dp),
-        )
-        Spacer(Modifier.width(8.dp))
-        val canSend = !generating && value.isNotBlank()
-        IconButton(
-            onClick = if (generating) onStop else onSend,
-            enabled = generating || canSend,
-            modifier = Modifier.size(52.dp).clip(CircleShape).background(if (generating || canSend) Mint else SoftPanel),
+    Column {
+        if (contextUsage != null) ContextMeter(contextUsage)
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+            verticalAlignment = Alignment.Bottom,
         ) {
-            if (generating) {
-                Icon(Icons.Default.Stop, contentDescription = "Stop reply", tint = Ink)
-            } else {
-                Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message", tint = if (canSend) Ink else Muted)
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier.weight(1f),
+                placeholder = { Text("Message your model…", color = Muted) },
+                maxLines = 5,
+                enabled = !generating,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
+                keyboardActions = KeyboardActions(onSend = { onSend() }),
+                shape = RoundedCornerShape(22.dp),
+            )
+            Spacer(Modifier.width(8.dp))
+            val canSend = !generating && value.isNotBlank()
+            IconButton(
+                onClick = if (generating) onStop else onSend,
+                enabled = generating || canSend,
+                modifier = Modifier.size(52.dp).clip(CircleShape).background(if (generating || canSend) Mint else SoftPanel),
+            ) {
+                if (generating) {
+                    Icon(Icons.Default.Stop, contentDescription = "Stop reply", tint = Ink)
+                } else {
+                    Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message", tint = if (canSend) Ink else Muted)
+                }
             }
         }
+    }
+}
+
+@Composable
+private fun ContextMeter(usage: ContextUsage) {
+    val percentage = (usage.promptTokens.toFloat() / usage.contextLength.toFloat()).coerceIn(0f, 1f)
+    val label = "Last prompt: ${usage.promptTokens} / ${usage.contextLength} context tokens · ${(percentage * 100).toInt()}%"
+    Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
+        Text(label, color = Muted, style = MaterialTheme.typography.labelSmall)
+        Spacer(Modifier.height(5.dp))
+        androidx.compose.material3.LinearProgressIndicator(
+            progress = { percentage },
+            modifier = Modifier.fillMaxWidth().height(4.dp),
+            color = Mint,
+            trackColor = SoftPanel,
+        )
     }
 }

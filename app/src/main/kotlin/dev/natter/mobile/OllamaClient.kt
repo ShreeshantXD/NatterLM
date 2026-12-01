@@ -11,6 +11,7 @@ import java.net.URI
 import java.net.URL
 
 data class ChatTurn(val role: String, val content: String)
+data class ContextUsage(val promptTokens: Int, val contextLength: Int)
 
 interface InferenceBackend {
     suspend fun listModels(): List<String>
@@ -19,7 +20,7 @@ interface InferenceBackend {
         model: String,
         turns: List<ChatTurn>,
         onToken: suspend (String) -> Unit,
-    )
+    ): ContextUsage?
 }
 
 class OllamaBackend(private val endpoint: String) : InferenceBackend {
@@ -44,7 +45,7 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
         model: String,
         turns: List<ChatTurn>,
         onToken: suspend (String) -> Unit,
-    ) = withContext(Dispatchers.IO) {
+    ): ContextUsage? = withContext(Dispatchers.IO) {
         val base = validateEndpoint(endpoint)
         val messages = JSONArray().apply {
             turns.forEach { turn ->
@@ -61,6 +62,7 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
 
+        var promptTokens: Int? = null
         try {
             connection.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(payload.toString()) }
             val status = connection.responseCode
@@ -75,9 +77,33 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
                     if (serverError.isNotBlank()) throw java.io.IOException(serverError)
                     val chunk = event.optJSONObject("message")?.optString("content").orEmpty()
                     if (chunk.isNotEmpty()) onToken(chunk)
-                    if (event.optBoolean("done")) break
+                    if (event.optBoolean("done")) {
+                        promptTokens = event.optInt("prompt_eval_count").takeIf { it > 0 }
+                        break
+                    }
                 }
             }
+        } finally {
+            connection.disconnect()
+        }
+
+        val contextLength = getRunningContextLength(base, model)
+        val usedTokens = promptTokens
+        if (usedTokens == null || contextLength == null) null else ContextUsage(usedTokens, contextLength)
+    }
+
+    private fun getRunningContextLength(base: String, model: String): Int? {
+        val connection = openConnection("$base/api/ps", "GET")
+        return try {
+            val body = readResponse(connection)
+            val running = JSONObject(body).optJSONArray("models") ?: JSONArray()
+            (0 until running.length())
+                .mapNotNull { running.optJSONObject(it) }
+                .firstOrNull { it.optString("name") == model || it.optString("model") == model }
+                ?.optInt("context_length")
+                ?.takeIf { it > 0 }
+        } catch (_: Exception) {
+            null
         } finally {
             connection.disconnect()
         }
