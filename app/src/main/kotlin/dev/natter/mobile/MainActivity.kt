@@ -375,14 +375,13 @@ private fun NatterScreen(
         }
         launch {
             var previousCount = -1
-            snapshotFlow { messages.size to messages.lastOrNull()?.content?.length }
-                .collect { (count, _) ->
+            snapshotFlow { messages.size }
+                .collect { count ->
                     if (!followLatest || count == 0) {
                         previousCount = count
                         return@collect
                     }
                     if (count != previousCount) listState.animateScrollToItem(count - 1)
-                    else listState.scrollToItem(count - 1)
                     previousCount = count
                 }
         }
@@ -1222,7 +1221,11 @@ private fun MessageBubble(
                         onLongClick = { if (isUser && !generating) onEdit() },
                     ),
             ) {
-                Column(Modifier.padding(horizontal = if (isUser) 15.dp else 2.dp, vertical = if (isUser) { if (compact) 9.dp else 12.dp } else 3.dp)) {
+                Column(
+                    Modifier
+                        .padding(horizontal = if (isUser) 15.dp else 2.dp, vertical = if (isUser) { if (compact) 9.dp else 12.dp } else 3.dp)
+                        .animateContentSize(animationSpec = androidx.compose.animation.core.spring(stiffness = 900f)),
+                ) {
                     if (message.attachments.isNotEmpty()) {
                         AttachmentStrip(
                             attachments = message.attachments,
@@ -1492,6 +1495,11 @@ private fun MarkdownTable(header: List<String>, rows: List<List<String>>) {
     val outline = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
     val headerColor = MaterialTheme.colorScheme.surfaceVariant
     val cells = listOf(header) + rows
+    val columnCount = maxOf(header.size, rows.maxOfOrNull { it.size } ?: 0)
+    val columnWidths = (0 until columnCount).map { column ->
+        val longest = cells.maxOfOrNull { row -> row.getOrElse(column) { "" }.length.coerceAtMost(36) } ?: 12
+        (longest * 7 + 32).coerceIn(120, 280).dp
+    }
     Surface(
         modifier = Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
         shape = RoundedCornerShape(14.dp),
@@ -1501,11 +1509,11 @@ private fun MarkdownTable(header: List<String>, rows: List<List<String>>) {
         Column {
             cells.forEachIndexed { rowIndex, row ->
                 Row(verticalAlignment = Alignment.Top) {
-                    header.indices.forEach { columnIndex ->
+                    (0 until columnCount).forEach { columnIndex ->
                         val cellText = row.getOrElse(columnIndex) { "" }
                         Box(
                             modifier = Modifier
-                                .width(168.dp)
+                                .width(columnWidths[columnIndex])
                                 .background(if (rowIndex == 0) headerColor else Color.Transparent)
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                         ) {
@@ -1515,7 +1523,7 @@ private fun MarkdownTable(header: List<String>, rows: List<List<String>>) {
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
                         }
-                        if (columnIndex < header.lastIndex) {
+                        if (columnIndex < columnCount - 1) {
                             androidx.compose.material3.VerticalDivider(color = outline)
                         }
                     }
@@ -1964,11 +1972,17 @@ private fun Composer(
         ) {
             Column(Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
                 if (attachments.isNotEmpty()) {
-                    AttachmentStrip(
-                        attachments = attachments,
-                        onRemove = onRemoveAttachment,
-                        modifier = Modifier.padding(start = 5.dp, top = 3.dp, bottom = 4.dp),
-                    )
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 3.dp),
+                        shape = RoundedCornerShape(17.dp),
+                        color = SoftPanel.copy(alpha = 0.55f),
+                    ) {
+                        AttachmentStrip(
+                            attachments = attachments,
+                            onRemove = onRemoveAttachment,
+                            modifier = Modifier.padding(horizontal = 8.dp, vertical = 5.dp),
+                        )
+                    }
                     if (attachments.any { it.mimeType.startsWith("image/") }) {
                         Text(
                             "Image understanding needs a vision-capable Ollama model.",
@@ -2060,11 +2074,11 @@ private fun Composer(
                     IconButton(
                         onClick = if (generating) onStop else onSend,
                         enabled = generating || canSend,
-                        modifier = Modifier.size(42.dp).clip(CircleShape).background(actionColor),
+                        modifier = Modifier.size(36.dp).clip(CircleShape).background(actionColor),
                     ) {
                         AnimatedContent(targetState = generating, label = "composer action icon") { isGenerating ->
-                            if (isGenerating) Icon(Icons.Default.Stop, contentDescription = "Stop reply", tint = Ink)
-                            else Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message", tint = if (canSend) Ink else Muted)
+                            if (isGenerating) Icon(Icons.Default.Stop, contentDescription = "Stop reply", tint = Ink, modifier = Modifier.size(18.dp))
+                            else Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message", tint = if (canSend) Ink else Muted, modifier = Modifier.size(17.dp))
                         }
                     }
                 }
