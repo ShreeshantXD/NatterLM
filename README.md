@@ -12,7 +12,9 @@ The current milestone is stage 1: find Ollama on the phone's current Wi-Fi subne
 
 Conversations are stored in a private database on the phone. The chat menu can create, reopen, rename, and delete conversations. Switching models keeps the current conversation context. After a reply, the context meter shows Ollama's prompt-token count against the context length reported for the running model.
 
-The left chat drawer lists recent conversations and keeps appearance and connection settings close at hand. Appearance defaults to **System** and can be changed to dark or light; accent color, text size, and compact or comfortable message spacing are customizable. These preferences are stored locally on the phone.
+The left chat drawer lists recent conversations and keeps appearance, memory, and connection settings close at hand. Appearance defaults to **System** and can be changed to dark or light; accent color, text size, and compact or comfortable message spacing are customizable. These preferences are stored locally on the phone.
+
+Memories are explicit and local: tap the bookmark below a user message or add a detail in the Memory panel. Natter includes up to 20 saved details (capped at 3,000 characters) in normal-chat prompts when **Use saved memories** is on. Memories can be deleted individually or disabled. **Incognito chat** conversations are not stored in chat history and do not read or add memories. Deleting a regular chat removes its local conversation record.
 
 Chats need local Wi-Fi between the phone and laptop, but do not need internet. The laptop must be on and running Ollama.
 

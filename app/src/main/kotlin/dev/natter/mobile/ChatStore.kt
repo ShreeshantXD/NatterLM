@@ -28,6 +28,8 @@ data class LocalConversation(
     val contextLength: Int? = null,
 )
 
+data class LocalMemory(val id: Long, val content: String, val createdAt: Long)
+
 class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
     override fun onCreate(database: SQLiteDatabase) {
         database.execSQL(
@@ -41,9 +43,51 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                 context_length INTEGER
             )""".trimIndent(),
         )
+        database.execSQL(
+            """CREATE TABLE memories (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                content TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                created_at INTEGER NOT NULL
+            )""".trimIndent(),
+        )
     }
 
-    override fun onUpgrade(database: SQLiteDatabase, oldVersion: Int, newVersion: Int) = Unit
+    override fun onUpgrade(database: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
+        if (oldVersion < 2) {
+            database.execSQL(
+                """CREATE TABLE memories (
+                    id INTEGER PRIMARY KEY AUTOINCREMENT,
+                    content TEXT NOT NULL UNIQUE COLLATE NOCASE,
+                    created_at INTEGER NOT NULL
+                )""".trimIndent(),
+            )
+        }
+    }
+
+    fun loadMemories(): List<LocalMemory> {
+        val memories = mutableListOf<LocalMemory>()
+        readableDatabase.query("memories", arrayOf("id", "content", "created_at"), null, null, null, null, "created_at DESC").use { cursor ->
+            while (cursor.moveToNext()) memories += LocalMemory(cursor.getLong(0), cursor.getString(1), cursor.getLong(2))
+        }
+        return memories
+    }
+
+    fun addMemory(content: String): LocalMemory? {
+        val normalized = content.trim().take(500)
+        if (normalized.isBlank()) return null
+        val createdAt = System.currentTimeMillis()
+        val values = ContentValues().apply {
+            put("content", normalized)
+            put("created_at", createdAt)
+        }
+        val id = writableDatabase.insertWithOnConflict("memories", null, values, SQLiteDatabase.CONFLICT_IGNORE)
+        if (id == -1L) return null
+        return LocalMemory(id, normalized, createdAt)
+    }
+
+    fun deleteMemory(id: Long) {
+        writableDatabase.delete("memories", "id = ?", arrayOf(id.toString()))
+    }
 
     fun loadAll(): List<LocalConversation> {
         val chats = mutableListOf<LocalConversation>()
@@ -140,7 +184,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
 
     private companion object {
         const val DATABASE_NAME = "natter_chats.db"
-        const val DATABASE_VERSION = 1
+        const val DATABASE_VERSION = 2
         const val TABLE_NAME = "conversations"
     }
 }

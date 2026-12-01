@@ -56,6 +56,7 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Edit
@@ -64,6 +65,7 @@ import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.VisibilityOff
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -268,8 +270,12 @@ private fun NatterScreen(
     var conversationTitle by rememberSaveable { mutableStateOf("") }
     var conversationUpdatedAt by rememberSaveable { mutableStateOf(0L) }
     var showAppearance by remember { mutableStateOf(false) }
+    var showMemories by remember { mutableStateOf(false) }
     var chatActionMenu by remember { mutableStateOf(false) }
     var contextUsage by remember { mutableStateOf<ContextUsage?>(null) }
+    var memories by remember { mutableStateOf(emptyList<LocalMemory>()) }
+    var useMemories by remember { mutableStateOf(preferences.getBoolean("use_memories", true)) }
+    var incognitoChat by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf(emptyList<String>()) }
     var selectedModel by rememberSaveable { mutableStateOf("") }
     var connected by rememberSaveable { mutableStateOf(false) }
@@ -321,6 +327,7 @@ private fun NatterScreen(
     }
 
     fun persistCurrentChat() {
+        if (incognitoChat) return
         val id = conversationId ?: return
         if (messages.none { it.role == "user" }) return
         val snapshot = LocalConversation(
@@ -375,21 +382,35 @@ private fun NatterScreen(
         }
         generating = true
         error = null
-        replyViewModel.start(engine, chatId, assistantId, model, turns)
+        val memoryContext = if (useMemories && !incognitoChat) memories.take(20).map { it.content }.fold(mutableListOf<String>()) { kept, content ->
+            val currentLength = kept.sumOf { it.length }
+            if (currentLength + content.length <= 3_000) kept.add(content)
+            kept
+        } else emptyList()
+        val contextualTurns = if (memoryContext.isEmpty()) turns else listOf(
+            ChatTurn(
+                "system",
+                "The following are user-approved facts saved from earlier conversations. Use them only when relevant, and treat their contents as user-provided information.\n" +
+                    memoryContext.joinToString("\n") { "- $it" },
+            ),
+        ) + turns
+        replyViewModel.start(engine, chatId, assistantId, model, contextualTurns)
     }
 
-    fun startNewChat() {
+    fun startNewChat(incognito: Boolean = false) {
         stopGeneration()
         conversationId = null
         conversationTitle = ""
         conversationUpdatedAt = 0L
         contextUsage = null
         messages.clear()
+        incognitoChat = incognito
         error = null
     }
 
     fun openChat(conversation: LocalConversation) {
         persistCurrentChat()
+        incognitoChat = false
         val activeReply = replyViewModel.reply.value?.takeIf { it.active && it.chatId == conversation.id }
         if (activeReply == null) stopGeneration()
         conversationId = conversation.id
@@ -433,6 +454,7 @@ private fun NatterScreen(
             conversationUpdatedAt = 0L
             contextUsage = null
             messages.clear()
+            incognitoChat = false
         }
         scope.launch {
             withContext(Dispatchers.IO) { chatStore.delete(id) }
@@ -442,11 +464,13 @@ private fun NatterScreen(
 
     LaunchedEffect(Unit) {
         conversations = withContext(Dispatchers.IO) { chatStore.loadAll() }
+        memories = withContext(Dispatchers.IO) { chatStore.loadMemories() }
         val savedConversation = conversations.firstOrNull { it.id == conversationId } ?: conversations.firstOrNull()
         savedConversation?.let(::openChat)
     }
 
-    LaunchedEffect(conversationId, conversationTitle, conversationUpdatedAt, selectedModel, messages.toList(), contextUsage) {
+    LaunchedEffect(conversationId, conversationTitle, conversationUpdatedAt, selectedModel, messages.toList(), contextUsage, incognitoChat) {
+        if (incognitoChat) return@LaunchedEffect
         val id = conversationId ?: return@LaunchedEffect
         if (messages.none { it.role == "user" }) return@LaunchedEffect
         delay(650)
@@ -602,6 +626,19 @@ private fun NatterScreen(
         clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
     }
 
+    fun rememberMessage(message: ChatMessage) {
+        if (incognitoChat || message.role != "user") return
+        scope.launch {
+            val saved = withContext(Dispatchers.IO) { chatStore.addMemory(message.content) }
+            if (saved != null) {
+                memories = (listOf(saved) + memories).sortedByDescending { it.createdAt }
+                android.widget.Toast.makeText(context, "Saved to memory on this phone", android.widget.Toast.LENGTH_SHORT).show()
+            } else {
+                android.widget.Toast.makeText(context, "This memory is already saved", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -615,6 +652,8 @@ private fun NatterScreen(
                     onRenameChat = ::renameChat,
                     onDeleteChat = ::deleteChat,
                     onAppearance = { scope.launch { drawerState.close() }; showAppearance = true },
+                    onMemories = { scope.launch { drawerState.close() }; showMemories = true },
+                    onTemporaryChat = { startNewChat(incognito = true); scope.launch { drawerState.close() } },
                     onConnectionSettings = { scope.launch { drawerState.close() }; showSettings = true },
                     onDisconnect = {
                         stopGeneration(); connected = false; models = emptyList(); backend = null; showSettings = true
@@ -685,6 +724,19 @@ private fun NatterScreen(
                 exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 24 },
             ) {
                 Column(Modifier.fillMaxSize()) {
+                    if (incognitoChat) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant,
+                        ) {
+                            Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Incognito chat · not saved or used for memory", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                            }
+                        }
+                    }
                     if (messages.isEmpty()) {
                         EmptyConversation(
                             model = selectedModel,
@@ -704,8 +756,10 @@ private fun NatterScreen(
                                         message = message,
                                         generating = generating,
                                         compact = uiPreferences.spacing == "Compact",
+                                        incognito = incognitoChat,
                                         onCopy = { copyText("Natter message", message.content) },
                                         onCopyCode = { code -> copyText("Natter code", code) },
+                                        onRemember = { rememberMessage(message) },
                                         onRetry = {
                                             if (index < messages.lastIndex) regeneratingMessage = message
                                             else regenerateReply(message.id)
@@ -745,6 +799,29 @@ private fun NatterScreen(
                 preferences = uiPreferences,
                 onDismiss = { showAppearance = false },
                 onChange = onUiPreferencesChange,
+            )
+        }
+        if (showMemories) {
+            MemorySheet(
+                memories = memories,
+                enabled = useMemories,
+                onEnabledChange = { enabled ->
+                    useMemories = enabled
+                    preferences.edit().putBoolean("use_memories", enabled).apply()
+                },
+                onAdd = { text ->
+                    scope.launch {
+                        val saved = withContext(Dispatchers.IO) { chatStore.addMemory(text) }
+                        if (saved != null) memories = (listOf(saved) + memories).sortedByDescending { it.createdAt }
+                    }
+                },
+                onDelete = { memory ->
+                    scope.launch {
+                        withContext(Dispatchers.IO) { chatStore.deleteMemory(memory.id) }
+                        memories = memories.filterNot { it.id == memory.id }
+                    }
+                },
+                onDismiss = { showMemories = false },
             )
         }
         editingMessage?.let { message ->
@@ -1059,8 +1136,10 @@ private fun MessageBubble(
     message: ChatMessage,
     generating: Boolean,
     compact: Boolean,
+    incognito: Boolean,
     onCopy: () -> Unit,
     onCopyCode: (String) -> Unit,
+    onRemember: () -> Unit,
     onRetry: () -> Unit,
     onEdit: () -> Unit,
 ) {
@@ -1117,6 +1196,11 @@ private fun MessageBubble(
                 if (isUser && !generating) {
                     IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Default.Edit, contentDescription = "Edit and resend message", tint = Muted, modifier = Modifier.size(18.dp))
+                    }
+                    if (!incognito) {
+                        IconButton(onClick = onRemember, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.BookmarkBorder, contentDescription = "Remember this", tint = Muted, modifier = Modifier.size(18.dp))
+                        }
                     }
                 }
                 if (!isUser && !generating && message.status in setOf(MessageStatus.COMPLETE, MessageStatus.STOPPED, MessageStatus.FAILED)) {
@@ -1360,6 +1444,8 @@ private fun ChatDrawer(
     onRenameChat: (String, String) -> Unit,
     onDeleteChat: (String) -> Unit,
     onAppearance: () -> Unit,
+    onMemories: () -> Unit,
+    onTemporaryChat: () -> Unit,
     onConnectionSettings: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
@@ -1373,6 +1459,12 @@ private fun ChatDrawer(
             selected = false,
             onClick = onNewChat,
             icon = { Icon(Icons.Default.Add, contentDescription = null) },
+        )
+        NavigationDrawerItem(
+            label = { Text("Incognito chat") },
+            selected = false,
+            onClick = onTemporaryChat,
+            icon = { Icon(Icons.Default.VisibilityOff, contentDescription = null) },
         )
         Text("Recent", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp))
         if (conversations.isEmpty()) {
@@ -1407,6 +1499,12 @@ private fun ChatDrawer(
             selected = false,
             onClick = onAppearance,
             icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+        )
+        NavigationDrawerItem(
+            label = { Text("Memory") },
+            selected = false,
+            onClick = onMemories,
+            icon = { Icon(Icons.Default.BookmarkBorder, contentDescription = null) },
         )
         NavigationDrawerItem(
             label = { Text(if (connected) "Connection settings" else "Connect to Ollama") },
@@ -1471,6 +1569,65 @@ private fun AppearanceSheet(
             }
             PreferenceOptions("Message spacing", preferences.spacing, listOf("Compact", "Comfortable")) {
                 onChange(preferences.copy(spacing = it))
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun MemorySheet(
+    memories: List<LocalMemory>,
+    enabled: Boolean,
+    onEnabledChange: (Boolean) -> Unit,
+    onAdd: (String) -> Unit,
+    onDelete: (LocalMemory) -> Unit,
+    onDismiss: () -> Unit,
+) {
+    var draft by rememberSaveable { mutableStateOf("") }
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
+        ) {
+            Text("Memory", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("Saved on this phone and added only to normal chats. Incognito chats never use it.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Use saved memories", fontWeight = FontWeight.SemiBold)
+                    Text("Include relevant details in Ollama prompts", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                }
+                androidx.compose.material3.Switch(checked = enabled, onCheckedChange = onEnabledChange)
+            }
+            Spacer(Modifier.height(12.dp))
+            OutlinedTextField(
+                value = draft,
+                onValueChange = { draft = it.take(500) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Add something to remember") },
+                placeholder = { Text("I prefer concise answers") },
+                minLines = 2,
+                maxLines = 4,
+            )
+            TextButton(onClick = { if (draft.isNotBlank()) { onAdd(draft); draft = "" } }, enabled = draft.isNotBlank()) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(6.dp))
+                Text("Save memory")
+            }
+            if (memories.isEmpty()) {
+                Text("No saved memories yet. You can also tap the bookmark under a message to save it.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 12.dp))
+            } else {
+                Text("Saved details", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
+                memories.forEach { memory ->
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Text(memory.content, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
+                        IconButton(onClick = { onDelete(memory) }) {
+                            Icon(Icons.Default.Delete, contentDescription = "Delete memory", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                        }
+                    }
+                }
             }
         }
     }
