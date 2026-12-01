@@ -5,6 +5,9 @@ import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.combinedClickable
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -26,12 +29,14 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
+import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.MoreVert
@@ -63,13 +68,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.buildAnnotatedString
+import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
@@ -113,6 +125,7 @@ private fun NatterScreen() {
     val scope = rememberCoroutineScope()
     val messages = remember { mutableStateListOf<ChatMessage>() }
     val listState = rememberLazyListState()
+    var followLatest by remember { mutableStateOf(true) }
 
     var endpoint by rememberSaveable { mutableStateOf(preferences.getString("endpoint", "") ?: "") }
     var conversations by remember { mutableStateOf(emptyList<LocalConversation>()) }
@@ -132,22 +145,114 @@ private fun NatterScreen() {
     var generating by remember { mutableStateOf(false) }
     var generationJob by remember { mutableStateOf<Job?>(null) }
     var activeGenerationId by remember { mutableStateOf(0) }
+    var generationChatId by remember { mutableStateOf<String?>(null) }
+    var generationMessageId by remember { mutableStateOf<String?>(null) }
     var messageText by rememberSaveable { mutableStateOf("") }
+    var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
+    var editDraft by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(true) }
     var modelMenu by remember { mutableStateOf(false) }
 
-    LaunchedEffect(messages.size, messages.lastOrNull()?.content) {
-        if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    LaunchedEffect(listState) {
+        var userScrollInProgress = false
+        launch {
+            listState.interactionSource.interactions.collect { interaction ->
+                if (interaction is DragInteraction.Start) {
+                    userScrollInProgress = true
+                    followLatest = false
+                }
+            }
+        }
+        snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+            if (!scrolling && userScrollInProgress) {
+                val layout = listState.layoutInfo
+                followLatest = layout.totalItemsCount > 0 && layout.visibleItemsInfo.lastOrNull()?.index == layout.totalItemsCount - 1
+                userScrollInProgress = false
+            }
+        }
     }
 
-    fun stopGeneration() {
+    LaunchedEffect(messages.size, messages.lastOrNull()?.content, messages.lastOrNull()?.status) {
+        if (followLatest && messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex)
+    }
+
+    fun persistCurrentChat() {
+        val id = conversationId ?: return
+        if (messages.none { it.role == "user" }) return
+        val snapshot = LocalConversation(
+            id = id,
+            title = conversationTitle.ifBlank { "New chat" },
+            model = selectedModel,
+            updatedAt = conversationUpdatedAt,
+            messages = messages.toList(),
+            promptTokens = contextUsage?.promptTokens,
+            contextLength = contextUsage?.contextLength,
+        )
+        scope.launch(Dispatchers.IO) { chatStore.save(snapshot) }
+    }
+
+    fun stopGeneration(persist: Boolean = true) {
+        val chatId = generationChatId
+        val messageId = generationMessageId
+        if (chatId != null && messageId != null && conversationId == chatId) {
+            val index = messages.indexOfFirst { it.id == messageId }
+            if (index >= 0) messages[index] = messages[index].copy(status = MessageStatus.STOPPED, error = null)
+        }
         activeGenerationId += 1
         generationJob?.cancel()
         generationJob = null
+        generationChatId = null
+        generationMessageId = null
         generating = false
-        if (messages.lastOrNull()?.let { it.role == "assistant" && it.content.isBlank() } == true) {
-            messages.removeAt(messages.lastIndex)
+        if (persist) persistCurrentChat()
+    }
+
+    fun updateMessage(id: String, update: (ChatMessage) -> ChatMessage) {
+        val index = messages.indexOfFirst { it.id == id }
+        if (index >= 0) messages[index] = update(messages[index])
+    }
+
+    fun startReply(chatId: String, assistantId: String, model: String, turns: List<ChatTurn>) {
+        val engine = backend ?: run {
+            updateMessage(assistantId) { it.copy(status = MessageStatus.FAILED, error = "Connect to Ollama before retrying.") }
+            return
+        }
+        val requestId = activeGenerationId + 1
+        activeGenerationId = requestId
+        generationChatId = chatId
+        generationMessageId = assistantId
+        generating = true
+        error = null
+        generationJob = scope.launch {
+            try {
+                val usage = engine.streamChat(model, turns) { token ->
+                    if (requestId == activeGenerationId && conversationId == chatId) {
+                        updateMessage(assistantId) {
+                            it.copy(content = it.content + token, status = MessageStatus.STREAMING, model = model)
+                        }
+                    }
+                }
+                if (requestId == activeGenerationId && conversationId == chatId) {
+                    updateMessage(assistantId) { it.copy(status = MessageStatus.COMPLETE, model = model, error = null) }
+                    contextUsage = usage
+                }
+            } catch (exception: CancellationException) {
+                throw exception
+            } catch (exception: Exception) {
+                if (requestId == activeGenerationId && conversationId == chatId) {
+                    updateMessage(assistantId) {
+                        it.copy(status = MessageStatus.FAILED, model = model, error = exception.message ?: "The reply stopped unexpectedly.")
+                    }
+                }
+            } finally {
+                if (requestId == activeGenerationId) {
+                    generating = false
+                    generationJob = null
+                    generationChatId = null
+                    generationMessageId = null
+                }
+            }
         }
     }
 
@@ -163,6 +268,7 @@ private fun NatterScreen() {
     }
 
     fun openChat(conversation: LocalConversation) {
+        persistCurrentChat()
         stopGeneration()
         conversationId = conversation.id
         conversationTitle = conversation.title
@@ -172,7 +278,14 @@ private fun NatterScreen() {
         } else null
         selectedModel = conversation.model
         messages.clear()
-        messages.addAll(conversation.messages)
+        val restoredMessages = conversation.messages.map { message ->
+            val withModel = if (message.role == "assistant" && message.model == null) message.copy(model = conversation.model) else message
+            if (withModel.status == MessageStatus.WAITING || withModel.status == MessageStatus.STREAMING) {
+                withModel.copy(status = MessageStatus.STOPPED, error = "Reply interrupted when Natter closed. Retry to continue.")
+            } else withModel
+        }
+        messages.addAll(restoredMessages)
+        followLatest = true
         showSettings = false
         showChatHistory = false
         error = null
@@ -189,10 +302,17 @@ private fun NatterScreen() {
     }
 
     fun deleteChat(id: String) {
+        if (conversationId == id) {
+            stopGeneration(persist = false)
+            conversationId = null
+            conversationTitle = ""
+            conversationUpdatedAt = 0L
+            contextUsage = null
+            messages.clear()
+        }
         scope.launch {
             withContext(Dispatchers.IO) { chatStore.delete(id) }
             conversations = conversations.filterNot { it.id == id }
-            if (conversationId == id) startNewChat()
         }
     }
 
@@ -232,7 +352,10 @@ private fun NatterScreen() {
                 } else {
                     models = found
                     backend = connection
-                    selectedModel = found.firstOrNull { it == selectedModel } ?: found.first()
+                    selectedModel = found.firstOrNull { it == selectedModel }
+                        ?: found.firstOrNull { it == preferences.getString("model", "") }
+                        ?: found.first()
+                    preferences.edit().putString("model", selectedModel).apply()
                     connected = true
                     showSettings = false
                     preferences.edit().putString("endpoint", endpoint.trim().trimEnd('/')).apply()
@@ -274,48 +397,58 @@ private fun NatterScreen() {
 
     fun sendMessage() {
         val prompt = messageText.trim()
-        if (prompt.isEmpty() || !connected || generating) return
+        if (prompt.isEmpty() || !connected || selectedModel.isBlank() || generating) return
         if (conversationId == null) conversationId = java.util.UUID.randomUUID().toString()
         if (conversationTitle.isBlank()) conversationTitle = prompt.replace('\n', ' ').take(60)
         conversationUpdatedAt = System.currentTimeMillis()
+        val chatId = conversationId ?: return
+        followLatest = true
         messages.add(ChatMessage("user", prompt))
-        messages.add(ChatMessage("assistant", ""))
+        val assistant = ChatMessage("assistant", "", model = selectedModel, status = MessageStatus.WAITING)
+        messages.add(assistant)
         contextUsage = null
         messageText = ""
-        generating = true
-        error = null
         val turns = messages.dropLast(1).map { ChatTurn(it.role, it.content) }
-        val requestId = activeGenerationId + 1
-        activeGenerationId = requestId
-        generationJob = scope.launch {
-            try {
-                val usage = backend?.streamChat(selectedModel, turns) { token ->
-                    withContext(Dispatchers.Main.immediate) {
-                        if (requestId == activeGenerationId && connected && messages.isNotEmpty()) {
-                            val last = messages.lastIndex
-                            if (messages[last].role == "assistant") {
-                    messages[last] = messages[last].copy(content = messages[last].content + token)
-                            }
-                        }
-                    }
-                }
-                if (requestId == activeGenerationId) contextUsage = usage
-            } catch (exception: CancellationException) {
-                throw exception
-            } catch (exception: Exception) {
-                if (requestId == activeGenerationId) {
-                    error = exception.message ?: "The reply stopped unexpectedly."
-                    if (messages.lastOrNull()?.let { it.role == "assistant" && it.content.isBlank() } == true) {
-                        messages.removeAt(messages.lastIndex)
-                    }
-                }
-            } finally {
-                if (requestId == activeGenerationId) {
-                    generating = false
-                    generationJob = null
-                }
-            }
+        startReply(chatId, assistant.id, selectedModel, turns)
+    }
+
+    fun regenerateReply(messageId: String) {
+        if (generating || !connected || messages.lastOrNull()?.id != messageId) return
+        val chatId = conversationId ?: return
+        val index = messages.indexOfFirst { it.id == messageId }
+        if (index < 0 || messages[index].role != "assistant") return
+        val model = selectedModel.ifBlank { messages[index].model.orEmpty() }
+        if (model.isBlank()) return
+        val assistant = messages[index].copy(content = "", status = MessageStatus.WAITING, error = null, model = model)
+        messages[index] = assistant
+        contextUsage = null
+        conversationUpdatedAt = System.currentTimeMillis()
+        val turns = messages.take(index).map { ChatTurn(it.role, it.content) }
+        startReply(chatId, assistant.id, model, turns)
+    }
+
+    fun editAndResend(messageId: String, revisedText: String) {
+        val prompt = revisedText.trim()
+        if (generating || !connected || prompt.isBlank()) return
+        val chatId = conversationId ?: return
+        val index = messages.indexOfFirst { it.id == messageId }
+        if (index < 0 || messages[index].role != "user") return
+        messages[index] = messages[index].copy(content = prompt)
+        while (messages.size > index + 1) messages.removeAt(messages.lastIndex)
+        if (index == messages.indexOfFirst { it.role == "user" }) {
+            conversationTitle = prompt.replace('\n', ' ').take(60)
         }
+        val assistant = ChatMessage("assistant", "", model = selectedModel, status = MessageStatus.WAITING)
+        messages.add(assistant)
+        contextUsage = null
+        conversationUpdatedAt = System.currentTimeMillis()
+        val turns = messages.dropLast(1).map { ChatTurn(it.role, it.content) }
+        startReply(chatId, assistant.id, selectedModel, turns)
+    }
+
+    fun copyText(label: String, text: String) {
+        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java) ?: return
+        clipboard.setPrimaryClip(android.content.ClipData.newPlainText(label, text))
     }
 
     Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
@@ -331,7 +464,7 @@ private fun NatterScreen() {
                 models = models,
                 modelMenu = modelMenu,
                 onModelMenu = { modelMenu = it },
-                onSelectModel = { stopGeneration(); selectedModel = it; contextUsage = null; modelMenu = false },
+                onSelectModel = { stopGeneration(); selectedModel = it; preferences.edit().putString("model", it).apply(); contextUsage = null; modelMenu = false },
                 chatActionMenu = chatActionMenu,
                 onChatActionMenu = { chatActionMenu = it },
                 onOpenChats = { chatActionMenu = false; showChatHistory = true },
@@ -365,20 +498,44 @@ private fun NatterScreen() {
                 if (messages.isEmpty()) {
                     EmptyConversation(model = selectedModel, modifier = Modifier.weight(1f))
                 } else {
-                    LazyColumn(
-                        modifier = Modifier.weight(1f).fillMaxWidth(),
-                        state = listState,
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-                        verticalArrangement = Arrangement.spacedBy(14.dp),
-                    ) {
-                        itemsIndexed(messages) { _, message -> MessageBubble(message) }
-                        if (generating) item { Text("Thinking…", color = Muted, style = MaterialTheme.typography.labelMedium) }
+                    Box(Modifier.weight(1f).fillMaxWidth()) {
+                        LazyColumn(
+                            modifier = Modifier.fillMaxSize(),
+                            state = listState,
+                            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
+                        ) {
+                            itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
+                                MessageBubble(
+                                    message = message,
+                                    generating = generating,
+                                    isLatestAssistant = index == messages.lastIndex && message.role == "assistant",
+                                    onCopy = { copyText("Natter message", message.content) },
+                                    onCopyCode = { code -> copyText("Natter code", code) },
+                                    onRetry = { regenerateReply(message.id) },
+                                    onEdit = {
+                                        editingMessage = message
+                                        editDraft = message.content
+                                    },
+                                )
+                            }
+                        }
+                        if (!followLatest) {
+                            TextButton(
+                                onClick = {
+                                    followLatest = true
+                                    scope.launch { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex) }
+                                },
+                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
+                            ) { Text("Jump to latest ↓", color = Mint) }
+                        }
                     }
                 }
                 Composer(
                     contextUsage = contextUsage,
                     value = messageText,
                     generating = generating,
+                    modelAvailable = selectedModel.isNotBlank(),
                     onValueChange = { messageText = it },
                     onSend = ::sendMessage,
                     onStop = ::stopGeneration,
@@ -396,6 +553,35 @@ private fun NatterScreen() {
                 onOpenChat = ::openChat,
                 onRenameChat = ::renameChat,
                 onDeleteChat = ::deleteChat,
+            )
+        }
+        editingMessage?.let { message ->
+            AlertDialog(
+                onDismissRequest = { editingMessage = null },
+                title = { Text("Edit message") },
+                text = {
+                    Column {
+                        Text("This replaces the message and removes every later message in this chat.", color = Muted)
+                        Spacer(Modifier.height(12.dp))
+                        OutlinedTextField(
+                            value = editDraft,
+                            onValueChange = { editDraft = it },
+                            modifier = Modifier.fillMaxWidth(),
+                            minLines = 3,
+                            maxLines = 8,
+                        )
+                    }
+                },
+                confirmButton = {
+                    TextButton(
+                        enabled = editDraft.isNotBlank() && !generating && connected,
+                        onClick = {
+                            editAndResend(message.id, editDraft)
+                            editingMessage = null
+                        },
+                    ) { Text("Edit and resend") }
+                },
+                dismissButton = { TextButton(onClick = { editingMessage = null }) { Text("Cancel") } },
             )
         }
     }
@@ -559,23 +745,181 @@ private fun EmptyConversation(model: String, modifier: Modifier = Modifier) {
     }
 }
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-private fun MessageBubble(message: ChatMessage) {
+private fun MessageBubble(
+    message: ChatMessage,
+    generating: Boolean,
+    isLatestAssistant: Boolean,
+    onCopy: () -> Unit,
+    onCopyCode: (String) -> Unit,
+    onRetry: () -> Unit,
+    onEdit: () -> Unit,
+) {
     val isUser = message.role == "user"
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
-        Surface(
-            color = if (isUser) SoftPanel else Panel,
-            shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = if (isUser) 6.dp else 20.dp, bottomStart = if (isUser) 20.dp else 6.dp),
-            modifier = Modifier.fillMaxWidth(if (isUser) 0.86f else 0.94f),
-        ) {
-            Text(
-                text = message.content.ifBlank { "…" },
-                modifier = Modifier.padding(horizontal = 16.dp, vertical = 13.dp),
-                style = MaterialTheme.typography.bodyLarge,
-                color = MaterialTheme.colorScheme.onSurface,
-            )
+        Column(Modifier.fillMaxWidth(if (isUser) 0.86f else 0.96f)) {
+            if (!isUser) {
+                Text(
+                    message.model ?: "Assistant",
+                    color = Muted,
+                    style = MaterialTheme.typography.labelSmall,
+                    modifier = Modifier.padding(start = 4.dp, bottom = 4.dp),
+                )
+            }
+            Surface(
+                color = if (isUser) SoftPanel else Panel,
+                shape = RoundedCornerShape(topStart = 20.dp, topEnd = 20.dp, bottomEnd = if (isUser) 6.dp else 20.dp, bottomStart = if (isUser) 20.dp else 6.dp),
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .combinedClickable(
+                        onClick = {},
+                        onLongClick = { if (isUser && !generating) onEdit() },
+                    ),
+            ) {
+                Column(Modifier.padding(horizontal = 16.dp, vertical = 13.dp)) {
+                    when (message.status) {
+                        MessageStatus.WAITING -> Text("Waiting for model…", color = Muted, style = MaterialTheme.typography.bodyMedium)
+                        MessageStatus.STREAMING -> { if (message.content.isBlank()) Text("Waiting for model…", color = Muted, style = MaterialTheme.typography.bodyMedium) }
+                        else -> Unit
+                    }
+                    if (message.content.isNotBlank()) {
+                        SelectionContainer {
+                            MarkdownMessage(message.content, onCopyCode)
+                        }
+                    }
+                    when (message.status) {
+                        MessageStatus.STOPPED -> Text("Stopped · partial reply kept.", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp))
+                        MessageStatus.FAILED -> Text(message.error ?: "Reply failed. Your prompt is still here.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                        else -> Unit
+                    }
+                }
+            }
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 2.dp, top = 2.dp),
+                horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                if (message.content.isNotBlank()) {
+                    IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy message", tint = Muted, modifier = Modifier.size(18.dp))
+                    }
+                }
+                if (isUser && !generating) {
+                    IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
+                        Icon(Icons.Default.Edit, contentDescription = "Edit and resend message", tint = Muted, modifier = Modifier.size(18.dp))
+                    }
+                }
+                if (!isUser && isLatestAssistant && !generating && message.status in setOf(MessageStatus.COMPLETE, MessageStatus.STOPPED, MessageStatus.FAILED)) {
+                    TextButton(onClick = onRetry, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                        Icon(Icons.Default.Refresh, contentDescription = null, tint = Muted, modifier = Modifier.size(16.dp))
+                        Spacer(Modifier.width(4.dp))
+                        Text(if (message.status == MessageStatus.FAILED || message.status == MessageStatus.STOPPED) "Retry" else "Regenerate", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    }
+                }
+            }
         }
     }
+}
+
+private sealed interface MarkdownPart {
+    data class TextLine(val value: String) : MarkdownPart
+    data class Code(val value: String, val language: String) : MarkdownPart
+}
+
+private fun parseMarkdownParts(content: String): List<MarkdownPart> {
+    val parts = mutableListOf<MarkdownPart>()
+    val codeLines = mutableListOf<String>()
+    var inCode = false
+    var language = ""
+    content.split('\n').forEach { line ->
+        if (line.trimStart().startsWith("```")) {
+            if (inCode) {
+                parts += MarkdownPart.Code(codeLines.joinToString("\n"), language)
+                codeLines.clear()
+                language = ""
+                inCode = false
+            } else {
+                inCode = true
+                language = line.trim().removePrefix("```").trim()
+            }
+        } else if (inCode) {
+            codeLines += line
+        } else {
+            parts += MarkdownPart.TextLine(line)
+        }
+    }
+    if (inCode) parts += MarkdownPart.Code(codeLines.joinToString("\n"), language)
+    return parts
+}
+
+@Composable
+private fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        parseMarkdownParts(content).forEach { part ->
+            when (part) {
+                is MarkdownPart.Code -> {
+                    Surface(color = SoftPanel, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                        Column(Modifier.padding(10.dp)) {
+                            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                                Text(part.language.ifBlank { "Code" }, color = Muted, style = MaterialTheme.typography.labelSmall)
+                                TextButton(onClick = { onCopyCode(part.value) }, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 6.dp, vertical = 0.dp)) {
+                                    Icon(Icons.Default.ContentCopy, contentDescription = null, tint = Mint, modifier = Modifier.size(15.dp))
+                                    Spacer(Modifier.width(4.dp))
+                                    Text("Copy", color = Mint, style = MaterialTheme.typography.labelSmall)
+                                }
+                            }
+                            Text(part.value, color = MaterialTheme.colorScheme.onSurface, fontFamily = FontFamily.Monospace, style = MaterialTheme.typography.bodySmall)
+                        }
+                    }
+                }
+                is MarkdownPart.TextLine -> MarkdownTextLine(part.value)
+            }
+        }
+    }
+}
+
+private val inlineMarkdownPattern = Regex("""(\*\*(.+?)\*\*|__(.+?)__|`([^`]+)`|\*(.+?)\*)""")
+
+@Composable
+private fun MarkdownTextLine(line: String) {
+    if (line.isBlank()) {
+        Spacer(Modifier.height(3.dp))
+        return
+    }
+    val headingMatch = Regex("^(#{1,6})\\s+(.*)$").matchEntire(line)
+    val bulletMatch = Regex("^\\s*[-*+]\\s+(.*)$").matchEntire(line)
+    val numberMatch = Regex("^\\s*(\\d+[.)])\\s+(.*)$").matchEntire(line)
+    val text = when {
+        headingMatch != null -> headingMatch.groupValues[2]
+        bulletMatch != null -> "•  ${bulletMatch.groupValues[1]}"
+        numberMatch != null -> "${numberMatch.groupValues[1]}  ${numberMatch.groupValues[2]}"
+        else -> line
+    }
+    val weight = if (headingMatch != null) FontWeight.Bold else FontWeight.Normal
+    val size = if (headingMatch != null) (20 - headingMatch.groupValues[1].length).coerceAtLeast(15).sp else MaterialTheme.typography.bodyLarge.fontSize
+    Text(
+        text = inlineMarkdown(text),
+        style = MaterialTheme.typography.bodyLarge.copy(fontWeight = weight, fontSize = size),
+        color = MaterialTheme.colorScheme.onSurface,
+    )
+}
+
+private fun inlineMarkdown(text: String): AnnotatedString = buildAnnotatedString {
+    var cursor = 0
+    inlineMarkdownPattern.findAll(text).forEach { match ->
+        append(text.substring(cursor, match.range.first))
+        val bold = match.groups[2]?.value ?: match.groups[3]?.value
+        val code = match.groups[4]?.value
+        val italic = match.groups[5]?.value
+        when {
+            bold != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(bold) }
+            code != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = SoftPanel)) { append(code) }
+            italic != null -> withStyle(SpanStyle(fontStyle = androidx.compose.ui.text.font.FontStyle.Italic)) { append(italic) }
+        }
+        cursor = match.range.last + 1
+    }
+    append(text.substring(cursor))
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -590,6 +934,7 @@ private fun ChatHistorySheet(
     onDeleteChat: (String) -> Unit,
 ) {
     var editingChat by remember { mutableStateOf<LocalConversation?>(null) }
+    var deletingChat by remember { mutableStateOf<LocalConversation?>(null) }
     var editedTitle by rememberSaveable { mutableStateOf("") }
 
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel) {
@@ -618,7 +963,7 @@ private fun ChatHistorySheet(
                             IconButton(onClick = { editingChat = chat; editedTitle = chat.title }) {
                                 Icon(Icons.Default.Edit, contentDescription = "Rename ${chat.title}", tint = Muted)
                             }
-                            IconButton(onClick = { onDeleteChat(chat.id) }) {
+                            IconButton(onClick = { deletingChat = chat }) {
                                 Icon(Icons.Default.Delete, contentDescription = "Delete ${chat.title}", tint = Muted)
                             }
                         }
@@ -648,6 +993,18 @@ private fun ChatHistorySheet(
             },
         )
     }
+
+    deletingChat?.let { chat ->
+        AlertDialog(
+            onDismissRequest = { deletingChat = null },
+            title = { Text("Delete chat?") },
+            text = { Text("\"${chat.title}\" will be permanently deleted from this phone.") },
+            confirmButton = {
+                TextButton(onClick = { onDeleteChat(chat.id); deletingChat = null }) { Text("Delete") }
+            },
+            dismissButton = { TextButton(onClick = { deletingChat = null }) { Text("Cancel") } },
+        )
+    }
 }
 
 @Composable
@@ -655,6 +1012,7 @@ private fun Composer(
     contextUsage: ContextUsage?,
     value: String,
     generating: Boolean,
+    modelAvailable: Boolean,
     onValueChange: (String) -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
@@ -671,13 +1029,12 @@ private fun Composer(
                 modifier = Modifier.weight(1f),
                 placeholder = { Text("Message your model…", color = Muted) },
                 maxLines = 5,
-                enabled = !generating,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                keyboardActions = KeyboardActions(onSend = { onSend() }),
+                enabled = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
                 shape = RoundedCornerShape(22.dp),
             )
             Spacer(Modifier.width(8.dp))
-            val canSend = !generating && value.isNotBlank()
+            val canSend = !generating && modelAvailable && value.isNotBlank()
             IconButton(
                 onClick = if (generating) onStop else onSend,
                 enabled = generating || canSend,
@@ -696,9 +1053,13 @@ private fun Composer(
 @Composable
 private fun ContextMeter(usage: ContextUsage) {
     val percentage = (usage.promptTokens.toFloat() / usage.contextLength.toFloat()).coerceIn(0f, 1f)
-    val label = "Last prompt: ${usage.promptTokens} / ${usage.contextLength} context tokens · ${(percentage * 100).toInt()}%"
+    val nearLimit = percentage >= 0.8f
+    val label = "Last request: ${usage.promptTokens} / ${usage.contextLength} context tokens · ${(percentage * 100).toInt()}%"
     Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp, vertical = 4.dp)) {
-        Text(label, color = Muted, style = MaterialTheme.typography.labelSmall)
+        Text(label, color = if (nearLimit) MaterialTheme.colorScheme.error else Muted, style = MaterialTheme.typography.labelSmall)
+        if (nearLimit) {
+            Text("Near the context limit; older messages may not fit.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.labelSmall)
+        }
         Spacer(Modifier.height(5.dp))
         androidx.compose.material3.LinearProgressIndicator(
             progress = { percentage },

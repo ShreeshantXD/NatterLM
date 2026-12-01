@@ -1,14 +1,28 @@
 package dev.natter.mobile
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.channels.Channel
+import kotlinx.coroutines.channels.awaitClose
+import kotlinx.coroutines.flow.buffer
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import okhttp3.Call
+import okhttp3.Callback
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.Request
+import okhttp3.RequestBody.Companion.toRequestBody
+import okhttp3.Response
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import java.io.BufferedReader
 import java.io.InputStreamReader
 import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
+import java.util.concurrent.TimeUnit
 
 data class ChatTurn(val role: String, val content: String)
 data class ContextUsage(val promptTokens: Int, val contextLength: Int)
@@ -24,6 +38,11 @@ interface InferenceBackend {
 }
 
 class OllamaBackend(private val endpoint: String) : InferenceBackend {
+    private val httpClient = OkHttpClient.Builder()
+        .connectTimeout(6, TimeUnit.SECONDS)
+        .readTimeout(5, TimeUnit.MINUTES)
+        .build()
+
     override suspend fun listModels(): List<String> = withContext(Dispatchers.IO) {
         val base = validateEndpoint(endpoint)
         val connection = openConnection("$base/api/tags", "GET")
@@ -45,7 +64,7 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
         model: String,
         turns: List<ChatTurn>,
         onToken: suspend (String) -> Unit,
-    ): ContextUsage? = withContext(Dispatchers.IO) {
+    ): ContextUsage? {
         val base = validateEndpoint(endpoint)
         val messages = JSONArray().apply {
             turns.forEach { turn ->
@@ -57,39 +76,80 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
             .put("messages", messages)
             .put("stream", true)
 
-        val connection = openConnection("$base/api/chat", "POST").apply {
-            doOutput = true
-            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        var promptTokens: Int? = null
+        streamEvents(base, payload).collect { event ->
+            if (!event.token.isNullOrEmpty()) onToken(event.token)
+            if (event.done) promptTokens = event.promptTokens
         }
 
-        var promptTokens: Int? = null
-        try {
-            connection.outputStream.bufferedWriter(Charsets.UTF_8).use { it.write(payload.toString()) }
-            val status = connection.responseCode
-            if (status !in 200..299) throw IOExceptionWithResponse(status, responseText(connection))
+        val contextLength = withContext(Dispatchers.IO) { getRunningContextLength(base, model) }
+        val usedTokens = promptTokens
+        return if (usedTokens == null || contextLength == null) null else ContextUsage(usedTokens, contextLength)
+    }
 
-            BufferedReader(InputStreamReader(connection.inputStream, Charsets.UTF_8)).use { reader ->
-                while (true) {
-                    val line = reader.readLine() ?: break
-                    if (line.isBlank()) continue
-                    val event = JSONObject(line)
-                    val serverError = event.optString("error")
-                    if (serverError.isNotBlank()) throw java.io.IOException(serverError)
-                    val chunk = event.optJSONObject("message")?.optString("content").orEmpty()
-                    if (chunk.isNotEmpty()) onToken(chunk)
-                    if (event.optBoolean("done")) {
-                        promptTokens = event.optInt("prompt_eval_count").takeIf { it > 0 }
-                        break
+    private fun streamEvents(base: String, payload: JSONObject): Flow<ChatStreamEvent> = callbackFlow {
+        val request = Request.Builder()
+            .url("$base/api/chat")
+            .header("Accept", "application/x-ndjson")
+            .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
+            .build()
+        val call = httpClient.newCall(request)
+        call.enqueue(object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                close(e)
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                response.use {
+                    if (!response.isSuccessful) {
+                        close(IOExceptionWithResponse(response.code, response.body?.string().orEmpty()))
+                        return
+                    }
+
+                    val source = response.body?.source()
+                    if (source == null) {
+                        close(IOException("Ollama returned an empty response."))
+                        return
+                    }
+
+                    try {
+                        var completed = false
+                        while (!source.exhausted()) {
+                            val line = source.readUtf8Line() ?: break
+                            if (line.isBlank()) continue
+                            val event = JSONObject(line)
+                            val serverError = event.optString("error")
+                            if (serverError.isNotBlank()) {
+                                close(IOException(serverError))
+                                return
+                            }
+
+                            val token = event.optJSONObject("message")?.optString("content").orEmpty()
+                            if (token.isNotEmpty() && trySend(ChatStreamEvent(token = token)).isFailure) {
+                                call.cancel()
+                                return
+                            }
+                            if (event.optBoolean("done")) {
+                                val promptTokens = event.optInt("prompt_eval_count").takeIf { it > 0 }
+                                trySend(ChatStreamEvent(done = true, promptTokens = promptTokens))
+                                completed = true
+                                close()
+                                return
+                            }
+                        }
+                        if (!completed) close(IOException("Ollama ended the reply before marking it complete. You can retry."))
+                    } catch (exception: Exception) {
+                        close(exception)
                     }
                 }
             }
-        } finally {
-            connection.disconnect()
-        }
+        })
 
-        val contextLength = getRunningContextLength(base, model)
-        val usedTokens = promptTokens
-        if (usedTokens == null || contextLength == null) null else ContextUsage(usedTokens, contextLength)
+        awaitClose { call.cancel() }
+    }.buffer(Channel.UNLIMITED)
+
+    private companion object {
+        val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType()
     }
 
     private fun getRunningContextLength(base: String, model: String): Int? {
@@ -168,3 +228,9 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
 
 private class IOExceptionWithResponse(code: Int, response: String) :
     java.io.IOException("Ollama returned HTTP $code${if (response.isBlank()) "" else ": $response"}")
+
+private data class ChatStreamEvent(
+    val token: String? = null,
+    val done: Boolean = false,
+    val promptTokens: Int? = null,
+)

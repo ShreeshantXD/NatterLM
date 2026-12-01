@@ -7,7 +7,16 @@ import android.database.sqlite.SQLiteOpenHelper
 import org.json.JSONArray
 import org.json.JSONObject
 
-data class ChatMessage(val role: String, val content: String)
+enum class MessageStatus { WAITING, STREAMING, COMPLETE, STOPPED, FAILED }
+
+data class ChatMessage(
+    val role: String,
+    val content: String,
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val model: String? = null,
+    val status: MessageStatus = MessageStatus.COMPLETE,
+    val error: String? = null,
+)
 
 data class LocalConversation(
     val id: String,
@@ -84,7 +93,17 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
     }
 
     private fun encodeMessages(messages: List<ChatMessage>): String = JSONArray().apply {
-        messages.forEach { message -> put(JSONObject().put("role", message.role).put("content", message.content)) }
+        messages.forEach { message ->
+            put(
+                JSONObject()
+                    .put("id", message.id)
+                    .put("role", message.role)
+                    .put("content", message.content)
+                    .put("model", message.model)
+                    .put("status", message.status.name)
+                    .put("error", message.error),
+            )
+        }
     }.toString()
 
     private fun decodeMessages(encoded: String): List<ChatMessage> = runCatching {
@@ -93,7 +112,21 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
             for (index in 0 until array.length()) {
                 val item = array.optJSONObject(index) ?: continue
                 val role = item.optString("role")
-                if (role == "user" || role == "assistant") add(ChatMessage(role, item.optString("content")))
+                if (role == "user" || role == "assistant") {
+                    val content = item.optString("content")
+                    val fallbackStatus = if (role == "assistant" && content.isBlank()) MessageStatus.WAITING else MessageStatus.COMPLETE
+                    val status = runCatching { MessageStatus.valueOf(item.optString("status")) }.getOrDefault(fallbackStatus)
+                    add(
+                        ChatMessage(
+                            role = role,
+                            content = content,
+                            id = item.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                            model = if (item.isNull("model")) null else item.optString("model").takeIf { it.isNotBlank() },
+                            status = status,
+                            error = if (item.isNull("error")) null else item.optString("error").takeIf { it.isNotBlank() },
+                        ),
+                    )
+                }
             }
         }
     }.getOrDefault(emptyList())
