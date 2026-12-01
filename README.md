@@ -28,3 +28,7 @@ To import a transferred GGUF file into Ollama, create a `Modelfile` beside it co
 ## Build
 
 Open this directory in Android Studio and let Gradle sync. The project uses Kotlin, Jetpack Compose, Android SDK 36, and JDK 17 bytecode. Run the `app` configuration on an Android phone or emulator.
+
+## License
+
+First-party source code in this repository is licensed under the Apache License 2.0; see [LICENSE](LICENSE). Third-party libraries and model weights retain their respective licenses.
