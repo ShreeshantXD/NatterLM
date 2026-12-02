@@ -24,8 +24,6 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.ExperimentalFoundationApi
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -1206,7 +1204,6 @@ private fun EmptyConversation(model: String, modifier: Modifier = Modifier, onPr
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun MessageBubble(
     message: ChatMessage,
@@ -1237,12 +1234,7 @@ private fun MessageBubble(
             Surface(
                 color = if (isUser) SoftPanel else Color.Transparent,
                 shape = RoundedCornerShape(20.dp),
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .combinedClickable(
-                        onClick = {},
-                        onLongClick = { if (isUser && !generating) onEdit() },
-                    ),
+                modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
                     Modifier
