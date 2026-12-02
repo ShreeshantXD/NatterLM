@@ -744,11 +744,16 @@ private fun NatterScreen(
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet {
+            ModalDrawerSheet(
+                drawerContainerColor = MaterialTheme.colorScheme.surface,
+                drawerContentColor = MaterialTheme.colorScheme.onSurface,
+                drawerTonalElevation = 0.dp,
+            ) {
                 ChatDrawer(
                     conversations = conversations,
                     selectedId = conversationId,
                     connected = connected,
+                    onClose = { scope.launch { drawerState.close() } },
                     onNewChat = { startNewChat(); showSettings = false; scope.launch { drawerState.close() } },
                     onOpenChat = { chat -> openChat(chat); showSettings = false; scope.launch { drawerState.close() } },
                     onRenameChat = ::renameChat,
@@ -1724,6 +1729,7 @@ private fun ChatDrawer(
     conversations: List<LocalConversation>,
     selectedId: String?,
     connected: Boolean,
+    onClose: () -> Unit,
     onNewChat: () -> Unit,
     onOpenChat: (LocalConversation) -> Unit,
     onRenameChat: (String, String) -> Unit,
@@ -1737,68 +1743,147 @@ private fun ChatDrawer(
     var renameTarget by remember { mutableStateOf<LocalConversation?>(null) }
     var deleteTarget by remember { mutableStateOf<LocalConversation?>(null) }
     var draftTitle by rememberSaveable { mutableStateOf("") }
-    Column(Modifier.fillMaxSize().padding(horizontal = 12.dp, vertical = 10.dp)) {
-        Text("NatterLM", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold, modifier = Modifier.padding(horizontal = 12.dp, vertical = 12.dp))
-        NavigationDrawerItem(
-            label = { Text("New chat") },
-            selected = false,
+    val selectedContainer = MaterialTheme.colorScheme.primary.copy(alpha = 0.13f)
+    val selectedBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 18.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Column(Modifier.weight(1f)) {
+                Text("NatterLM", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.35).sp)
+                Text("Your local chats", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+            IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "Close chat drawer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+            }
+        }
+        Button(
             onClick = onNewChat,
-            icon = { Icon(Icons.Default.Add, contentDescription = null) },
-        )
+            modifier = Modifier.fillMaxWidth().height(50.dp),
+            shape = RoundedCornerShape(16.dp),
+            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
+            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+        ) {
+            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(19.dp))
+            Spacer(Modifier.width(10.dp))
+            Text("New chat", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+            Spacer(Modifier.weight(1f))
+        }
         NavigationDrawerItem(
-            label = { Text("Incognito chat") },
+            label = { Text("Incognito chat", style = MaterialTheme.typography.bodyMedium) },
             selected = false,
             onClick = onTemporaryChat,
             icon = { Icon(Icons.Default.VisibilityOff, contentDescription = null) },
+            shape = RoundedCornerShape(16.dp),
+            colors = androidx.compose.material3.NavigationDrawerItemDefaults.colors(
+                unselectedContainerColor = Color.Transparent,
+                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
         )
-        Text("Recent", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.padding(start = 16.dp, top = 20.dp, bottom = 8.dp))
+        Row(
+            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 20.dp, bottom = 7.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            Text("RECENT", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 0.8.sp)
+            Spacer(Modifier.weight(1f))
+            Text("${conversations.size}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
         if (conversations.isEmpty()) {
-            Text("Your chats will appear here.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp))
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
+            ) {
+                Text("Saved chats will appear here.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(14.dp))
+            }
+            Spacer(Modifier.weight(1f))
         } else {
-            LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
+            LazyColumn(
+                modifier = Modifier.weight(1f).fillMaxWidth(),
+                verticalArrangement = Arrangement.spacedBy(3.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 10.dp),
+            ) {
                 items(conversations, key = { it.id }) { chat ->
                     var actionsExpanded by remember(chat.id) { mutableStateOf(false) }
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        NavigationDrawerItem(
-                            label = { Text(chat.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                            selected = chat.id == selectedId,
-                            onClick = { onOpenChat(chat) },
-                            modifier = Modifier.weight(1f),
-                        )
-                        Box {
-                            IconButton(onClick = { actionsExpanded = true }, modifier = Modifier.size(36.dp)) {
-                                Icon(Icons.Default.MoreVert, contentDescription = "Actions for ${chat.title}", modifier = Modifier.size(18.dp))
+                    val selected = chat.id == selectedId
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().animateContentSize(tween(160)),
+                        shape = RoundedCornerShape(16.dp),
+                        color = if (selected) selectedContainer else Color.Transparent,
+                        border = BorderStroke(1.dp, if (selected) selectedBorder else Color.Transparent),
+                    ) {
+                        Row(Modifier.padding(start = 9.dp, end = 3.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                            Column(
+                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { onOpenChat(chat) }.padding(horizontal = 7.dp, vertical = 9.dp),
+                            ) {
+                                Text(chat.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
+                                Text(chat.model.ifBlank { "No model selected" }, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                             }
-                            DropdownMenu(expanded = actionsExpanded, onDismissRequest = { actionsExpanded = false }) {
-                                DropdownMenuItem(text = { Text("Rename") }, onClick = { actionsExpanded = false; renameTarget = chat; draftTitle = chat.title })
-                                DropdownMenuItem(text = { Text("Delete") }, onClick = { actionsExpanded = false; deleteTarget = chat })
+                            Box {
+                                IconButton(onClick = { actionsExpanded = true }, modifier = Modifier.size(36.dp)) {
+                                    Icon(Icons.Default.MoreVert, contentDescription = "Actions for ${chat.title}", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                }
+                                DropdownMenu(expanded = actionsExpanded, onDismissRequest = { actionsExpanded = false }) {
+                                    DropdownMenuItem(text = { Text("Rename") }, onClick = { actionsExpanded = false; renameTarget = chat; draftTitle = chat.title })
+                                    DropdownMenuItem(text = { Text("Delete") }, onClick = { actionsExpanded = false; deleteTarget = chat })
+                                }
                             }
                         }
                     }
                 }
             }
         }
-        androidx.compose.material3.HorizontalDivider(modifier = Modifier.padding(vertical = 8.dp))
-        NavigationDrawerItem(
-            label = { Text("Appearance") },
-            selected = false,
-            onClick = onAppearance,
-            icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-        )
-        NavigationDrawerItem(
-            label = { Text("Memory") },
-            selected = false,
-            onClick = onMemories,
-            icon = { Icon(Icons.Default.BookmarkBorder, contentDescription = null) },
-        )
-        NavigationDrawerItem(
-            label = { Text(if (connected) "Connection settings" else "Connect to Ollama") },
-            selected = false,
-            onClick = onConnectionSettings,
-            icon = { Icon(Icons.Default.Wifi, contentDescription = null) },
-        )
+        androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), modifier = Modifier.padding(top = 7.dp, bottom = 10.dp))
+        Surface(
+            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).clickable(onClick = onConnectionSettings),
+            shape = RoundedCornerShape(15.dp),
+            color = if (connected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.10f),
+            border = BorderStroke(1.dp, if (connected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f)),
+        ) {
+            Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Wifi, contentDescription = null, tint = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
+                Spacer(Modifier.width(10.dp))
+                Column(Modifier.weight(1f)) {
+                    Text(if (connected) "Ollama connected" else "Ollama disconnected", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                    Text(if (connected) "Tap to manage connection" else "Tap to connect your laptop", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        }
+        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            NavigationDrawerItem(
+                label = { Text("Appearance", style = MaterialTheme.typography.labelMedium) },
+                selected = false,
+                onClick = onAppearance,
+                icon = { Icon(Icons.Default.Settings, contentDescription = null) },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(15.dp),
+                colors = androidx.compose.material3.NavigationDrawerItemDefaults.colors(
+                    unselectedContainerColor = Color.Transparent,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            )
+            NavigationDrawerItem(
+                label = { Text("Memory", style = MaterialTheme.typography.labelMedium) },
+                selected = false,
+                onClick = onMemories,
+                icon = { Icon(Icons.Default.BookmarkBorder, contentDescription = null) },
+                modifier = Modifier.weight(1f),
+                shape = RoundedCornerShape(15.dp),
+                colors = androidx.compose.material3.NavigationDrawerItemDefaults.colors(
+                    unselectedContainerColor = Color.Transparent,
+                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                ),
+            )
+        }
         if (connected) {
-            NavigationDrawerItem(label = { Text("Disconnect") }, selected = false, onClick = onDisconnect)
+            TextButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) {
+                Text("Disconnect", color = MaterialTheme.colorScheme.error)
+            }
         }
     }
     renameTarget?.let { chat ->
