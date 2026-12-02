@@ -2117,19 +2117,19 @@ private fun Composer(
                     Spacer(Modifier.weight(1f))
                     Box(
                         modifier = Modifier
-                            .size(44.dp)
+                            .size(48.dp)
                             .semantics { contentDescription = if (generating) "Stop reply" else "Send message" }
                             .clickable(enabled = generating || canSend) { if (generating) onStop() else onSend() }
-                            .padding(7.dp),
+                            .padding(4.dp),
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
-                            modifier = Modifier.size(34.dp).clip(CircleShape).background(actionColor),
+                            modifier = Modifier.size(40.dp).clip(CircleShape).background(actionColor),
                             contentAlignment = Alignment.Center,
                         ) {
                             AnimatedContent(targetState = generating, label = "composer action icon") { isGenerating ->
-                                if (isGenerating) Icon(Icons.Default.Stop, contentDescription = null, tint = Ink, modifier = Modifier.size(16.dp))
-                                else Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = if (canSend) Ink else Muted, modifier = Modifier.size(15.dp))
+                                if (isGenerating) Icon(Icons.Default.Stop, contentDescription = null, tint = Ink, modifier = Modifier.size(19.dp))
+                                else Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = if (canSend) Ink else Muted, modifier = Modifier.size(18.dp))
                             }
                         }
                     }
