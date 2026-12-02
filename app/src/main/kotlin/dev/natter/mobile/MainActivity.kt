@@ -1,5 +1,6 @@
 package dev.natter.mobile
 
+import android.graphics.BitmapFactory
 import android.os.Bundle
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
@@ -20,6 +21,7 @@ import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -104,6 +106,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -118,6 +121,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -128,6 +132,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Density
+import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
@@ -299,7 +304,7 @@ private fun NatterScreen(
     var regeneratingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editDraft by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
-    var showSettings by rememberSaveable { mutableStateOf(true) }
+    var showSettings by rememberSaveable { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -731,8 +736,8 @@ private fun NatterScreen(
                     conversations = conversations,
                     selectedId = conversationId,
                     connected = connected,
-                    onNewChat = { startNewChat(); scope.launch { drawerState.close() } },
-                    onOpenChat = { chat -> openChat(chat); scope.launch { drawerState.close() } },
+                    onNewChat = { startNewChat(); showSettings = false; scope.launch { drawerState.close() } },
+                    onOpenChat = { chat -> openChat(chat); showSettings = false; scope.launch { drawerState.close() } },
                     onRenameChat = ::renameChat,
                     onDeleteChat = ::deleteChat,
                     onAppearance = { scope.launch { drawerState.close() }; showAppearance = true },
@@ -740,7 +745,7 @@ private fun NatterScreen(
                     onTemporaryChat = { startNewChat(incognito = true); scope.launch { drawerState.close() } },
                     onConnectionSettings = { scope.launch { drawerState.close() }; showSettings = true },
                     onDisconnect = {
-                        stopGeneration(); connected = false; models = emptyList(); backend = null; showSettings = true
+                        stopGeneration(); connected = false; models = emptyList(); backend = null; showSettings = false
                         scope.launch { drawerState.close() }
                     },
                 )
@@ -765,7 +770,7 @@ private fun NatterScreen(
             )
 
             AnimatedVisibility(
-                visible = showSettings || !connected,
+                visible = showSettings,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 18 },
                 exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 18 },
@@ -788,12 +793,27 @@ private fun NatterScreen(
             }
 
             AnimatedVisibility(
-                visible = connected && !showSettings,
+                visible = !showSettings,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
                 enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 24 },
                 exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 24 },
             ) {
                 Column(Modifier.fillMaxSize()) {
+                    if (!connected) {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
+                                .clip(RoundedCornerShape(14.dp)).clickable { showSettings = true },
+                            shape = RoundedCornerShape(14.dp),
+                            color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f)),
+                        ) {
+                            Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Icon(Icons.Default.Wifi, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(17.dp))
+                                Spacer(Modifier.width(8.dp))
+                                Text("Not connected · Tap to connect to Ollama", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium)
+                            }
+                        }
+                    }
                     if (incognitoChat) {
                         Surface(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -858,6 +878,7 @@ private fun NatterScreen(
                         importingAttachments = importingAttachments,
                         generating = generating,
                         modelAvailable = selectedModel.isNotBlank(),
+                        connected = connected,
                         model = selectedModel,
                         models = models,
                         refreshingModels = connecting,
@@ -1292,6 +1313,13 @@ private fun AttachmentStrip(
         verticalAlignment = Alignment.CenterVertically,
     ) {
         attachments.forEach { attachment ->
+            val imagePreview = if (attachment.mimeType.startsWith("image/") && attachment.localPath != null) {
+                produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, attachment.localPath) {
+                    value = withContext(Dispatchers.IO) {
+                        runCatching { BitmapFactory.decodeFile(attachment.localPath)?.asImageBitmap() }.getOrNull()
+                    }
+                }.value
+            } else null
             Surface(
                 shape = RoundedCornerShape(13.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
@@ -1301,6 +1329,15 @@ private fun AttachmentStrip(
                     modifier = Modifier.padding(start = 9.dp, end = if (onRemove == null) 10.dp else 3.dp, top = 6.dp, bottom = 6.dp),
                     verticalAlignment = Alignment.CenterVertically,
                 ) {
+                    if (imagePreview != null) {
+                        Image(
+                            bitmap = imagePreview,
+                            contentDescription = attachment.name,
+                            contentScale = ContentScale.Crop,
+                            modifier = Modifier.size(width = 54.dp, height = 46.dp).clip(RoundedCornerShape(9.dp)),
+                        )
+                        Spacer(Modifier.width(7.dp))
+                    }
                     Icon(
                         if (attachment.mimeType.startsWith("image/")) Icons.Default.Image else Icons.AutoMirrored.Filled.InsertDriveFile,
                         contentDescription = null,
@@ -1500,7 +1537,7 @@ private fun MarkdownTable(header: List<String>, rows: List<List<String>>) {
     val columnCount = maxOf(header.size, rows.maxOfOrNull { it.size } ?: 0)
     val columnWidths = (0 until columnCount).map { column ->
         val longest = cells.maxOfOrNull { row -> row.getOrElse(column) { "" }.length.coerceAtMost(36) } ?: 12
-        (longest * 7 + 32).coerceIn(120, 280).dp
+        (longest * 7 + 32).coerceIn(72, 240).dp
     }
     Surface(
         modifier = Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
@@ -1919,6 +1956,7 @@ private fun Composer(
     importingAttachments: Boolean,
     generating: Boolean,
     modelAvailable: Boolean,
+    connected: Boolean,
     model: String,
     models: List<String>,
     refreshingModels: Boolean,
@@ -1953,7 +1991,7 @@ private fun Composer(
         AnimatedVisibility(visible = contextUsage != null, enter = fadeIn(tween(180)), exit = fadeOut(tween(140))) {
             contextUsage?.let { usage -> ContextMeter(usage) }
         }
-        val canSend = !generating && modelAvailable && (value.isNotBlank() || attachments.isNotEmpty())
+        val canSend = !generating && connected && modelAvailable && (value.isNotBlank() || attachments.isNotEmpty())
         val actionColor by animateColorAsState(
             targetValue = when {
                 generating -> Color(0xFFF29B91)
@@ -2010,7 +2048,11 @@ private fun Composer(
                         Box(contentAlignment = Alignment.CenterStart) {
                             if (value.isEmpty()) {
                                 Text(
-                                    if (modelAvailable) "Message your model…" else "Choose a model to begin",
+                                    when {
+                                        !connected -> "Connect to Ollama to send a message"
+                                        modelAvailable -> "Message your model…"
+                                        else -> "Choose a model to begin"
+                                    },
                                     color = Muted,
                                     style = MaterialTheme.typography.bodyLarge,
                                     maxLines = 1,

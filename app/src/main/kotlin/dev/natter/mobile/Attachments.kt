@@ -38,8 +38,11 @@ fun ChatMessage.toChatTurn(): ChatTurn {
 
 fun importPhotoAttachment(context: Context, uri: Uri, temporary: Boolean = false): ChatAttachment {
     val sourceMimeType = context.contentResolver.getType(uri).orEmpty()
-    if (!sourceMimeType.startsWith("image/")) throw IOException("Choose an image or screenshot.")
     val name = queryDisplayName(context, uri)
+    val imageExtension = name.substringAfterLast('.', "").lowercase() in setOf(
+        "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif",
+    )
+    if (!sourceMimeType.startsWith("image/") && !imageExtension) throw IOException("Choose an image or screenshot.")
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
         ?: throw IOException("Could not open this image.")
