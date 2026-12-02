@@ -2115,14 +2115,22 @@ private fun Composer(
                         }
                     }
                     Spacer(Modifier.weight(1f))
-                    IconButton(
-                        onClick = if (generating) onStop else onSend,
-                        enabled = generating || canSend,
-                        modifier = Modifier.size(36.dp).clip(CircleShape).background(actionColor),
+                    Box(
+                        modifier = Modifier
+                            .size(44.dp)
+                            .semantics { contentDescription = if (generating) "Stop reply" else "Send message" }
+                            .clickable(enabled = generating || canSend) { if (generating) onStop() else onSend() }
+                            .padding(7.dp),
+                        contentAlignment = Alignment.Center,
                     ) {
-                        AnimatedContent(targetState = generating, label = "composer action icon") { isGenerating ->
-                            if (isGenerating) Icon(Icons.Default.Stop, contentDescription = "Stop reply", tint = Ink, modifier = Modifier.size(18.dp))
-                            else Icon(Icons.AutoMirrored.Filled.Send, contentDescription = "Send message", tint = if (canSend) Ink else Muted, modifier = Modifier.size(17.dp))
+                        Box(
+                            modifier = Modifier.size(30.dp).clip(CircleShape).background(actionColor),
+                            contentAlignment = Alignment.Center,
+                        ) {
+                            AnimatedContent(targetState = generating, label = "composer action icon") { isGenerating ->
+                                if (isGenerating) Icon(Icons.Default.Stop, contentDescription = null, tint = Ink, modifier = Modifier.size(16.dp))
+                                else Icon(Icons.AutoMirrored.Filled.Send, contentDescription = null, tint = if (canSend) Ink else Muted, modifier = Modifier.size(15.dp))
+                            }
                         }
                     }
                 }
