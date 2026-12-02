@@ -2124,7 +2124,7 @@ private fun Composer(
                         contentAlignment = Alignment.Center,
                     ) {
                         Box(
-                            modifier = Modifier.size(30.dp).clip(CircleShape).background(actionColor),
+                            modifier = Modifier.size(34.dp).clip(CircleShape).background(actionColor),
                             contentAlignment = Alignment.Center,
                         ) {
                             AnimatedContent(targetState = generating, label = "composer action icon") { isGenerating ->
