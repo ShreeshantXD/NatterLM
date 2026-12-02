@@ -114,7 +114,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
+import androidx.compose.ui.text.TextLinkStyles
 import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.Alignment
@@ -126,6 +128,7 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
+import androidx.compose.ui.text.withLink
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
@@ -1482,13 +1485,19 @@ private fun inlineMarkdown(text: String, codeBackground: Color, linkColor: Color
     var cursor = 0
     inlineMarkdownPattern.findAll(text).forEach { match ->
         append(text.substring(cursor, match.range.first))
-        val link = match.groups[2]?.value
+        val linkText = match.groups[2]?.value
+        val linkUrl = match.groups[3]?.value
         val bold = match.groups[4]?.value ?: match.groups[5]?.value
         val strike = match.groups[6]?.value
         val code = match.groups[7]?.value
         val italic = match.groups[8]?.value
         when {
-            link != null -> withStyle(SpanStyle(color = linkColor, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)) { append(link) }
+            linkText != null && linkUrl != null -> withLink(
+                LinkAnnotation.Url(
+                    linkUrl,
+                    TextLinkStyles(SpanStyle(color = linkColor, textDecoration = androidx.compose.ui.text.style.TextDecoration.Underline)),
+                ),
+            ) { append(linkText) }
             bold != null -> withStyle(SpanStyle(fontWeight = FontWeight.Bold)) { append(bold) }
             strike != null -> withStyle(SpanStyle(textDecoration = androidx.compose.ui.text.style.TextDecoration.LineThrough)) { append(strike) }
             code != null -> withStyle(SpanStyle(fontFamily = FontFamily.Monospace, background = codeBackground)) { append(code) }
