@@ -1,7 +1,10 @@
 package dev.natter.mobile
 
+import android.Manifest
 import android.graphics.BitmapFactory
 import android.os.Bundle
+import android.os.Build
+import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
@@ -266,6 +269,13 @@ private fun NatterScreen(
     val Muted = MaterialTheme.colorScheme.onSurfaceVariant
     val Warning = MaterialTheme.colorScheme.tertiary
     val context = androidx.compose.ui.platform.LocalContext.current
+    val notificationPermissionRequest = rememberLauncherForActivityResult(
+        ActivityResultContracts.RequestPermission(),
+    ) { granted ->
+        if (!granted && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            android.widget.Toast.makeText(context, "Allow notifications to see when replies finish in the background.", android.widget.Toast.LENGTH_LONG).show()
+        }
+    }
     val preferences = remember { context.getSharedPreferences("natter", android.content.Context.MODE_PRIVATE) }
     val chatStore = remember { ChatStore(context) }
     val scope = rememberCoroutineScope()
@@ -459,7 +469,12 @@ private fun NatterScreen(
                     memoryContext.joinToString("\n") { "- $it" },
             ),
         ) + turns
-        replyViewModel.start(engine, chatId, assistantId, model, contextualTurns)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionRequest.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+        replyViewModel.start(context, engine, chatId, assistantId, model, contextualTurns)
     }
 
     fun startNewChat(incognito: Boolean = false) {

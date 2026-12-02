@@ -41,7 +41,9 @@ interface InferenceBackend {
 class OllamaBackend(private val endpoint: String) : InferenceBackend {
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
-        .readTimeout(5, TimeUnit.MINUTES)
+        // Generation can pause for a long time while a laptop loads or evaluates a model.
+        // Do not turn a slow-but-live local inference into an app-imposed disconnect.
+        .readTimeout(0, TimeUnit.MILLISECONDS)
         .build()
 
     override suspend fun listModels(): List<String> = withContext(Dispatchers.IO) {
