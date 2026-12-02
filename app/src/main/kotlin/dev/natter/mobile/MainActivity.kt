@@ -846,11 +846,7 @@ private fun NatterScreen(
                         }
                     }
                     if (messages.isEmpty()) {
-                        EmptyConversation(
-                            model = selectedModel,
-                            modifier = Modifier.weight(1f),
-                            onPromptSelected = { messageText = it },
-                        )
+                        Spacer(Modifier.weight(1f).fillMaxWidth())
                     } else {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             LazyColumn(
@@ -1180,44 +1176,6 @@ private fun ConnectionPanel(
                     Icon(Icons.Default.Wifi, contentDescription = null, tint = Mint, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(9.dp))
                     Text("Keep your phone and laptop on the same Wi-Fi. Internet is not needed.", color = Muted, style = MaterialTheme.typography.labelSmall)
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun EmptyConversation(model: String, modifier: Modifier = Modifier, onPromptSelected: (String) -> Unit) {
-    val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
-    val Muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val Outline = MaterialTheme.colorScheme.outline
-    val suggestions = listOf("Explain an idea simply", "Help me plan a project", "Improve a piece of writing")
-    Column(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 24.dp, vertical = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally,
-        verticalArrangement = Arrangement.Center,
-    ) {
-        Text("What would you like to explore?", style = MaterialTheme.typography.headlineSmall, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.35).sp, textAlign = androidx.compose.ui.text.style.TextAlign.Center)
-        Spacer(Modifier.height(10.dp))
-        Text(
-            "Chat with $model on your laptop. Your conversation stays on your local network.",
-            color = Muted,
-            style = MaterialTheme.typography.bodyMedium,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
-        Spacer(Modifier.height(22.dp))
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(9.dp),
-        ) {
-            suggestions.forEach { suggestion ->
-                Surface(
-                    modifier = Modifier.clickable { onPromptSelected(suggestion) },
-                    shape = RoundedCornerShape(18.dp),
-                    color = Color.Transparent,
-                    border = BorderStroke(1.dp, Outline),
-                ) {
-                    Text(suggestion, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 14.dp, vertical = 11.dp), maxLines = 1)
                 }
             }
         }
