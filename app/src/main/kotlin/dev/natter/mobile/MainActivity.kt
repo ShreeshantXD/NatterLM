@@ -125,6 +125,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -941,28 +942,16 @@ private fun NatterScreen(
         },
     ) {
     Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
-        Column(
+        Box(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
-                // Keep chat content inside the system bars, and resize the column
-                // above the keyboard so the composer remains directly above it.
+                // Keep the floating controls below system icons and keep the composer
+                // above the keyboard without reserving a toolbar row.
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .imePadding(),
         ) {
-            TopBar(
-                connected = connected,
-                incognito = incognitoChat,
-                onOpenChats = { scope.launch { drawerState.open() } },
-                onIncognito = { startNewChat(incognito = !incognitoChat) },
-                actionsExpanded = chatActionMenu,
-                onActionsExpandedChange = { chatActionMenu = it },
-                onNewChat = { chatActionMenu = false; startNewChat() },
-                onShowMemories = { chatActionMenu = false; showMemories = true },
-                onShowAppearance = { chatActionMenu = false; showAppearance = true },
-                onShowConnection = { chatActionMenu = false; showSettings = true },
-            )
-
+            Column(Modifier.fillMaxSize()) {
             AnimatedVisibility(
                 visible = showSettings,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
@@ -1013,7 +1002,12 @@ private fun NatterScreen(
                             LazyColumn(
                                 modifier = Modifier.fillMaxSize(),
                                 state = listState,
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 20.dp, vertical = if (uiPreferences.spacing == "Compact") 12.dp else 18.dp),
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                    start = 20.dp,
+                                    top = if (uiPreferences.spacing == "Compact") 54.dp else 62.dp,
+                                    end = 20.dp,
+                                    bottom = if (uiPreferences.spacing == "Compact") 12.dp else 18.dp,
+                                ),
                                 verticalArrangement = Arrangement.spacedBy(if (uiPreferences.spacing == "Compact") 8.dp else 14.dp),
                             ) {
                                 itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
@@ -1094,6 +1088,20 @@ private fun NatterScreen(
                     )
                 }
             }
+            }
+            FloatingChatControls(
+                modifier = Modifier.align(Alignment.TopCenter),
+                connected = connected,
+                incognito = incognitoChat,
+                onOpenChats = { scope.launch { drawerState.open() } },
+                onIncognito = { startNewChat(incognito = !incognitoChat) },
+                actionsExpanded = chatActionMenu,
+                onActionsExpandedChange = { chatActionMenu = it },
+                onNewChat = { chatActionMenu = false; startNewChat() },
+                onShowMemories = { chatActionMenu = false; showMemories = true },
+                onShowAppearance = { chatActionMenu = false; showAppearance = true },
+                onShowConnection = { chatActionMenu = false; showSettings = true },
+            )
         }
         if (showAppearance) {
             AppearanceSheet(
@@ -1170,7 +1178,43 @@ private fun NatterScreen(
 }
 
 @Composable
-private fun TopBar(
+private fun NatterMenuItem(
+    label: String,
+    icon: ImageVector,
+    onClick: () -> Unit,
+) {
+    DropdownMenuItem(
+        text = {
+            Text(
+                label,
+                color = MaterialTheme.colorScheme.onSurface,
+                style = MaterialTheme.typography.bodyMedium,
+            )
+        },
+        leadingIcon = {
+            Icon(
+                icon,
+                contentDescription = null,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.size(19.dp),
+            )
+        },
+        onClick = onClick,
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
+    )
+}
+
+@Composable
+private fun NatterMenuDivider() {
+    HorizontalDivider(
+        color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+    )
+}
+
+@Composable
+private fun FloatingChatControls(
+    modifier: Modifier = Modifier,
     connected: Boolean,
     incognito: Boolean,
     onOpenChats: () -> Unit,
@@ -1183,7 +1227,7 @@ private fun TopBar(
     onShowConnection: () -> Unit,
 ) {
     Row(
-        modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp),
+        modifier = modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -1241,16 +1285,15 @@ private fun TopBar(
                 }
             }
             DropdownMenu(expanded = actionsExpanded, onDismissRequest = { onActionsExpandedChange(false) }) {
-                DropdownMenuItem(text = { Text("New chat") }, onClick = onNewChat)
-                DropdownMenuItem(
-                    text = { Text(if (incognito) "Exit incognito chat" else "Incognito chat") },
-                    leadingIcon = { Icon(Icons.Default.VisibilityOff, contentDescription = null) },
-                    onClick = { onActionsExpandedChange(false); onIncognito() },
-                )
-                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                DropdownMenuItem(text = { Text("Memory") }, onClick = onShowMemories)
-                DropdownMenuItem(text = { Text("Appearance") }, onClick = onShowAppearance)
-                DropdownMenuItem(text = { Text("Connection settings") }, onClick = onShowConnection)
+                NatterMenuItem("New chat", Icons.Default.Add) { onActionsExpandedChange(false); onNewChat() }
+                NatterMenuItem(if (incognito) "Exit incognito chat" else "Incognito chat", Icons.Default.VisibilityOff) {
+                    onActionsExpandedChange(false)
+                    onIncognito()
+                }
+                NatterMenuDivider()
+                NatterMenuItem("Memory", Icons.Default.BookmarkBorder) { onShowMemories() }
+                NatterMenuItem("Appearance", Icons.Default.Settings) { onShowAppearance() }
+                NatterMenuItem("Connection settings", Icons.Default.Wifi) { onShowConnection() }
             }
         }
     }
@@ -2335,16 +2378,8 @@ private fun Composer(
                             else Icon(Icons.Default.Add, contentDescription = "Add attachments or open chat actions", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
                         DropdownMenu(expanded = attachmentsExpanded, onDismissRequest = { attachmentsExpanded = false }) {
-                            DropdownMenuItem(
-                                text = { Text("Photo or screenshot") },
-                                leadingIcon = { Icon(Icons.Default.Image, contentDescription = null) },
-                                onClick = { attachmentsExpanded = false; onAddPhotos() },
-                            )
-                            DropdownMenuItem(
-                                text = { Text("Text file") },
-                                leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, contentDescription = null) },
-                                onClick = { attachmentsExpanded = false; onAddTextFile() },
-                            )
+                            NatterMenuItem("Photo or screenshot", Icons.Default.Image) { attachmentsExpanded = false; onAddPhotos() }
+                            NatterMenuItem("Text file", Icons.AutoMirrored.Filled.InsertDriveFile) { attachmentsExpanded = false; onAddTextFile() }
                         }
                     }
                     Surface(
