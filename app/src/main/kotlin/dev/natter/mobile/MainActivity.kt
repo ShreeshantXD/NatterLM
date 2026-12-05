@@ -1235,6 +1235,7 @@ private fun FloatingChatControls(
             modifier = Modifier.size(42.dp).clip(CircleShape).clickable(onClick = onOpenChats),
             shape = CircleShape,
             color = MaterialTheme.colorScheme.surfaceVariant,
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(Icons.Default.Menu, contentDescription = "Open chat sidebar", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
@@ -1279,6 +1280,7 @@ private fun FloatingChatControls(
                 modifier = Modifier.size(42.dp).clip(CircleShape).clickable { onActionsExpandedChange(true) },
                 shape = CircleShape,
                 color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
             ) {
                 Box(contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.MoreVert, contentDescription = "Chat options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
