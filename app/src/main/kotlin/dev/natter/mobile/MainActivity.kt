@@ -784,10 +784,16 @@ private fun NatterScreen(
                 .imePadding(),
         ) {
             TopBar(
-                title = if (incognitoChat) "Incognito chat" else conversationTitle.ifBlank { "NatterLM" },
+                connected = connected,
                 incognito = incognitoChat,
                 onOpenChats = { scope.launch { drawerState.open() } },
                 onIncognito = { startNewChat(incognito = !incognitoChat) },
+                actionsExpanded = chatActionMenu,
+                onActionsExpandedChange = { chatActionMenu = it },
+                onNewChat = { chatActionMenu = false; startNewChat() },
+                onShowMemories = { chatActionMenu = false; showMemories = true },
+                onShowAppearance = { chatActionMenu = false; showAppearance = true },
+                onShowConnection = { chatActionMenu = false; showSettings = true },
             )
 
             AnimatedVisibility(
@@ -820,21 +826,6 @@ private fun NatterScreen(
                 exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 24 },
             ) {
                 Column(Modifier.fillMaxSize()) {
-                    if (!connected) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp)
-                                .clip(RoundedCornerShape(14.dp)).clickable { showSettings = true },
-                            shape = RoundedCornerShape(14.dp),
-                            color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.12f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.3f)),
-                        ) {
-                            Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.Wifi, contentDescription = null, tint = MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Not connected · Tap to connect to Ollama", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelMedium)
-                            }
-                        }
-                    }
                     if (incognitoChat) {
                         Surface(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
@@ -905,13 +896,6 @@ private fun NatterScreen(
                         onCloseModelPicker = { showModelPicker = false },
                         onSelectModel = { stopGeneration(); selectedModel = it; preferences.edit().putString("model", it).apply(); contextUsage = null; showModelPicker = false },
                         onRefreshModels = ::connect,
-                        actionsExpanded = chatActionMenu,
-                        onActionsExpandedChange = { chatActionMenu = it },
-                        onNewChat = { chatActionMenu = false; startNewChat() },
-                        onIncognito = { chatActionMenu = false; startNewChat(incognito = true) },
-                        onShowMemories = { chatActionMenu = false; showMemories = true },
-                        onShowAppearance = { chatActionMenu = false; showAppearance = true },
-                        onShowConnection = { chatActionMenu = false; showSettings = true },
                         onAddPhotos = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         onAddTextFile = {
                             textFilePicker.launch(
@@ -1013,46 +997,85 @@ private fun NatterScreen(
 
 @Composable
 private fun TopBar(
-    title: String,
+    connected: Boolean,
     incognito: Boolean,
     onOpenChats: () -> Unit,
     onIncognito: () -> Unit,
+    actionsExpanded: Boolean,
+    onActionsExpandedChange: (Boolean) -> Unit,
+    onNewChat: () -> Unit,
+    onShowMemories: () -> Unit,
+    onShowAppearance: () -> Unit,
+    onShowConnection: () -> Unit,
 ) {
-    val incognitoColor by animateColorAsState(
-        targetValue = if (incognito) MaterialTheme.colorScheme.primary.copy(alpha = 0.16f) else Color.Transparent,
-        animationSpec = tween(180),
-        label = "incognito button surface",
-    )
     Row(
-        modifier = Modifier.fillMaxWidth().height(60.dp).padding(horizontal = 12.dp),
+        modifier = Modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        IconButton(onClick = onOpenChats, modifier = Modifier.size(44.dp)) {
-            Icon(Icons.Default.Menu, contentDescription = "Open chat sidebar", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Text(
-            title,
-            modifier = Modifier.weight(1f).padding(horizontal = 12.dp),
-            color = MaterialTheme.colorScheme.onSurface,
-            style = MaterialTheme.typography.titleSmall,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis,
-            textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-        )
         Surface(
-            modifier = Modifier.size(44.dp).clip(CircleShape).clickable(onClick = onIncognito),
+            modifier = Modifier.size(42.dp).clip(CircleShape).clickable(onClick = onOpenChats),
             shape = CircleShape,
-            color = incognitoColor,
+            color = MaterialTheme.colorScheme.surfaceVariant,
         ) {
             Box(contentAlignment = Alignment.Center) {
+                Icon(Icons.Default.Menu, contentDescription = "Open chat sidebar", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
+            }
+        }
+        Surface(
+            modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
+                .clip(CircleShape).clickable(onClick = onShowConnection),
+            shape = CircleShape,
+            color = if (connected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
+            else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.13f),
+            border = BorderStroke(
+                1.dp,
+                if (connected) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
+                else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.30f),
+            ),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.Center,
+            ) {
                 Icon(
-                    Icons.Default.VisibilityOff,
-                    contentDescription = if (incognito) "Leave incognito chat" else "Start incognito chat",
-                    tint = if (incognito) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                    modifier = Modifier.size(21.dp),
+                    Icons.Default.Wifi,
+                    contentDescription = null,
+                    tint = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
+                    modifier = Modifier.size(15.dp),
                 )
+                Spacer(Modifier.width(6.dp))
+                Text(
+                    if (connected) "Connected" else "Not connected · Tap to connect",
+                    color = MaterialTheme.colorScheme.onSurface,
+                    style = MaterialTheme.typography.labelSmall,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                )
+            }
+        }
+        Box {
+            Surface(
+                modifier = Modifier.size(42.dp).clip(CircleShape).clickable { onActionsExpandedChange(true) },
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.surfaceVariant,
+            ) {
+                Box(contentAlignment = Alignment.Center) {
+                    Icon(Icons.Default.MoreVert, contentDescription = "Chat options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
+                }
+            }
+            DropdownMenu(expanded = actionsExpanded, onDismissRequest = { onActionsExpandedChange(false) }) {
+                DropdownMenuItem(text = { Text("New chat") }, onClick = onNewChat)
+                DropdownMenuItem(
+                    text = { Text(if (incognito) "Exit incognito chat" else "Incognito chat") },
+                    leadingIcon = { Icon(Icons.Default.VisibilityOff, contentDescription = null) },
+                    onClick = { onActionsExpandedChange(false); onIncognito() },
+                )
+                HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
+                DropdownMenuItem(text = { Text("Memory") }, onClick = onShowMemories)
+                DropdownMenuItem(text = { Text("Appearance") }, onClick = onShowAppearance)
+                DropdownMenuItem(text = { Text("Connection settings") }, onClick = onShowConnection)
             }
         }
     }
@@ -2025,13 +2048,6 @@ private fun Composer(
     onCloseModelPicker: () -> Unit,
     onSelectModel: (String) -> Unit,
     onRefreshModels: () -> Unit,
-    actionsExpanded: Boolean,
-    onActionsExpandedChange: (Boolean) -> Unit,
-    onNewChat: () -> Unit,
-    onIncognito: () -> Unit,
-    onShowMemories: () -> Unit,
-    onShowAppearance: () -> Unit,
-    onShowConnection: () -> Unit,
     onAddPhotos: () -> Unit,
     onAddTextFile: () -> Unit,
     onRemoveAttachment: (ChatAttachment) -> Unit,
@@ -2046,6 +2062,7 @@ private fun Composer(
     val Outline = MaterialTheme.colorScheme.outline
     val Mint = MaterialTheme.colorScheme.primary
     val Muted = MaterialTheme.colorScheme.onSurfaceVariant
+    var attachmentsExpanded by remember { mutableStateOf(false) }
     Column {
         AnimatedVisibility(visible = contextUsage != null, enter = fadeIn(tween(180)), exit = fadeOut(tween(140))) {
             contextUsage?.let { usage -> ContextMeter(usage) }
@@ -2124,27 +2141,21 @@ private fun Composer(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box {
-                        IconButton(onClick = { onActionsExpandedChange(true) }, enabled = !importingAttachments, modifier = Modifier.size(42.dp)) {
+                        IconButton(onClick = { attachmentsExpanded = true }, enabled = !importingAttachments, modifier = Modifier.size(42.dp)) {
                             if (importingAttachments) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Mint)
                             else Icon(Icons.Default.Add, contentDescription = "Add attachments or open chat actions", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                         }
-                        DropdownMenu(expanded = actionsExpanded, onDismissRequest = { onActionsExpandedChange(false) }) {
+                        DropdownMenu(expanded = attachmentsExpanded, onDismissRequest = { attachmentsExpanded = false }) {
                             DropdownMenuItem(
                                 text = { Text("Photo or screenshot") },
                                 leadingIcon = { Icon(Icons.Default.Image, contentDescription = null) },
-                                onClick = { onActionsExpandedChange(false); onAddPhotos() },
+                                onClick = { attachmentsExpanded = false; onAddPhotos() },
                             )
                             DropdownMenuItem(
                                 text = { Text("Text file") },
                                 leadingIcon = { Icon(Icons.AutoMirrored.Filled.InsertDriveFile, contentDescription = null) },
-                                onClick = { onActionsExpandedChange(false); onAddTextFile() },
+                                onClick = { attachmentsExpanded = false; onAddTextFile() },
                             )
-                            HorizontalDivider(modifier = Modifier.padding(vertical = 4.dp))
-                            DropdownMenuItem(text = { Text("New chat") }, onClick = onNewChat)
-                            DropdownMenuItem(text = { Text("Incognito chat") }, onClick = onIncognito)
-                            DropdownMenuItem(text = { Text("Memory") }, onClick = onShowMemories)
-                            DropdownMenuItem(text = { Text("Appearance") }, onClick = onShowAppearance)
-                            DropdownMenuItem(text = { Text("Connection settings") }, onClick = onShowConnection)
                         }
                     }
                     Surface(
