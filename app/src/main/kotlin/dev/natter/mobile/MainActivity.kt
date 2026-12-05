@@ -1196,37 +1196,38 @@ private fun TopBar(
                 Icon(Icons.Default.Menu, contentDescription = "Open chat sidebar", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
             }
         }
-        Surface(
-            modifier = Modifier.weight(1f).padding(horizontal = 10.dp)
-                .clip(CircleShape).clickable(onClick = onShowConnection),
-            shape = CircleShape,
-            color = if (connected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f)
-            else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.13f),
-            border = BorderStroke(
-                1.dp,
-                if (connected) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
-                else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.30f),
-            ),
+        AnimatedVisibility(
+            visible = !connected,
+            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
+            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
+            exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { height -> -height },
         ) {
-            Row(
-                modifier = Modifier.padding(horizontal = 12.dp, vertical = 7.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.Center,
+            Surface(
+                modifier = Modifier.fillMaxWidth().height(42.dp).clip(CircleShape).clickable(onClick = onShowConnection),
+                shape = CircleShape,
+                color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.13f),
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.30f)),
             ) {
-                Icon(
-                    Icons.Default.Wifi,
-                    contentDescription = null,
-                    tint = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary,
-                    modifier = Modifier.size(15.dp),
-                )
-                Spacer(Modifier.width(6.dp))
-                Text(
-                    if (connected) "Connected" else "Not connected · Tap to connect",
-                    color = MaterialTheme.colorScheme.onSurface,
-                    style = MaterialTheme.typography.labelSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+                Row(
+                    modifier = Modifier.padding(horizontal = 12.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.Center,
+                ) {
+                    Icon(
+                        Icons.Default.Wifi,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.tertiary,
+                        modifier = Modifier.size(15.dp),
+                    )
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        "Not connected · Tap to connect",
+                        color = MaterialTheme.colorScheme.onSurface,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
             }
         }
         Box {
