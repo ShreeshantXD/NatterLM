@@ -144,6 +144,7 @@ import kotlinx.coroutines.withContext
 
 private val Mint = Color(0xFFA6E8C4)
 private val Warning = Color(0xFFF2CB7E)
+private const val AUTO_COMPACTION_THRESHOLD = 0.80f
 
 private data class NatterUiPreferences(
     val appearance: String = "System",
@@ -475,20 +476,24 @@ private fun NatterScreen(
         }
     }
 
-    suspend fun compactCurrentConversation(): Int {
+    suspend fun compactCurrentConversation(contextLengthOverride: Int? = null): Int {
         val engine = backend ?: throw IllegalStateException("Connect to Ollama before compacting this chat.")
         val model = selectedModel.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("Choose a model before compacting this chat.")
-        val boundaryIndex = compactedThroughMessageId?.let { id -> messages.indexOfFirst { it.id == id } } ?: -1
+        val targetChatId = conversationId
+        val sourceMessages = messages.toList()
+        val sourceSummary = compactedSummary
+        val sourceBoundaryId = compactedThroughMessageId
+        val boundaryIndex = sourceBoundaryId?.let { id -> sourceMessages.indexOfFirst { it.id == id } } ?: -1
         val keepRecentCount = 4
-        val cutoff = (messages.size - keepRecentCount).coerceAtLeast(0)
+        val cutoff = (sourceMessages.size - keepRecentCount).coerceAtLeast(0)
         val firstNewMessage = boundaryIndex + 1
         if (cutoff <= firstNewMessage) {
             throw IllegalStateException("There isn’t enough older conversation to compact yet.")
         }
-        val olderMessages = messages.subList(firstNewMessage, cutoff).toList()
+        val olderMessages = sourceMessages.subList(firstNewMessage, cutoff)
         val transcript = buildString {
-            compactedSummary?.takeIf { it.isNotBlank() }?.let {
+            sourceSummary?.takeIf { it.isNotBlank() }?.let {
                 appendLine("Earlier compacted notes:")
                 appendLine(it)
                 appendLine()
@@ -506,8 +511,11 @@ private fun NatterScreen(
                 appendLine()
             }
         }
-        val contextLength = contextUsage?.contextLength ?: 4096
+        val contextLength = contextLengthOverride ?: contextUsage?.contextLength ?: 4096
         val summary = compactTranscriptLocally(engine, model, transcript, contextLength)
+        if (conversationId != targetChatId || messages.map { it.id } != sourceMessages.map { it.id } || compactedThroughMessageId != sourceBoundaryId) {
+            throw IllegalStateException("This chat changed before compaction finished. Open it again and retry.")
+        }
         compactedSummary = summary
         compactedThroughMessageId = olderMessages.last().id
         contextUsage = null
@@ -515,6 +523,12 @@ private fun NatterScreen(
         conversationUpdatedAt = System.currentTimeMillis()
         persistCurrentChat()
         return olderMessages.size
+    }
+
+    fun canCompactNow(): Boolean {
+        val boundaryIndex = compactedThroughMessageId?.let { id -> messages.indexOfFirst { it.id == id } } ?: -1
+        val cutoff = (messages.size - 4).coerceAtLeast(0)
+        return cutoff > boundaryIndex + 1
     }
 
     fun compactNow() {
@@ -795,7 +809,10 @@ private fun NatterScreen(
     fun sendMessage() {
         val typedPrompt = messageText.trim()
         val attachments = pendingAttachments.toList()
-        if ((typedPrompt.isEmpty() && attachments.isEmpty()) || !connected || selectedModel.isBlank() || generating) return
+        if ((typedPrompt.isEmpty() && attachments.isEmpty()) || !connected || selectedModel.isBlank() || generating || compacting) return
+        val previousUsage = contextUsage
+        val shouldAutoCompact = previousUsage != null &&
+            previousUsage.promptTokens.toFloat() / previousUsage.contextLength.toFloat() >= AUTO_COMPACTION_THRESHOLD
         val prompt = typedPrompt.ifBlank {
             if (attachments.any { it.mimeType.startsWith("image/") }) "Please describe the attached image(s)."
             else "Please read the attached file(s) and help me with them."
@@ -814,8 +831,25 @@ private fun NatterScreen(
         messageText = ""
         pendingAttachments = emptyList()
         persistCurrentChat()
-        val turns = messagesForModel(messages.dropLast(1)).map(ChatMessage::toChatTurn)
-        startReply(chatId, assistant.id, selectedModel, turns)
+        if (shouldAutoCompact && canCompactNow()) {
+            compacting = true
+            scope.launch {
+                try {
+                    compactCurrentConversation(previousUsage?.contextLength)
+                } catch (exception: Exception) {
+                    compactionError = exception.message ?: "Automatic compaction failed."
+                    android.widget.Toast.makeText(context, "Could not compact automatically. Trying the full conversation.", android.widget.Toast.LENGTH_LONG).show()
+                } finally {
+                    compacting = false
+                }
+                if (conversationId != chatId || messages.none { it.id == assistant.id }) return@launch
+                val turns = messagesForModel(messages.dropLast(1)).map(ChatMessage::toChatTurn)
+                startReply(chatId, assistant.id, selectedModel, turns)
+            }
+        } else {
+            val turns = messagesForModel(messages.dropLast(1)).map(ChatMessage::toChatTurn)
+            startReply(chatId, assistant.id, selectedModel, turns)
+        }
     }
 
     fun regenerateReply(messageId: String) {
@@ -1019,8 +1053,7 @@ private fun NatterScreen(
                         onContextDetailsVisibleChange = { contextDetailsVisible = it },
                         compacting = compacting,
                         compactionError = compactionError,
-                        canCompactContext = connected && !generating && !compacting &&
-                            ((messages.size - 4).coerceAtLeast(0) > (compactedThroughMessageId?.let { id -> messages.indexOfFirst { it.id == id } } ?: -1) + 1),
+                        canCompactContext = connected && !generating && !compacting && canCompactNow(),
                         onCompactContext = ::compactNow,
                         value = messageText,
                         attachments = pendingAttachments,
@@ -2212,7 +2245,7 @@ private fun Composer(
     val Muted = MaterialTheme.colorScheme.onSurfaceVariant
     var attachmentsExpanded by remember { mutableStateOf(false) }
     Column {
-        val canSend = !generating && connected && modelAvailable && (value.isNotBlank() || attachments.isNotEmpty())
+        val canSend = !generating && !compacting && connected && modelAvailable && (value.isNotBlank() || attachments.isNotEmpty())
         val actionColor by animateColorAsState(
             targetValue = when {
                 generating -> Color(0xFFF29B91)
@@ -2222,6 +2255,16 @@ private fun Composer(
             animationSpec = tween(180),
             label = "composer action color",
         )
+        AnimatedVisibility(visible = compacting && !contextDetailsVisible, enter = fadeIn(tween(140)), exit = fadeOut(tween(120))) {
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Mint)
+                Spacer(Modifier.width(8.dp))
+                Text("Summarizing older messages on Ollama…", color = Muted, style = MaterialTheme.typography.labelSmall)
+            }
+        }
         Surface(
             modifier = Modifier
                 .fillMaxWidth()
@@ -2508,7 +2551,7 @@ private fun ContextDetailsSheet(
             }
             Spacer(Modifier.height(14.dp))
             Text(
-                "Automatic compaction starts when usage reaches 80%. Older turns are summarized by your selected Ollama model; the original messages remain visible in this chat.",
+                "Automatic compaction starts at ${(AUTO_COMPACTION_THRESHOLD * 100).toInt()}% usage before your next message is sent. Older turns are summarized by your selected Ollama model; the original messages remain visible in this chat.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
             )
