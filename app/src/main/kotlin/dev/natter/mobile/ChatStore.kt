@@ -34,6 +34,8 @@ data class LocalConversation(
     val messages: List<ChatMessage>,
     val promptTokens: Int? = null,
     val contextLength: Int? = null,
+    val compactedSummary: String? = null,
+    val compactedThroughMessageId: String? = null,
 )
 
 data class LocalMemory(val id: Long, val content: String, val createdAt: Long)
@@ -49,7 +51,9 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                 updated_at INTEGER NOT NULL,
                 messages_json TEXT NOT NULL,
                 prompt_tokens INTEGER,
-                context_length INTEGER
+                context_length INTEGER,
+                compacted_summary TEXT,
+                compacted_through_message_id TEXT
             )""".trimIndent(),
         )
         database.execSQL(
@@ -70,6 +74,10 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                     created_at INTEGER NOT NULL
                 )""".trimIndent(),
             )
+        }
+        if (oldVersion < 3) {
+            database.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN compacted_summary TEXT")
+            database.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN compacted_through_message_id TEXT")
         }
     }
 
@@ -102,7 +110,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
         val chats = mutableListOf<LocalConversation>()
         readableDatabase.query(
             TABLE_NAME,
-            arrayOf("id", "title", "model", "updated_at", "messages_json", "prompt_tokens", "context_length"),
+            arrayOf("id", "title", "model", "updated_at", "messages_json", "prompt_tokens", "context_length", "compacted_summary", "compacted_through_message_id"),
             null,
             null,
             null,
@@ -118,6 +126,8 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                     messages = decodeMessages(cursor.getString(4)),
                     promptTokens = cursor.takeIntOrNull(5),
                     contextLength = cursor.takeIntOrNull(6),
+                    compactedSummary = cursor.getString(7),
+                    compactedThroughMessageId = cursor.getString(8),
                 )
             }
         }
@@ -133,6 +143,8 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
             put("messages_json", encodeMessages(conversation.messages))
             putNullable("prompt_tokens", conversation.promptTokens)
             putNullable("context_length", conversation.contextLength)
+            putNullable("compacted_summary", conversation.compactedSummary)
+            putNullable("compacted_through_message_id", conversation.compactedThroughMessageId)
         }
         writableDatabase.insertWithOnConflict(TABLE_NAME, null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -226,12 +238,16 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
         if (value == null) putNull(key) else put(key, value)
     }
 
+    private fun ContentValues.putNullable(key: String, value: String?) {
+        if (value == null) putNull(key) else put(key, value)
+    }
+
     private fun android.database.Cursor.takeIntOrNull(index: Int): Int? =
         if (isNull(index)) null else getInt(index)
 
     private companion object {
         const val DATABASE_NAME = "natter_chats.db"
-        const val DATABASE_VERSION = 2
+        const val DATABASE_VERSION = 3
         const val TABLE_NAME = "conversations"
     }
 }
