@@ -33,6 +33,17 @@ These are planned follow-up milestones, not features in the current app:
 - **On-device inference:** add llama.cpp for supported Android devices and models.
 - **Hybrid mode:** make laptop-hosted and on-device models available through one app experience.
 
+### Longer-term product direction — rough sketch
+
+The broader goal is to make local AI useful for everyday work across a range of hardware, including devices with limited VRAM. The three milestones above remain part of the plan; this is an exploratory direction beyond them, not a promise that these capabilities are already designed or implemented.
+
+- **More clients:** explore a web client and a Windows desktop app that work with the same local models, chats, and laptop companion. Keep the Android app as the current product focus while the first three milestones are developed.
+- **Everyday workspace features:** consider project-based workspaces, chat organization, user-controlled memory, and an extensible tools or plugins system, taking inspiration from familiar assistant apps while keeping NatterLM's local-first behavior.
+- **Current-information tools:** explore optional web research and page extraction/scraping to help local models answer questions about newer information. Make the network use explicit, show source links, and keep ordinary local chat usable without internet. Any fetched content should be treated as reference material rather than trusted instructions.
+- **Hardware-aware use:** investigate practical ways to make the best use of available hardware—such as model choice, quantization, context management, and choosing between phone and laptop inference—so useful workflows remain accessible without requiring high VRAM.
+
+These ideas need product, privacy, security, and technical design before implementation. In particular, online research would be an optional capability and would not change the current stage-1 requirement that phone-to-laptop chat works over local Wi-Fi without internet.
+
 ## Android local-network permission
 
 The app currently targets Android SDK 36, where `INTERNET` permits local-network connections. Before raising `targetSdk` to 37 or higher, add Android 17's `ACCESS_LOCAL_NETWORK` runtime permission and explain why Natter needs LAN access before requesting it. See the [Android local network permission guide](https://developer.android.com/privacy-and-security/local-network-permission).
