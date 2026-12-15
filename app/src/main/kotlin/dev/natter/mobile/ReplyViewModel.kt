@@ -18,6 +18,7 @@ data class ReplyProgress(
     val messageId: String,
     val model: String,
     val content: String = "",
+    val thinkingContent: String = "",
     val status: MessageStatus = MessageStatus.WAITING,
     val active: Boolean = true,
     val error: String? = null,
@@ -36,7 +37,15 @@ class ReplyViewModel : ViewModel() {
     // Keep the stream alive if the Activity is finished while the foreground service is active.
     private val replyScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
-    fun start(context: Context, backend: InferenceBackend, chatId: String, messageId: String, model: String, turns: List<ChatTurn>) {
+    fun start(
+        context: Context,
+        backend: InferenceBackend,
+        chatId: String,
+        messageId: String,
+        model: String,
+        thinkingEffort: String?,
+        turns: List<ChatTurn>,
+    ) {
         requestJob?.cancel()
         val appContext = context.applicationContext
         notificationContext = appContext
@@ -52,7 +61,21 @@ class ReplyViewModel : ViewModel() {
             var receivedCharacters = 0
             var lastProgressNotification = 0
             try {
-                val usage = backend.streamChat(model, turns) { token ->
+                val usage = backend.streamChat(
+                    model = model,
+                    turns = turns,
+                    thinkingEffort = thinkingEffort,
+                    onThinking = { part ->
+                        mutableReply.update { current ->
+                            if (current?.requestId == id && current.active) {
+                                current.copy(
+                                    thinkingContent = appendThinkingContent(current.thinkingContent, part),
+                                    status = MessageStatus.STREAMING,
+                                )
+                            } else current
+                        }
+                    },
+                ) { token ->
                     receivedCharacters += token.length
                     mutableReply.update { current ->
                         if (current?.requestId == id && current.active) {
@@ -98,6 +121,11 @@ class ReplyViewModel : ViewModel() {
         requestJob = null
         notificationContext?.let { appContext -> runCatching { ReplyNotifications.cancel(appContext) } }
     }
+}
+
+private fun appendThinkingContent(current: String, part: String): String {
+    val combined = current + part
+    return if (combined.length <= 32_000) combined else combined.takeLast(32_000)
 }
 
 internal data class GenerationFailureMessage(val message: String, val details: String?)

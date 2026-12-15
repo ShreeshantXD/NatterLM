@@ -24,6 +24,7 @@ data class ChatMessage(
     val status: MessageStatus = MessageStatus.COMPLETE,
     val error: String? = null,
     val errorDetails: String? = null,
+    val thinkingContent: String? = null,
     val attachments: List<ChatAttachment> = emptyList(),
 )
 
@@ -181,6 +182,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                     .put("status", message.status.name)
                     .put("error", message.error)
                     .put("errorDetails", message.errorDetails)
+                    .put("thinkingContent", message.thinkingContent?.take(32_000))
                     .put("attachments", JSONArray().apply {
                         message.attachments.forEach { attachment ->
                             put(
@@ -227,6 +229,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                             status = status,
                             error = migratedFailure?.message ?: savedError,
                             errorDetails = if (item.isNull("errorDetails")) migratedFailure?.details else item.optString("errorDetails").takeIf { it.isNotBlank() },
+                            thinkingContent = if (item.isNull("thinkingContent")) null else item.optString("thinkingContent").takeIf { it.isNotBlank() },
                             attachments = item.optJSONArray("attachments")?.let { attachments ->
                                 buildList {
                                     for (attachmentIndex in 0 until attachments.length()) {

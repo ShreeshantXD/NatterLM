@@ -17,6 +17,7 @@ data class ApiProviderProfile(
     val id: String,
     val name: String,
     val endpoint: String,
+    val supportsReasoningEffort: Boolean = false,
 )
 
 /** Stores provider configuration locally and encrypts credentials with an Android Keystore key. */
@@ -31,16 +32,18 @@ class ApiProviderStore(context: Context) {
                 val id = row.optString("id")
                 val name = row.optString("name")
                 val endpoint = row.optString("endpoint")
-                if (id.isNotBlank() && name.isNotBlank() && endpoint.isNotBlank()) add(ApiProviderProfile(id, name, endpoint))
+                if (id.isNotBlank() && name.isNotBlank() && endpoint.isNotBlank()) {
+                    add(ApiProviderProfile(id, name, endpoint, row.optBoolean("supportsReasoningEffort", false)))
+                }
             }
         }
     }
 
-    fun save(name: String, endpoint: String, apiKey: String): ApiProviderProfile {
+    fun save(name: String, endpoint: String, apiKey: String, supportsReasoningEffort: Boolean): ApiProviderProfile {
         val cleanName = name.trim().take(60)
         require(cleanName.isNotBlank()) { "Enter a name for this provider." }
         require(endpoint.trim().isNotBlank()) { "Enter the provider's OpenAI-compatible base URL." }
-        val profile = ApiProviderProfile(UUID.randomUUID().toString(), cleanName, endpoint.trim().trimEnd('/'))
+        val profile = ApiProviderProfile(UUID.randomUUID().toString(), cleanName, endpoint.trim().trimEnd('/'), supportsReasoningEffort)
         val rows = JSONArray()
         val currentRows = loadRows()
         for (index in 0 until currentRows.length()) {
@@ -51,6 +54,7 @@ class ApiProviderStore(context: Context) {
                 .put("id", profile.id)
                 .put("name", profile.name)
                 .put("endpoint", profile.endpoint)
+                .put("supportsReasoningEffort", profile.supportsReasoningEffort)
                 .put("secret", encrypt(apiKey.trim())),
         )
         preferences.edit().putString(PROVIDERS_KEY, rows.toString()).apply()

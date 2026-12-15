@@ -27,13 +27,24 @@ import java.util.concurrent.TimeUnit
 
 data class ChatTurn(val role: String, val content: String, val imagePaths: List<String> = emptyList())
 data class ContextUsage(val promptTokens: Int, val contextLength: Int)
+data class ThinkingOption(val value: String, val label: String)
+data class ThinkingControls(
+    val supported: Boolean = false,
+    val options: List<ThinkingOption> = emptyList(),
+    val defaultValue: String? = null,
+    val defaultLabel: String = "Provider default",
+)
 
 interface InferenceBackend {
     suspend fun listModels(): List<String>
 
+    suspend fun thinkingControls(model: String): ThinkingControls = ThinkingControls()
+
     suspend fun streamChat(
         model: String,
         turns: List<ChatTurn>,
+        thinkingEffort: String? = null,
+        onThinking: suspend (String) -> Unit = {},
         onToken: suspend (String) -> Unit,
     ): ContextUsage?
 }
@@ -66,6 +77,8 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
     override suspend fun streamChat(
         model: String,
         turns: List<ChatTurn>,
+        thinkingEffort: String?,
+        onThinking: suspend (String) -> Unit,
         onToken: suspend (String) -> Unit,
     ): ContextUsage? {
         val base = validateEndpoint(endpoint)
@@ -89,10 +102,20 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
                 .put("model", model)
                 .put("messages", messages)
                 .put("stream", true)
+                .apply {
+                    thinkingEffort?.let { effort ->
+                        put("think", when (effort.lowercase()) {
+                            "true" -> true
+                            "false" -> false
+                            else -> effort
+                        })
+                    }
+                }
         }
 
         var promptTokens: Int? = null
         streamEvents(base, payload).collect { event ->
+            event.thinking?.takeIf(String::isNotEmpty)?.let { onThinking(it) }
             if (!event.token.isNullOrEmpty()) onToken(event.token)
             if (event.done) promptTokens = event.promptTokens
         }
@@ -100,6 +123,45 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
         val contextLength = withContext(Dispatchers.IO) { getRunningContextLength(base, model) }
         val usedTokens = promptTokens
         return if (usedTokens == null || contextLength == null) null else ContextUsage(usedTokens, contextLength)
+    }
+
+    override suspend fun thinkingControls(model: String): ThinkingControls = withContext(Dispatchers.IO) {
+        val base = validateEndpoint(endpoint)
+        val connection = (URL("$base/api/show").openConnection() as HttpURLConnection).apply {
+            requestMethod = "POST"
+            connectTimeout = 6_000
+            readTimeout = 12_000
+            doOutput = true
+            setRequestProperty("Accept", "application/json")
+            setRequestProperty("Content-Type", "application/json; charset=utf-8")
+        }
+        try {
+            connection.outputStream.use { output ->
+                output.write(JSONObject().put("model", model).toString().toByteArray(Charsets.UTF_8))
+            }
+            val metadata = JSONObject(readResponse(connection)).optJSONObject("thinking") ?: return@withContext ThinkingControls()
+            val values = metadata.optJSONArray("values") ?: return@withContext ThinkingControls()
+            val options = buildList {
+                for (index in 0 until values.length()) {
+                    when (val value = values.opt(index)) {
+                        is Boolean -> add(ThinkingOption(value.toString(), if (value) "On" else "Off"))
+                        is String -> value.takeIf(String::isNotBlank)?.let { add(ThinkingOption(it, it.replaceFirstChar(Char::uppercase))) }
+                    }
+                }
+            }.distinctBy(ThinkingOption::value)
+            val supported = options.isNotEmpty() && !(options.size == 1 && options.single().value == "false")
+            val default = metadata.opt("default")?.let { if (it == JSONObject.NULL) null else it.toString() }
+            ThinkingControls(
+                supported = supported,
+                options = options,
+                defaultValue = default,
+                defaultLabel = default?.let { "Model default ($it)" } ?: "Model default",
+            )
+        } catch (_: Exception) {
+            ThinkingControls()
+        } finally {
+            connection.disconnect()
+        }
     }
 
     private fun streamEvents(base: String, payload: JSONObject): Flow<ChatStreamEvent> = callbackFlow {
@@ -140,6 +202,11 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
                             }
 
                             val token = event.optJSONObject("message")?.optString("content").orEmpty()
+                            val thinking = event.optJSONObject("message")?.optString("thinking")?.takeIf(String::isNotEmpty)
+                            if (thinking != null && trySend(ChatStreamEvent(thinking = thinking)).isFailure) {
+                                call.cancel()
+                                return
+                            }
                             if (token.isNotEmpty() && trySend(ChatStreamEvent(token = token)).isFailure) {
                                 call.cancel()
                                 return
@@ -250,6 +317,7 @@ internal class OllamaHttpException(
 
 private data class ChatStreamEvent(
     val token: String? = null,
+    val thinking: String? = null,
     val done: Boolean = false,
     val promptTokens: Int? = null,
 )

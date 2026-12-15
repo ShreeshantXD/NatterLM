@@ -69,6 +69,7 @@ import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
@@ -403,6 +404,9 @@ private fun NatterScreen(
     var incognitoChat by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf(emptyList<String>()) }
     var selectedModel by rememberSaveable { mutableStateOf("") }
+    var thinkingEffort by rememberSaveable { mutableStateOf<String?>(null) }
+    var thinkingControls by remember { mutableStateOf(ThinkingControls()) }
+    var thinkingControlsLoading by remember { mutableStateOf(false) }
     var connected by rememberSaveable { mutableStateOf(false) }
     var backend by remember { mutableStateOf<InferenceBackend?>(if (connected) OllamaBackend(endpoint) else null) }
     var connecting by remember { mutableStateOf(false) }
@@ -475,6 +479,37 @@ private fun NatterScreen(
     fun clearPendingAttachments() {
         pendingAttachments.forEach { discardLocalAttachment(context, it) }
         pendingAttachments = emptyList()
+    }
+
+    fun setThinkingEffort(value: String?) {
+        if (value != null && thinkingControls.options.none { it.value == value }) return
+        thinkingEffort = value
+        val key = "thinking_${activeProviderId.ifBlank { "ollama" }}_$selectedModel"
+        preferences.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
+    }
+
+    LaunchedEffect(activeProviderId, selectedModel) {
+        val key = "thinking_${activeProviderId.ifBlank { "ollama" }}_$selectedModel"
+        thinkingEffort = if (selectedModel.isBlank()) null else preferences.getString(key, null)
+    }
+
+    LaunchedEffect(connected, backend, selectedModel) {
+        val activeBackend = backend
+        if (!connected || activeBackend == null || selectedModel.isBlank()) {
+            thinkingControls = ThinkingControls()
+            thinkingControlsLoading = false
+            return@LaunchedEffect
+        }
+        thinkingControlsLoading = true
+        thinkingControls = ThinkingControls()
+        val capabilities = runCatching { activeBackend.thinkingControls(selectedModel) }
+            .getOrDefault(ThinkingControls())
+        thinkingControls = capabilities
+        val selectedEffort = thinkingEffort
+        if (selectedEffort != null && capabilities.options.none { it.value == selectedEffort }) {
+            setThinkingEffort(null)
+        }
+        thinkingControlsLoading = false
     }
 
     LaunchedEffect(listState) {
@@ -638,7 +673,14 @@ private fun NatterScreen(
         }
         if (conversationId == reply.chatId) {
             updateMessage(reply.messageId) {
-                it.copy(content = reply.content, model = reply.model, status = reply.status, error = reply.error, errorDetails = reply.errorDetails)
+                it.copy(
+                    content = reply.content,
+                    thinkingContent = reply.thinkingContent.takeIf(String::isNotBlank),
+                    model = reply.model,
+                    status = reply.status,
+                    error = reply.error,
+                    errorDetails = reply.errorDetails,
+                )
             }
             generating = reply.active
             if (!reply.active) contextUsage = reply.contextUsage
@@ -679,7 +721,8 @@ private fun NatterScreen(
         ) {
             notificationPermissionRequest.launch(Manifest.permission.POST_NOTIFICATIONS)
         }
-        replyViewModel.start(context, engine, chatId, assistantId, model, withConversationSummary)
+        val effort = thinkingEffort?.takeIf { selected -> thinkingControls.supported && thinkingControls.options.any { it.value == selected } }
+        replyViewModel.start(context, engine, chatId, assistantId, model, effort, withConversationSummary)
     }
 
     fun startNewChat(incognito: Boolean = false) {
@@ -720,7 +763,14 @@ private fun NatterScreen(
             val withModel = if (message.role == "assistant" && message.model == null) message.copy(model = conversation.model) else message
             val liveReply = activeReply?.takeIf { it.messageId == withModel.id }
             if (liveReply != null) {
-                withModel.copy(content = liveReply.content, model = liveReply.model, status = liveReply.status, error = liveReply.error, errorDetails = liveReply.errorDetails)
+                withModel.copy(
+                    content = liveReply.content,
+                    thinkingContent = liveReply.thinkingContent.takeIf(String::isNotBlank),
+                    model = liveReply.model,
+                    status = liveReply.status,
+                    error = liveReply.error,
+                    errorDetails = liveReply.errorDetails,
+                )
             } else if (withModel.status == MessageStatus.WAITING || withModel.status == MessageStatus.STREAMING) {
                 withModel.copy(status = MessageStatus.STOPPED, error = "Reply interrupted when Natter closed. Retry to continue.")
             } else withModel
@@ -801,7 +851,11 @@ private fun NatterScreen(
                 val connection: InferenceBackend = if (profile == null) {
                     OllamaBackend(endpoint)
                 } else {
-                    OpenAiCompatibleBackend(profile.endpoint, apiProviderStore.apiKey(profile.id).orEmpty())
+                    OpenAiCompatibleBackend(
+                        profile.endpoint,
+                        apiProviderStore.apiKey(profile.id).orEmpty(),
+                        profile.supportsReasoningEffort,
+                    )
                 }
                 val found = connection.listModels()
                 if (found.isEmpty()) {
@@ -854,9 +908,9 @@ private fun NatterScreen(
         connect()
     }
 
-    fun saveApiProvider(name: String, baseUrl: String, apiKey: String) {
+    fun saveApiProvider(name: String, baseUrl: String, apiKey: String, supportsReasoningEffort: Boolean) {
         try {
-            val saved = apiProviderStore.save(name, baseUrl, apiKey)
+            val saved = apiProviderStore.save(name, baseUrl, apiKey, supportsReasoningEffort)
             apiProviders = apiProviderStore.load()
             activeProviderId = saved.id
             preferences.edit().putString("active_provider_id", saved.id).apply()
@@ -885,7 +939,11 @@ private fun NatterScreen(
     LaunchedEffect(connected, endpoint, activeProviderId) {
         if (!connected || models.isNotEmpty()) return@LaunchedEffect
         val profile = apiProviders.firstOrNull { it.id == activeProviderId }
-        val connection = backend ?: if (profile == null) OllamaBackend(endpoint) else OpenAiCompatibleBackend(profile.endpoint, apiProviderStore.apiKey(profile.id).orEmpty())
+        val connection = backend ?: if (profile == null) OllamaBackend(endpoint) else OpenAiCompatibleBackend(
+            profile.endpoint,
+            apiProviderStore.apiKey(profile.id).orEmpty(),
+            profile.supportsReasoningEffort,
+        )
         backend = connection
         try {
             val found = connection.listModels()
@@ -988,7 +1046,7 @@ private fun NatterScreen(
         if (model.isBlank()) return
         messages.drop(index + 1).flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
         while (messages.lastIndex > index) messages.removeAt(messages.lastIndex)
-        val assistant = messages[index].copy(content = "", status = MessageStatus.WAITING, error = null, errorDetails = null, model = model)
+        val assistant = messages[index].copy(content = "", thinkingContent = null, status = MessageStatus.WAITING, error = null, errorDetails = null, model = model)
         messages[index] = assistant
         contextUsage = null
         conversationUpdatedAt = System.currentTimeMillis()
@@ -1207,6 +1265,10 @@ private fun NatterScreen(
                         onSelectProvider = ::selectProvider,
                         onAddProvider = { error = null; showModelPicker = false; showApiProviderSheet = true },
                         onDeleteProvider = ::deleteApiProvider,
+                        thinkingControls = thinkingControls,
+                        thinkingControlsLoading = thinkingControlsLoading,
+                        thinkingEffort = thinkingEffort,
+                        onThinkingEffortChange = ::setThinkingEffort,
                         onAddPhotos = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         onAddTextFile = {
                             textFilePicker.launch(
@@ -1594,6 +1656,7 @@ private fun MessageBubble(
     val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
     val isUser = message.role == "user"
     var errorDetailsExpanded by remember(message.id) { mutableStateOf(false) }
+    var thinkingExpanded by remember(message.id) { mutableStateOf(false) }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
         Column(Modifier.fillMaxWidth(if (isUser) 0.86f else 0.96f)) {
             if (!isUser) {
@@ -1622,6 +1685,45 @@ private fun MessageBubble(
                             modifier = Modifier.padding(bottom = if (message.content.isNotBlank()) 8.dp else 0.dp),
                         )
                     }
+                    message.thinkingContent?.takeIf(String::isNotBlank)?.let { thinking ->
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().padding(bottom = if (message.content.isNotBlank()) 10.dp else 0.dp),
+                            shape = natterShape(12.dp),
+                            color = SoftPanel.copy(alpha = 0.48f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+                        ) {
+                            Column {
+                                Row(
+                                    modifier = Modifier.fillMaxWidth().clickable { thinkingExpanded = !thinkingExpanded }.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                ) {
+                                    Text(
+                                        if (generating && message.content.isBlank()) "Thinking…" else "Thinking",
+                                        modifier = Modifier.weight(1f),
+                                        color = Muted,
+                                        style = MaterialTheme.typography.labelLarge,
+                                        fontWeight = FontWeight.Medium,
+                                    )
+                                    Icon(
+                                        if (thinkingExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        contentDescription = if (thinkingExpanded) "Collapse thinking details" else "Expand thinking details",
+                                        tint = Muted,
+                                        modifier = Modifier.size(18.dp),
+                                    )
+                                }
+                                AnimatedVisibility(visible = thinkingExpanded, enter = fadeIn(tween(140)), exit = fadeOut(tween(120))) {
+                                    SelectionContainer {
+                                        Text(
+                                            thinking,
+                                            modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                            style = MaterialTheme.typography.bodySmall,
+                                        )
+                                    }
+                                }
+                            }
+                        }
+                    }
                     if (message.content.isNotBlank()) {
                         SelectionContainer {
                             MarkdownMessage(message.content, onCopyCode)
@@ -1629,7 +1731,13 @@ private fun MessageBubble(
                     }
                     when (message.status) {
                         MessageStatus.WAITING -> ReplyStatus("Waiting for model…")
-                        MessageStatus.STREAMING -> ReplyStatus(if (message.content.isBlank()) "Waiting for model…" else "Generating")
+                        MessageStatus.STREAMING -> ReplyStatus(
+                            when {
+                                message.content.isNotBlank() -> "Generating"
+                                !message.thinkingContent.isNullOrBlank() -> "Thinking…"
+                                else -> "Waiting for model…"
+                            },
+                        )
                         MessageStatus.STOPPED -> Text("Stopped · partial reply kept.", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp))
                         MessageStatus.FAILED -> Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                             Text(message.error ?: "Reply failed. Your prompt is still here.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -2474,6 +2582,10 @@ private fun Composer(
     onSelectProvider: (String) -> Unit,
     onAddProvider: () -> Unit,
     onDeleteProvider: (ApiProviderProfile) -> Unit,
+    thinkingControls: ThinkingControls,
+    thinkingControlsLoading: Boolean,
+    thinkingEffort: String?,
+    onThinkingEffortChange: (String?) -> Unit,
     onAddPhotos: () -> Unit,
     onAddTextFile: () -> Unit,
     onRemoveAttachment: (ChatAttachment) -> Unit,
@@ -2645,6 +2757,10 @@ private fun Composer(
             onSelectProvider = onSelectProvider,
             onAddProvider = onAddProvider,
             onDeleteProvider = onDeleteProvider,
+            thinkingControls = thinkingControls,
+            thinkingControlsLoading = thinkingControlsLoading,
+            thinkingEffort = thinkingEffort,
+            onThinkingEffortChange = onThinkingEffortChange,
             onDismiss = onCloseModelPicker,
         )
     }
@@ -2678,15 +2794,23 @@ private fun ModelPickerSheet(
     onSelectProvider: (String) -> Unit,
     onAddProvider: () -> Unit,
     onDeleteProvider: (ApiProviderProfile) -> Unit,
+    thinkingControls: ThinkingControls,
+    thinkingControlsLoading: Boolean,
+    thinkingEffort: String?,
+    onThinkingEffortChange: (String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
     var pendingDeletion by remember { mutableStateOf<ApiProviderProfile?>(null) }
+    var thinkingMenuExpanded by remember(activeProviderId, selectedModel) { mutableStateOf(false) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
         dragHandle = null,
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 12.dp, bottom = 20.dp)) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(horizontal = 18.dp).padding(top = 12.dp, bottom = 20.dp),
+        ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Choose a model", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
@@ -2738,6 +2862,72 @@ private fun ModelPickerSheet(
                     Text(providerError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
                 }
             }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
+            Column(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text("THINKING EFFORT", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                        Text("Use the selected model's supported controls", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    }
+                    if (thinkingControlsLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                }
+                Spacer(Modifier.height(7.dp))
+                if (thinkingControls.supported) {
+                    Box {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clickable { thinkingMenuExpanded = true },
+                            shape = natterShape(13.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.58f)),
+                        ) {
+                            Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    thinkingEffort?.let { selected -> thinkingControls.options.firstOrNull { it.value == selected }?.label }
+                                        ?: thinkingControls.defaultLabel,
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Icon(Icons.Default.ExpandMore, contentDescription = "Choose thinking effort", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            }
+                        }
+                        DropdownMenu(expanded = thinkingMenuExpanded, onDismissRequest = { thinkingMenuExpanded = false }) {
+                            DropdownMenuItem(
+                                text = { Text(thinkingControls.defaultLabel) },
+                                onClick = { onThinkingEffortChange(null); thinkingMenuExpanded = false },
+                                trailingIcon = if (thinkingEffort == null) ({ Icon(Icons.Default.Check, contentDescription = "Selected") }) else null,
+                            )
+                            thinkingControls.options.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.label) },
+                                    onClick = { onThinkingEffortChange(option.value); thinkingMenuExpanded = false },
+                                    trailingIcon = if (thinkingEffort == option.value) ({ Icon(Icons.Default.Check, contentDescription = "Selected") }) else null,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        if (activeProviderId.isBlank()) "Choices come from Ollama's model metadata. The model default is used unless you choose a level."
+                        else "The chosen level is sent as reasoning_effort. Provider and model support can vary; Default omits this field.",
+                        modifier = Modifier.padding(top = 6.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                } else {
+                    Text(
+                        when {
+                            selectedModel.isBlank() -> "Choose a model to check its thinking controls."
+                            thinkingControlsLoading -> "Checking support for this model…"
+                            !connected -> "Connect to this provider to check the model's thinking controls."
+                            activeProviderId.isBlank() -> "This model does not advertise a thinking-effort control. It may still think automatically."
+                            else -> "This provider has reasoning_effort disabled. Enable it when adding the provider if its API supports the field."
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    )
+                }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), modifier = Modifier.padding(top = 10.dp, bottom = 7.dp))
             if (models.isEmpty()) {
                 Text(
                     if (activeProviderId.isBlank()) "Connect to Ollama, or add an API provider above to load its models."
@@ -2821,11 +3011,12 @@ private fun ProviderChoiceRow(
 private fun ApiProviderSheet(
     errorMessage: String?,
     onDismiss: () -> Unit,
-    onSave: (name: String, endpoint: String, apiKey: String) -> Unit,
+    onSave: (name: String, endpoint: String, apiKey: String, supportsReasoningEffort: Boolean) -> Unit,
 ) {
     var name by rememberSaveable { mutableStateOf("") }
     var endpoint by rememberSaveable { mutableStateOf("") }
     var apiKey by remember { mutableStateOf("") }
+    var supportsReasoningEffort by rememberSaveable { mutableStateOf(false) }
     val canSave = name.isNotBlank() && endpoint.isNotBlank()
     ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         Column(
@@ -2871,6 +3062,23 @@ private fun ApiProviderSheet(
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 shape = natterShape(14.dp),
             )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                androidx.compose.material3.Checkbox(
+                    checked = supportsReasoningEffort,
+                    onCheckedChange = { supportsReasoningEffort = it },
+                )
+                Column(Modifier.weight(1f)) {
+                    Text("Provider accepts reasoning_effort", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Enable only if this API supports the OpenAI field. Default omits it.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
                 shape = natterShape(12.dp),
@@ -2888,7 +3096,7 @@ private fun ApiProviderSheet(
                 Text(errorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
             }
             Button(
-                onClick = { onSave(name, endpoint, apiKey) },
+                onClick = { onSave(name, endpoint, apiKey, supportsReasoningEffort) },
                 enabled = canSave,
                 modifier = Modifier.fillMaxWidth().padding(top = 16.dp).height(50.dp),
                 shape = natterShape(16.dp),

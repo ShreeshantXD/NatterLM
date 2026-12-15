@@ -30,6 +30,8 @@ Open the model picker from the composer, choose **Add API provider**, and enter 
 
 This compatibility layer is not a native adapter for every vendor API. Services that use a different protocol (for example, a provider's proprietary Messages or GenerateContent API) need a dedicated adapter before they can be added. Context-window limits are not standardized by the compatible models endpoint, so Natter does not show a token count or offer context compaction for these providers. Image attachments are sent in the standard OpenAI image-content format, but the selected model must support vision.
 
+The model picker also exposes thinking controls when the backend advertises them. For Ollama, Natter reads each model's `thinking.values` and default metadata from `/api/show`, sends the selected `think` value to `/api/chat`, and shows a collapsible thinking section only when the response includes `message.thinking`, following [Ollama's thinking API](https://github.com/ollama/ollama/blob/main/docs/capabilities/thinking.mdx). For API providers, enable **Provider accepts reasoning_effort** only when that service supports the [OpenAI-compatible field](https://developers.openai.com/api/reference/go/resources/chat/subresources/completions/methods/create); choosing a level then sends `reasoning_effort`, while **Default** omits it. Providers may support different levels per model, and many APIs do not return a separate thinking trace, so Natter does not fabricate one.
+
 ## Upcoming additions
 
 These are planned follow-up milestones, not features in the current app:

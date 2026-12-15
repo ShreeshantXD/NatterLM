@@ -27,6 +27,7 @@ import java.util.concurrent.TimeUnit
 class OpenAiCompatibleBackend(
     endpoint: String,
     private val apiKey: String,
+    private val supportsReasoningEffort: Boolean = false,
 ) : InferenceBackend {
     private val baseUrl = normalizeOpenAiEndpoint(endpoint)
     private val client = OkHttpClient.Builder()
@@ -44,7 +45,31 @@ class OpenAiCompatibleBackend(
         }
     }
 
-    override suspend fun streamChat(model: String, turns: List<ChatTurn>, onToken: suspend (String) -> Unit): ContextUsage? {
+    override suspend fun thinkingControls(model: String): ThinkingControls = if (supportsReasoningEffort) {
+        ThinkingControls(
+            supported = true,
+            options = listOf(
+                ThinkingOption("none", "Off"),
+                ThinkingOption("minimal", "Minimal"),
+                ThinkingOption("low", "Low"),
+                ThinkingOption("medium", "Medium"),
+                ThinkingOption("high", "High"),
+                ThinkingOption("xhigh", "Extra high"),
+                ThinkingOption("max", "Max"),
+            ),
+            defaultLabel = "Provider default",
+        )
+    } else {
+        ThinkingControls()
+    }
+
+    override suspend fun streamChat(
+        model: String,
+        turns: List<ChatTurn>,
+        thinkingEffort: String?,
+        onThinking: suspend (String) -> Unit,
+        onToken: suspend (String) -> Unit,
+    ): ContextUsage? {
         val messages = JSONArray()
         withContext(Dispatchers.IO) {
             turns.forEach { turn ->
@@ -65,7 +90,9 @@ class OpenAiCompatibleBackend(
             .put("model", model)
             .put("messages", messages)
             .put("stream", true)
+            .apply { thinkingEffort?.takeIf { supportsReasoningEffort }?.let { put("reasoning_effort", it) } }
         stream(payload).collect { event ->
+            event.thinking?.takeIf(String::isNotEmpty)?.let { onThinking(it) }
             event.token?.takeIf(String::isNotEmpty)?.let { onToken(it) }
         }
         // OpenAI-compatible providers do not expose a standard model context limit.
@@ -103,9 +130,16 @@ class OpenAiCompatibleBackend(
                                 close(IOException(it))
                                 return
                             }
-                            val token = json.optJSONArray("choices")?.optJSONObject(0)
-                                ?.optJSONObject("delta")?.optString("content")
-                                ?.takeIf { it.isNotEmpty() }
+                            val delta = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
+                            val token = delta?.optString("content")?.takeIf { it.isNotEmpty() }
+                            val thinking = delta?.let { deltaObject ->
+                                sequenceOf("reasoning_content", "thinking", "reasoning")
+                                    .map { field -> deltaObject.optString(field) }
+                                    .firstOrNull(String::isNotEmpty)
+                            }
+                            if (thinking != null && trySend(ApiStreamEvent(thinking = thinking)).isFailure) {
+                                call.cancel(); return
+                            }
                             if (token != null && trySend(ApiStreamEvent(token)).isFailure) {
                                 call.cancel(); return
                             }
@@ -118,7 +152,7 @@ class OpenAiCompatibleBackend(
         awaitClose { call.cancel() }
     }.buffer(Channel.UNLIMITED)
 
-    private data class ApiStreamEvent(val token: String? = null)
+    private data class ApiStreamEvent(val token: String? = null, val thinking: String? = null)
 
     private companion object { val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType() }
 }
