@@ -99,6 +99,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.darkColorScheme
 import androidx.compose.material3.lightColorScheme
+import androidx.compose.material3.Shapes
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
@@ -113,6 +114,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -123,6 +125,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
@@ -146,8 +149,10 @@ import kotlinx.coroutines.withContext
 private val Mint = Color(0xFFA6E8C4)
 private val Warning = Color(0xFFF2CB7E)
 private const val AUTO_COMPACTION_THRESHOLD = 0.80f
+private val LocalNatterTheme = staticCompositionLocalOf { "Natter" }
 
 private data class NatterUiPreferences(
+    val theme: String = "Natter",
     val appearance: String = "System",
     val accent: String = "Mint",
     val textSize: String = "Default",
@@ -160,7 +165,39 @@ private fun NatterUiPreferences.textScale(): Float = when (textSize) {
     else -> 1f
 }
 
-private fun natterColorScheme(isDark: Boolean, accentName: String) = if (isDark) {
+private fun natterColorScheme(isDark: Boolean, accentName: String, themeName: String) = if (themeName == "X") {
+    if (isDark) {
+        darkColorScheme(
+            primary = Color(0xFF1D9BF0),
+            onPrimary = Color.White,
+            background = Color(0xFF000000),
+            surface = Color(0xFF000000),
+            surfaceVariant = Color(0xFF16181C),
+            onSurface = Color(0xFFE7E9EA),
+            onSurfaceVariant = Color(0xFF8B98A5),
+            secondary = Color(0xFF8B98A5),
+            outline = Color(0xFF2F3336),
+            surfaceTint = Color(0xFF1D9BF0),
+            tertiary = Color(0xFFFFD166),
+            error = Color(0xFFF4212E),
+        )
+    } else {
+        lightColorScheme(
+            primary = Color(0xFF1D9BF0),
+            onPrimary = Color.White,
+            background = Color.White,
+            surface = Color.White,
+            surfaceVariant = Color(0xFFF7F9F9),
+            onSurface = Color(0xFF0F1419),
+            onSurfaceVariant = Color(0xFF536471),
+            secondary = Color(0xFF536471),
+            outline = Color(0xFFE1E8ED),
+            surfaceTint = Color(0xFF1D9BF0),
+            tertiary = Color(0xFFB7791F),
+            error = Color(0xFFF4212E),
+        )
+    }
+} else if (isDark) {
     val accent = when (accentName) {
         "Blue" -> Color(0xFF91BFFF)
         "Violet" -> Color(0xFFC7A5FF)
@@ -202,6 +239,22 @@ private fun natterColorScheme(isDark: Boolean, accentName: String) = if (isDark)
     )
 }
 
+@Composable
+private fun natterShape(radius: androidx.compose.ui.unit.Dp): Shape {
+    val xInspired = LocalNatterTheme.current == "X"
+    return RoundedCornerShape(if (xInspired) minOf(radius, 16.dp) else radius)
+}
+
+@Composable
+private fun natterMotionDuration(durationMillis: Int): Int =
+    if (LocalNatterTheme.current == "X") durationMillis.coerceAtMost(180) else durationMillis
+
+private fun natterShapes(themeName: String) = if (themeName == "X") {
+    Shapes(small = RoundedCornerShape(6.dp), medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(14.dp))
+} else {
+    Shapes()
+}
+
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
@@ -215,6 +268,7 @@ class MainActivity : ComponentActivity() {
             var uiPreferences by remember {
                 mutableStateOf(
                     NatterUiPreferences(
+                        theme = uiPreferencesStore.getString("theme", "Natter") ?: "Natter",
                         appearance = uiPreferencesStore.getString("appearance", "System") ?: "System",
                         accent = uiPreferencesStore.getString("accent", "Mint") ?: "Mint",
                         textSize = uiPreferencesStore.getString("textSize", "Default") ?: "Default",
@@ -240,20 +294,26 @@ class MainActivity : ComponentActivity() {
             androidx.compose.runtime.CompositionLocalProvider(
                 LocalDensity provides Density(density.density, density.fontScale * uiPreferences.textScale()),
             ) {
-                MaterialTheme(colorScheme = natterColorScheme(isDark, uiPreferences.accent)) {
-                    NatterScreen(
+                androidx.compose.runtime.CompositionLocalProvider(LocalNatterTheme provides uiPreferences.theme) {
+                    MaterialTheme(
+                        colorScheme = natterColorScheme(isDark, uiPreferences.accent, uiPreferences.theme),
+                        shapes = natterShapes(uiPreferences.theme),
+                    ) {
+                        NatterScreen(
                         replyViewModel = replyViewModel,
                         uiPreferences = uiPreferences,
                         onUiPreferencesChange = { updated ->
                             uiPreferences = updated
                             uiPreferencesStore.edit()
+                                .putString("theme", updated.theme)
                                 .putString("appearance", updated.appearance)
                                 .putString("accent", updated.accent)
                                 .putString("textSize", updated.textSize)
                                 .putString("spacing", updated.spacing)
                                 .apply()
                         },
-                    )
+                        )
+                    }
                 }
             }
         }
@@ -315,6 +375,7 @@ private fun NatterScreen(
         }
     }
     val preferences = remember { context.getSharedPreferences("natter", android.content.Context.MODE_PRIVATE) }
+    val apiProviderStore = remember { ApiProviderStore(context) }
     val chatStore = remember { ChatStore(context) }
     val scope = rememberCoroutineScope()
     val messages = remember { mutableStateListOf<ChatMessage>() }
@@ -357,6 +418,11 @@ private fun NatterScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
+    var showApiProviderSheet by remember { mutableStateOf(false) }
+    var apiProviders by remember { mutableStateOf(apiProviderStore.load()) }
+    var activeProviderId by rememberSaveable { mutableStateOf(preferences.getString("active_provider_id", "") ?: "") }
+    val activeProviderName = apiProviders.firstOrNull { it.id == activeProviderId }?.name ?: "Ollama"
+    val compactUi = uiPreferences.theme == "X" || uiPreferences.spacing == "Compact"
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(4),
@@ -478,7 +544,8 @@ private fun NatterScreen(
     }
 
     suspend fun compactCurrentConversation(contextLengthOverride: Int? = null): Int {
-        val engine = backend ?: throw IllegalStateException("Connect to Ollama before compacting this chat.")
+        if (activeProviderId.isNotBlank()) throw IllegalStateException("Context compaction needs a provider that reports its context limit.")
+        val engine = backend ?: throw IllegalStateException("Connect to a model provider before compacting this chat.")
         val model = selectedModel.takeIf { it.isNotBlank() }
             ?: throw IllegalStateException("Choose a model before compacting this chat.")
         val targetChatId = conversationId
@@ -533,7 +600,7 @@ private fun NatterScreen(
     }
 
     fun compactNow() {
-        if (compacting || generating || !connected) return
+        if (compacting || generating || !connected || activeProviderId.isNotBlank()) return
         compacting = true
         compactionError = null
         scope.launch {
@@ -582,7 +649,7 @@ private fun NatterScreen(
 
     fun startReply(chatId: String, assistantId: String, model: String, turns: List<ChatTurn>) {
         val engine = backend ?: run {
-            updateMessage(assistantId) { it.copy(status = MessageStatus.FAILED, error = "Connect to Ollama before retrying.") }
+            updateMessage(assistantId) { it.copy(status = MessageStatus.FAILED, error = "Connect to a model provider before retrying.") }
             return
         }
         generating = true
@@ -641,7 +708,7 @@ private fun NatterScreen(
         conversationId = conversation.id
         conversationTitle = conversation.title
         conversationUpdatedAt = conversation.updatedAt
-        contextUsage = if (conversation.promptTokens != null && conversation.contextLength != null) {
+        contextUsage = if (activeProviderId.isBlank() && conversation.promptTokens != null && conversation.contextLength != null) {
             ContextUsage(conversation.promptTokens, conversation.contextLength)
         } else null
         compactedSummary = conversation.compactedSummary
@@ -722,52 +789,110 @@ private fun NatterScreen(
         conversations = (conversations.filterNot { it.id == id } + conversation).sortedByDescending { it.updatedAt }
     }
 
-    fun connect() {
+    fun connectTo(profile: ApiProviderProfile?) {
         if (connecting) return
         connecting = true
         error = null
+        connected = false
+        models = emptyList()
+        backend = null
         scope.launch {
             try {
-                val connection = OllamaBackend(endpoint)
+                val connection: InferenceBackend = if (profile == null) {
+                    OllamaBackend(endpoint)
+                } else {
+                    OpenAiCompatibleBackend(profile.endpoint, apiProviderStore.apiKey(profile.id).orEmpty())
+                }
                 val found = connection.listModels()
                 if (found.isEmpty()) {
                     connected = false
                     models = emptyList()
-                    error = "Ollama is reachable, but it has no models yet. Install one on your laptop first."
+                    error = if (profile == null) "Ollama is reachable, but it has no models yet. Install one on your laptop first."
+                    else "${profile.name} is reachable, but its models list is empty. Check the endpoint and provider permissions."
                 } else {
                     models = found
                     backend = connection
-                    val refreshedSelection = found.firstOrNull { it == selectedModel }
-                        ?: found.firstOrNull { it == preferences.getString("model", "") }
+                    activeProviderId = profile?.id.orEmpty()
+                    preferences.edit().putString("active_provider_id", activeProviderId).apply()
+                    val modelPreferenceKey = "model_${profile?.id ?: "ollama"}"
+                    val refreshedSelection = found.firstOrNull { it == preferences.getString(modelPreferenceKey, "") }
+                        ?: found.firstOrNull { it == selectedModel }
                         ?: found.first()
                     if (selectedModel.isNotBlank() && selectedModel != refreshedSelection) {
                         stopGeneration()
                         contextUsage = null
                     }
                     selectedModel = refreshedSelection
-                    preferences.edit().putString("model", selectedModel).apply()
+                    preferences.edit().putString("model", selectedModel).putString(modelPreferenceKey, selectedModel).apply()
                     connected = true
                     showSettings = false
-                    preferences.edit().putString("endpoint", endpoint.trim().trimEnd('/')).apply()
+                    if (profile == null) preferences.edit().putString("endpoint", endpoint.trim().trimEnd('/')).apply()
                 }
             } catch (exception: Exception) {
                 connected = false
-                error = exception.message ?: "Could not connect to Ollama. Check the address and laptop network settings."
+                error = exception.message ?: if (profile == null) "Could not connect to Ollama. Check the address and laptop network settings."
+                else "Could not connect to ${profile.name}. Check its base URL, API key, and network access."
             } finally {
                 connecting = false
             }
         }
     }
 
-    LaunchedEffect(connected, endpoint) {
+    fun connect() = connectTo(apiProviders.firstOrNull { it.id == activeProviderId })
+
+    fun connectOllama() {
+        activeProviderId = ""
+        preferences.edit().putString("active_provider_id", "").apply()
+        connectTo(null)
+    }
+
+    fun selectProvider(id: String) {
+        if (generating || connecting) return
+        activeProviderId = id
+        preferences.edit().putString("active_provider_id", id).apply()
+        contextUsage = null
+        connect()
+    }
+
+    fun saveApiProvider(name: String, baseUrl: String, apiKey: String) {
+        try {
+            val saved = apiProviderStore.save(name, baseUrl, apiKey)
+            apiProviders = apiProviderStore.load()
+            activeProviderId = saved.id
+            preferences.edit().putString("active_provider_id", saved.id).apply()
+            showApiProviderSheet = false
+            showModelPicker = true
+            connectTo(saved)
+        } catch (exception: Exception) {
+            error = exception.message ?: "Could not save this provider."
+        }
+    }
+
+    fun deleteApiProvider(profile: ApiProviderProfile) {
+        apiProviderStore.delete(profile.id)
+        apiProviders = apiProviderStore.load()
+        if (activeProviderId == profile.id) {
+            activeProviderId = ""
+            preferences.edit().putString("active_provider_id", "").apply()
+            connected = false
+            backend = null
+            models = emptyList()
+            selectedModel = ""
+            contextUsage = null
+        }
+    }
+
+    LaunchedEffect(connected, endpoint, activeProviderId) {
         if (!connected || models.isNotEmpty()) return@LaunchedEffect
-        val connection = backend ?: OllamaBackend(endpoint).also { backend = it }
+        val profile = apiProviders.firstOrNull { it.id == activeProviderId }
+        val connection = backend ?: if (profile == null) OllamaBackend(endpoint) else OpenAiCompatibleBackend(profile.endpoint, apiProviderStore.apiKey(profile.id).orEmpty())
+        backend = connection
         try {
             val found = connection.listModels()
             if (found.isEmpty()) {
                 connected = false
                 showSettings = true
-                error = "Ollama is reachable, but it has no models yet. Install one on your laptop first."
+                    error = if (profile == null) "Ollama is reachable, but it has no models yet. Install one on your laptop first." else "No models were returned by ${profile.name}."
             } else {
                 models = found
                 if (selectedModel !in found) {
@@ -777,7 +902,7 @@ private fun NatterScreen(
         } catch (exception: Exception) {
             connected = false
             showSettings = true
-            error = exception.message ?: "Could not reconnect to Ollama after rotating the phone."
+            error = exception.message ?: "Could not reconnect to ${profile?.name ?: "Ollama"} after rotating the phone."
         }
     }
 
@@ -795,7 +920,7 @@ private fun NatterScreen(
                     1 -> {
                         endpoint = found.single().endpoint
                         discoveredServers = emptyList()
-                        connect()
+                        connectOllama()
                     }
                     else -> error = "More than one Ollama server was found. Choose the laptop you want to use."
                 }
@@ -812,7 +937,7 @@ private fun NatterScreen(
         val attachments = pendingAttachments.toList()
         if ((typedPrompt.isEmpty() && attachments.isEmpty()) || !connected || selectedModel.isBlank() || generating || compacting) return
         val previousUsage = contextUsage
-        val shouldAutoCompact = previousUsage != null &&
+        val shouldAutoCompact = activeProviderId.isBlank() && previousUsage != null &&
             previousUsage.promptTokens.toFloat() / previousUsage.contextLength.toFloat() >= AUTO_COMPACTION_THRESHOLD
         val prompt = typedPrompt.ifBlank {
             if (attachments.any { it.mimeType.startsWith("image/") }) "Please describe the attached image(s)."
@@ -924,6 +1049,7 @@ private fun NatterScreen(
                     conversations = conversations,
                     selectedId = conversationId,
                     connected = connected,
+                    connectionLabel = activeProviderName,
                     onClose = { scope.launch { drawerState.close() } },
                     onNewChat = { startNewChat(); showSettings = false; scope.launch { drawerState.close() } },
                     onOpenChat = { chat -> openChat(chat); showSettings = false; scope.launch { drawerState.close() } },
@@ -932,7 +1058,10 @@ private fun NatterScreen(
                     onAppearance = { scope.launch { drawerState.close() }; showAppearance = true },
                     onMemories = { scope.launch { drawerState.close() }; showMemories = true },
                     onTemporaryChat = { startNewChat(incognito = true); scope.launch { drawerState.close() } },
-                    onConnectionSettings = { scope.launch { drawerState.close() }; showSettings = true },
+                    onConnectionSettings = {
+                        scope.launch { drawerState.close() }
+                        if (activeProviderId.isNotBlank()) showModelPicker = true else showSettings = true
+                    },
                     onDisconnect = {
                         stopGeneration(); connected = false; models = emptyList(); backend = null; showSettings = false
                         scope.launch { drawerState.close() }
@@ -955,7 +1084,7 @@ private fun NatterScreen(
             AnimatedVisibility(
                 visible = showSettings,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 18 },
+                enter = fadeIn(tween(natterMotionDuration(220))) + slideInVertically(tween(natterMotionDuration(220))) { it / 18 },
                 exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 18 },
             ) {
                 Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
@@ -968,9 +1097,9 @@ private fun NatterScreen(
                         discoveredServers = discoveredServers,
                         error = error,
                         connected = connected,
-                        onConnect = ::connect,
+                        onConnect = ::connectOllama,
                         onDiscover = ::discover,
-                        onUseServer = { server -> endpoint = server.endpoint; discoveredServers = emptyList(); connect() },
+                        onUseServer = { server -> endpoint = server.endpoint; discoveredServers = emptyList(); connectOllama() },
                     )
                 }
             }
@@ -978,14 +1107,14 @@ private fun NatterScreen(
             AnimatedVisibility(
                 visible = !showSettings,
                 modifier = Modifier.weight(1f).fillMaxWidth(),
-                enter = fadeIn(tween(220)) + slideInVertically(tween(220)) { it / 24 },
+                enter = fadeIn(tween(natterMotionDuration(220))) + slideInVertically(tween(natterMotionDuration(220))) { it / 24 },
                 exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 24 },
             ) {
                 Column(Modifier.fillMaxSize()) {
                     if (incognitoChat) {
                         Surface(
                             modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                            shape = RoundedCornerShape(14.dp),
+                            shape = natterShape(14.dp),
                             color = MaterialTheme.colorScheme.surfaceVariant,
                         ) {
                             Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -1004,17 +1133,17 @@ private fun NatterScreen(
                                 state = listState,
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
                                     start = 20.dp,
-                                    top = if (uiPreferences.spacing == "Compact") 54.dp else 62.dp,
+                                    top = if (compactUi) 54.dp else 62.dp,
                                     end = 20.dp,
-                                    bottom = if (uiPreferences.spacing == "Compact") 12.dp else 18.dp,
+                                    bottom = if (compactUi) 12.dp else 18.dp,
                                 ),
-                                verticalArrangement = Arrangement.spacedBy(if (uiPreferences.spacing == "Compact") 8.dp else 14.dp),
+                                verticalArrangement = Arrangement.spacedBy(if (compactUi) 8.dp else 14.dp),
                             ) {
                                 itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
                                     MessageBubble(
                                         message = message,
                                         generating = generating,
-                                        compact = uiPreferences.spacing == "Compact",
+                                        compact = compactUi,
                                         incognito = incognitoChat,
                                         onCopy = { copyText("Natter message", message.content) },
                                         onCopyCode = { code -> copyText("Natter code", code) },
@@ -1041,13 +1170,14 @@ private fun NatterScreen(
                         }
                     }
                     Composer(
-                        contextUsage = contextUsage,
+                        contextUsage = contextUsage.takeIf { activeProviderId.isBlank() },
                         compactedMessageCount = compactedThroughMessageId?.let { id -> messages.indexOfFirst { it.id == id }.plus(1).coerceAtLeast(0) } ?: 0,
                         contextDetailsVisible = contextDetailsVisible,
                         onContextDetailsVisibleChange = { contextDetailsVisible = it },
                         compacting = compacting,
                         compactionError = compactionError,
-                        canCompactContext = connected && !generating && !compacting && canCompactNow(),
+                        canCompactContext = activeProviderId.isBlank() && connected && !generating && !compacting && canCompactNow(),
+                        contextTrackingSupported = activeProviderId.isBlank(),
                         onCompactContext = ::compactNow,
                         value = messageText,
                         attachments = pendingAttachments,
@@ -1062,8 +1192,21 @@ private fun NatterScreen(
                         modelPickerVisible = showModelPicker,
                         onOpenModelPicker = { showModelPicker = true },
                         onCloseModelPicker = { showModelPicker = false },
-                        onSelectModel = { stopGeneration(); selectedModel = it; preferences.edit().putString("model", it).apply(); contextUsage = null; showModelPicker = false },
+                        onSelectModel = {
+                            stopGeneration()
+                            selectedModel = it
+                            preferences.edit().putString("model", it).putString("model_${activeProviderId.ifBlank { "ollama" }}", it).apply()
+                            contextUsage = null
+                            showModelPicker = false
+                        },
                         onRefreshModels = ::connect,
+                        apiProviders = apiProviders,
+                        activeProviderId = activeProviderId,
+                        providerError = error,
+                        providersEnabled = !generating && !connecting,
+                        onSelectProvider = ::selectProvider,
+                        onAddProvider = { error = null; showModelPicker = false; showApiProviderSheet = true },
+                        onDeleteProvider = ::deleteApiProvider,
                         onAddPhotos = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         onAddTextFile = {
                             textFilePicker.launch(
@@ -1081,7 +1224,7 @@ private fun NatterScreen(
                             pendingAttachments = pendingAttachments - attachment
                             discardLocalAttachment(context, attachment)
                         },
-                        compact = uiPreferences.spacing == "Compact",
+                        compact = compactUi,
                         onValueChange = { messageText = it },
                         onSend = ::sendMessage,
                         onStop = ::stopGeneration,
@@ -1108,6 +1251,13 @@ private fun NatterScreen(
                 preferences = uiPreferences,
                 onDismiss = { showAppearance = false },
                 onChange = onUiPreferencesChange,
+            )
+        }
+        if (showApiProviderSheet) {
+            ApiProviderSheet(
+                errorMessage = error,
+                onDismiss = { showApiProviderSheet = false },
+                onSave = ::saveApiProvider,
             )
         }
         if (showMemories) {
@@ -1244,7 +1394,7 @@ private fun FloatingChatControls(
         AnimatedVisibility(
             visible = !connected,
             modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-            enter = fadeIn(tween(180)) + slideInVertically(tween(220)) { it / 2 },
+            enter = fadeIn(tween(180)) + slideInVertically(tween(natterMotionDuration(220))) { it / 2 },
             exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { height -> -height },
         ) {
             Surface(
@@ -1343,12 +1493,12 @@ private fun ConnectionPanel(
             .fillMaxWidth()
             .padding(horizontal = 18.dp, vertical = 12.dp)
             .animateContentSize(),
-        shape = RoundedCornerShape(28.dp),
+        shape = natterShape(28.dp),
         colors = CardDefaults.cardColors(containerColor = Panel),
     ) {
         Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(22.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(48.dp).clip(RoundedCornerShape(17.dp)).background(SoftPanel), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(48.dp).clip(natterShape(17.dp)).background(SoftPanel), contentAlignment = Alignment.Center) {
                     Icon(Icons.Default.Wifi, contentDescription = null, tint = Mint, modifier = Modifier.size(23.dp))
                 }
                 Spacer(Modifier.width(14.dp))
@@ -1373,12 +1523,12 @@ private fun ConnectionPanel(
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { onConnect() }),
-                shape = RoundedCornerShape(16.dp),
+                shape = natterShape(16.dp),
             )
             AnimatedVisibility(visible = error != null, enter = fadeIn(tween(160)), exit = fadeOut(tween(120))) {
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    shape = RoundedCornerShape(14.dp),
+                    shape = natterShape(14.dp),
                     color = MaterialTheme.colorScheme.error.copy(alpha = 0.10f),
                     border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
                 ) {
@@ -1390,7 +1540,7 @@ private fun ConnectionPanel(
                 onClick = onConnect,
                 enabled = endpoint.isNotBlank() && !connecting,
                 modifier = Modifier.fillMaxWidth().height(54.dp),
-                shape = RoundedCornerShape(18.dp),
+                shape = natterShape(18.dp),
                 colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Ink),
             ) {
                 if (connecting) CircularProgressIndicator(Modifier.size(19.dp), strokeWidth = 2.dp, color = Ink)
@@ -1407,7 +1557,7 @@ private fun ConnectionPanel(
             discoveredServers.forEach { server ->
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(top = 4.dp).clickable { onUseServer(server) },
-                    shape = RoundedCornerShape(14.dp),
+                    shape = natterShape(14.dp),
                     color = SoftPanel,
                 ) {
                     Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
@@ -1417,7 +1567,7 @@ private fun ConnectionPanel(
                 }
             }
             Spacer(Modifier.height(16.dp))
-            Surface(shape = RoundedCornerShape(14.dp), color = SoftPanel) {
+            Surface(shape = natterShape(14.dp), color = SoftPanel) {
                 Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
                     Icon(Icons.Default.Wifi, contentDescription = null, tint = Mint, modifier = Modifier.size(18.dp))
                     Spacer(Modifier.width(9.dp))
@@ -1457,7 +1607,7 @@ private fun MessageBubble(
             }
             Surface(
                 color = if (isUser) SoftPanel else Color.Transparent,
-                shape = RoundedCornerShape(20.dp),
+                shape = natterShape(20.dp),
                 modifier = Modifier.fillMaxWidth(),
             ) {
                 Column(
@@ -1537,7 +1687,7 @@ private fun AttachmentStrip(
                 }.value
             } else null
             Surface(
-                shape = RoundedCornerShape(13.dp),
+                shape = natterShape(13.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
             ) {
@@ -1550,7 +1700,7 @@ private fun AttachmentStrip(
                             bitmap = imagePreview,
                             contentDescription = attachment.name,
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(width = 54.dp, height = 46.dp).clip(RoundedCornerShape(9.dp)),
+                            modifier = Modifier.size(width = 54.dp, height = 46.dp).clip(natterShape(9.dp)),
                         )
                         Spacer(Modifier.width(7.dp))
                     }
@@ -1655,7 +1805,7 @@ private fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
         parseMarkdownParts(content).forEach { part ->
             when (part) {
                 is MarkdownPart.Code -> {
-                    Surface(color = SoftPanel, shape = RoundedCornerShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Surface(color = SoftPanel, shape = natterShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(10.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text(part.language.ifBlank { "Code" }, color = Muted, style = MaterialTheme.typography.labelSmall)
@@ -1763,7 +1913,7 @@ private fun MarkdownTable(header: List<String>, rows: List<List<String>>) {
     }
     Surface(
         modifier = Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
-        shape = RoundedCornerShape(14.dp),
+        shape = natterShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, outline),
     ) {
@@ -1867,7 +2017,7 @@ private fun ChatHistorySheet(
             if (conversations.isEmpty()) {
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
-                    shape = RoundedCornerShape(18.dp),
+                    shape = natterShape(18.dp),
                     color = SoftPanel,
                 ) {
                     Text("Your saved conversations will appear here.", color = Muted, modifier = Modifier.padding(18.dp), style = MaterialTheme.typography.bodyMedium)
@@ -1877,7 +2027,7 @@ private fun ChatHistorySheet(
                     items(conversations, key = { it.id }) { chat ->
                         Surface(
                             modifier = Modifier.fillMaxWidth().animateContentSize(tween(160)).clickable { onOpenChat(chat) },
-                            shape = RoundedCornerShape(17.dp),
+                            shape = natterShape(17.dp),
                             color = if (chat.id == selectedId) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
                             border = BorderStroke(1.dp, if (chat.id == selectedId) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f) else Color.Transparent),
                         ) {
@@ -1939,6 +2089,7 @@ private fun ChatDrawer(
     conversations: List<LocalConversation>,
     selectedId: String?,
     connected: Boolean,
+    connectionLabel: String,
     onClose: () -> Unit,
     onNewChat: () -> Unit,
     onOpenChat: (LocalConversation) -> Unit,
@@ -1971,7 +2122,7 @@ private fun ChatDrawer(
         Button(
             onClick = onNewChat,
             modifier = Modifier.fillMaxWidth().height(50.dp),
-            shape = RoundedCornerShape(16.dp),
+            shape = natterShape(16.dp),
             colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
             contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
         ) {
@@ -1985,7 +2136,7 @@ private fun ChatDrawer(
             selected = false,
             onClick = onTemporaryChat,
             icon = { Icon(Icons.Default.VisibilityOff, contentDescription = null) },
-            shape = RoundedCornerShape(16.dp),
+            shape = natterShape(16.dp),
             colors = androidx.compose.material3.NavigationDrawerItemDefaults.colors(
                 unselectedContainerColor = Color.Transparent,
                 unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2003,7 +2154,7 @@ private fun ChatDrawer(
         if (conversations.isEmpty()) {
             Surface(
                 modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                shape = RoundedCornerShape(16.dp),
+                shape = natterShape(16.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
             ) {
@@ -2021,13 +2172,13 @@ private fun ChatDrawer(
                     val selected = chat.id == selectedId
                     Surface(
                         modifier = Modifier.fillMaxWidth().animateContentSize(tween(160)),
-                        shape = RoundedCornerShape(16.dp),
+                        shape = natterShape(16.dp),
                         color = if (selected) selectedContainer else Color.Transparent,
                         border = BorderStroke(1.dp, if (selected) selectedBorder else Color.Transparent),
                     ) {
                         Row(Modifier.padding(start = 9.dp, end = 3.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(
-                                modifier = Modifier.weight(1f).clip(RoundedCornerShape(12.dp)).clickable { onOpenChat(chat) }.padding(horizontal = 7.dp, vertical = 9.dp),
+                                modifier = Modifier.weight(1f).clip(natterShape(12.dp)).clickable { onOpenChat(chat) }.padding(horizontal = 7.dp, vertical = 9.dp),
                             ) {
                                 Text(chat.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
                                 Text(chat.model.ifBlank { "No model selected" }, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
@@ -2048,8 +2199,8 @@ private fun ChatDrawer(
         }
         androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), modifier = Modifier.padding(top = 7.dp, bottom = 10.dp))
         Surface(
-            modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(15.dp)).clickable(onClick = onConnectionSettings),
-            shape = RoundedCornerShape(15.dp),
+            modifier = Modifier.fillMaxWidth().clip(natterShape(15.dp)).clickable(onClick = onConnectionSettings),
+            shape = natterShape(15.dp),
             color = if (connected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.10f),
             border = BorderStroke(1.dp, if (connected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f)),
         ) {
@@ -2057,8 +2208,8 @@ private fun ChatDrawer(
                 Icon(Icons.Default.Wifi, contentDescription = null, tint = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(if (connected) "Ollama connected" else "Ollama disconnected", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
-                    Text(if (connected) "Tap to manage connection" else "Tap to connect your laptop", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (connected) "$connectionLabel connected" else "Not connected", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                    Text(if (connected) "Tap to manage provider and models" else "Tap to connect your laptop", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
@@ -2069,7 +2220,7 @@ private fun ChatDrawer(
                 onClick = onAppearance,
                 icon = { Icon(Icons.Default.Settings, contentDescription = null) },
                 modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(15.dp),
+                shape = natterShape(15.dp),
                 colors = androidx.compose.material3.NavigationDrawerItemDefaults.colors(
                     unselectedContainerColor = Color.Transparent,
                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2082,7 +2233,7 @@ private fun ChatDrawer(
                 onClick = onMemories,
                 icon = { Icon(Icons.Default.BookmarkBorder, contentDescription = null) },
                 modifier = Modifier.weight(1f),
-                shape = RoundedCornerShape(15.dp),
+                shape = natterShape(15.dp),
                 colors = androidx.compose.material3.NavigationDrawerItemDefaults.colors(
                     unselectedContainerColor = Color.Transparent,
                     unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -2138,11 +2289,23 @@ private fun AppearanceSheet(
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 4.dp, bottom = 20.dp),
             )
+            PreferenceOptions("App theme", preferences.theme, listOf("Natter", "X")) {
+                onChange(preferences.copy(theme = it))
+            }
+            Text(
+                if (preferences.theme == "X") "X inspired: black or white canvas, X blue, compact spacing, and restrained surfaces across chat and menus."
+                else "Natter: the original soft surfaces, rounded controls, and selectable accent colors.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 2.dp, bottom = 14.dp),
+            )
             PreferenceOptions("Appearance", preferences.appearance, listOf("Dark", "Light", "System")) {
                 onChange(preferences.copy(appearance = it))
             }
-            PreferenceOptions("Accent color", preferences.accent, listOf("Mint", "Blue", "Violet")) {
-                onChange(preferences.copy(accent = it))
+            if (preferences.theme == "Natter") {
+                PreferenceOptions("Accent color", preferences.accent, listOf("Mint", "Blue", "Violet")) {
+                    onChange(preferences.copy(accent = it))
+                }
             }
             PreferenceOptions("Text size", preferences.textSize, listOf("Small", "Default", "Large")) {
                 onChange(preferences.copy(textSize = it))
@@ -2174,7 +2337,7 @@ private fun MemorySheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Use saved memories", fontWeight = FontWeight.SemiBold)
-                    Text("Include relevant details in Ollama prompts", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
+                    Text("Include relevant details in model requests", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                 }
                 androidx.compose.material3.Switch(checked = enabled, onCheckedChange = onEnabledChange)
             }
@@ -2199,7 +2362,7 @@ private fun MemorySheet(
                 Text("Saved details", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
                 memories.forEach { memory ->
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(RoundedCornerShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(natterShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
                         verticalAlignment = Alignment.CenterVertically,
                     ) {
                         Text(memory.content, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
@@ -2259,6 +2422,7 @@ private fun Composer(
     compacting: Boolean,
     compactionError: String?,
     canCompactContext: Boolean,
+    contextTrackingSupported: Boolean,
     onCompactContext: () -> Unit,
     value: String,
     attachments: List<ChatAttachment>,
@@ -2275,6 +2439,13 @@ private fun Composer(
     onCloseModelPicker: () -> Unit,
     onSelectModel: (String) -> Unit,
     onRefreshModels: () -> Unit,
+    apiProviders: List<ApiProviderProfile>,
+    activeProviderId: String,
+    providerError: String?,
+    providersEnabled: Boolean,
+    onSelectProvider: (String) -> Unit,
+    onAddProvider: () -> Unit,
+    onDeleteProvider: (ApiProviderProfile) -> Unit,
     onAddPhotos: () -> Unit,
     onAddTextFile: () -> Unit,
     onRemoveAttachment: (ChatAttachment) -> Unit,
@@ -2308,7 +2479,7 @@ private fun Composer(
             ) {
                 CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp, color = Mint)
                 Spacer(Modifier.width(8.dp))
-                Text("Summarizing older messages on Ollama…", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    Text("Summarizing older messages with the selected model…", color = Muted, style = MaterialTheme.typography.labelSmall)
             }
         }
         Surface(
@@ -2316,7 +2487,7 @@ private fun Composer(
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 10.dp)
                 .animateContentSize(animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 520f)),
-            shape = RoundedCornerShape(28.dp),
+            shape = natterShape(28.dp),
             color = Panel,
             border = BorderStroke(1.dp, if (generating) MaterialTheme.colorScheme.error.copy(alpha = 0.55f) else Outline),
         ) {
@@ -2324,7 +2495,7 @@ private fun Composer(
                 if (attachments.isNotEmpty()) {
                     Surface(
                         modifier = Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 3.dp),
-                        shape = RoundedCornerShape(17.dp),
+                        shape = natterShape(17.dp),
                         color = SoftPanel.copy(alpha = 0.55f),
                     ) {
                         AttachmentStrip(
@@ -2335,7 +2506,7 @@ private fun Composer(
                     }
                     if (attachments.any { it.mimeType.startsWith("image/") }) {
                         Text(
-                            "Image understanding needs a vision-capable Ollama model.",
+                            "Image understanding depends on the selected model and provider.",
                             modifier = Modifier.padding(start = 9.dp, bottom = 5.dp),
                             color = Muted,
                             style = MaterialTheme.typography.labelSmall,
@@ -2359,7 +2530,7 @@ private fun Composer(
                             if (value.isEmpty()) {
                                 Text(
                                     when {
-                                        !connected -> "Connect to Ollama to send a message"
+                                    !connected -> "Connect to a model provider to send a message"
                                         modelAvailable -> "Message your model…"
                                         else -> "Choose a model to begin"
                                     },
@@ -2388,7 +2559,7 @@ private fun Composer(
                         modifier = Modifier
                             .weight(1f, fill = false)
                             .clip(CircleShape)
-                            .clickable(enabled = modelAvailable, onClick = onOpenModelPicker),
+                            .clickable(onClick = onOpenModelPicker),
                         shape = CircleShape,
                         color = SoftPanel,
                     ) {
@@ -2439,6 +2610,13 @@ private fun Composer(
             canRefresh = canRefreshModels,
             onRefresh = onRefreshModels,
             onSelect = onSelectModel,
+            apiProviders = apiProviders,
+            activeProviderId = activeProviderId,
+            providerError = providerError,
+            providersEnabled = providersEnabled,
+            onSelectProvider = onSelectProvider,
+            onAddProvider = onAddProvider,
+            onDeleteProvider = onDeleteProvider,
             onDismiss = onCloseModelPicker,
         )
     }
@@ -2449,6 +2627,7 @@ private fun Composer(
             compacting = compacting,
             compactionError = compactionError,
             canCompact = canCompactContext,
+            contextTrackingSupported = contextTrackingSupported,
             onCompact = onCompactContext,
             onDismiss = { onContextDetailsVisibleChange(false) },
         )
@@ -2464,35 +2643,91 @@ private fun ModelPickerSheet(
     canRefresh: Boolean,
     onRefresh: () -> Unit,
     onSelect: (String) -> Unit,
+    apiProviders: List<ApiProviderProfile>,
+    activeProviderId: String,
+    providerError: String?,
+    providersEnabled: Boolean,
+    onSelectProvider: (String) -> Unit,
+    onAddProvider: () -> Unit,
+    onDeleteProvider: (ApiProviderProfile) -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var pendingDeletion by remember { mutableStateOf<ApiProviderProfile?>(null) }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
         dragHandle = null,
     ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 12.dp, bottom = 24.dp)) {
+        Column(Modifier.fillMaxWidth().padding(horizontal = 18.dp).padding(top = 12.dp, bottom = 20.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Choose a model", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text("Installed on your laptop", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text("Select a source, then choose its model", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                }
+                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close model picker") }
+            }
+            Text("SOURCES", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
+            ProviderChoiceRow(
+                name = "Ollama on laptop",
+                details = "Local network · no internet needed",
+                selected = activeProviderId.isBlank(),
+                enabled = providersEnabled,
+                onClick = { onSelectProvider("") },
+            )
+            apiProviders.forEach { provider ->
+                ProviderChoiceRow(
+                    name = provider.name,
+                    details = provider.endpoint,
+                    selected = provider.id == activeProviderId,
+                    enabled = providersEnabled,
+                    onClick = { onSelectProvider(provider.id) },
+                    onDelete = { pendingDeletion = provider },
+                )
+            }
+            TextButton(onClick = onAddProvider, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(7.dp))
+                Text("Add API provider")
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), modifier = Modifier.padding(vertical = 7.dp))
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("MODELS", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
+                    Text(if (activeProviderId.isBlank()) "From your laptop" else "From the selected provider", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
                 IconButton(onClick = onRefresh, enabled = canRefresh) {
                     if (refreshing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Icon(Icons.Default.Refresh, contentDescription = "Refresh models")
                 }
-                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close model picker") }
             }
-            Spacer(Modifier.height(14.dp))
+            if (providerError != null) {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                    shape = natterShape(12.dp),
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.09f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.24f)),
+                ) {
+                    Text(providerError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+                }
+            }
+            if (models.isEmpty()) {
+                Text(
+                    if (activeProviderId.isBlank()) "Connect to Ollama, or add an API provider above to load its models."
+                    else "Choose this provider to fetch its model list.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
+                )
+            }
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 440.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 250.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
                 items(models, key = { it }) { item ->
                     val selected = item == selectedModel
                     Surface(
-                        modifier = Modifier.fillMaxWidth().clip(RoundedCornerShape(16.dp)).clickable { onSelect(item) },
-                        shape = RoundedCornerShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().clip(natterShape(16.dp)).clickable { onSelect(item) },
+                        shape = natterShape(16.dp),
                         color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
                         border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.32f) else Color.Transparent),
                     ) {
@@ -2505,12 +2740,141 @@ private fun ModelPickerSheet(
             }
         }
     }
+    pendingDeletion?.let { provider ->
+        AlertDialog(
+            onDismissRequest = { pendingDeletion = null },
+            title = { Text("Remove ${provider.name}?") },
+            text = { Text("This removes the saved endpoint and encrypted API key from this phone.") },
+            confirmButton = {
+                TextButton(onClick = { onDeleteProvider(provider); pendingDeletion = null }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { pendingDeletion = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun ProviderChoiceRow(
+    name: String,
+    details: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        shape = natterShape(14.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent,
+        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.weight(1f).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    Text(details, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                if (selected) Icon(Icons.Default.Check, contentDescription = "Active provider", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 8.dp).size(18.dp))
+            }
+            if (onDelete != null) {
+                IconButton(onClick = onDelete, enabled = enabled, modifier = Modifier.size(40.dp)) {
+                    Icon(Icons.Default.Delete, contentDescription = "Remove $name", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                }
+            }
+        }
+    }
+}
+
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+private fun ApiProviderSheet(
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onSave: (name: String, endpoint: String, apiKey: String) -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var endpoint by rememberSaveable { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
+    val canSave = name.isNotBlank() && endpoint.isNotBlank()
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState())
+                .padding(horizontal = 20.dp).padding(bottom = 26.dp),
+        ) {
+            Text("Add API provider", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(
+                "Connect a service that supports the OpenAI-compatible /v1/models and /v1/chat/completions APIs.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 5.dp, bottom = 14.dp),
+            )
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(60) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Provider name") },
+                placeholder = { Text("OpenAI, OpenRouter, LM Studio…") },
+                singleLine = true,
+                shape = natterShape(14.dp),
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = endpoint,
+                onValueChange = { endpoint = it.take(400) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("API base URL") },
+                placeholder = { Text("https://api.openai.com/v1") },
+                supportingText = { Text("Use the base URL, without /models or /chat/completions") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                shape = natterShape(14.dp),
+            )
+            Spacer(Modifier.height(4.dp))
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it.take(500) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("API key (optional for local servers)") },
+                singleLine = true,
+                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                shape = natterShape(14.dp),
+            )
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                shape = natterShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+            ) {
+                Text(
+                    "Messages and attached files are sent to this provider when you use it. Use a provider you trust. API keys are encrypted on this phone with Android Keystore.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+            if (errorMessage != null) {
+                Text(errorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
+            }
+            Button(
+                onClick = { onSave(name, endpoint, apiKey) },
+                enabled = canSave,
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp).height(50.dp),
+                shape = natterShape(16.dp),
+            ) {
+                Text("Save and load models")
+            }
+        }
+    }
 }
 
 @Composable
 private fun ContextUsageButton(usage: ContextUsage?, onClick: () -> Unit) {
     val fraction = usage?.let { (it.promptTokens.toFloat() / it.contextLength.toFloat()).coerceIn(0f, 1f) } ?: 0f
-    val animatedFraction by animateFloatAsState(fraction, animationSpec = tween(360), label = "context usage ring")
+    val animatedFraction by animateFloatAsState(fraction, animationSpec = tween(natterMotionDuration(360)), label = "context usage ring")
     val highUsage = fraction >= 0.8f
     val accent = if (highUsage) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
     Box(
@@ -2545,6 +2909,7 @@ private fun ContextDetailsSheet(
     compacting: Boolean,
     compactionError: String?,
     canCompact: Boolean,
+    contextTrackingSupported: Boolean,
     onCompact: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -2561,12 +2926,16 @@ private fun ContextDetailsSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Context window", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text("Usage from the last completed reply", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        if (contextTrackingSupported) "Usage from the last completed reply" else "Token usage is not reported by this API",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
                 IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close context details") }
             }
             Spacer(Modifier.height(18.dp))
-            Surface(shape = RoundedCornerShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)) {
+            Surface(shape = natterShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)) {
                 Column(Modifier.fillMaxWidth().padding(16.dp)) {
                     Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                         Text("Prompt tokens", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
@@ -2574,7 +2943,9 @@ private fun ContextDetailsSheet(
                     }
                     Spacer(Modifier.height(5.dp))
                     Text(
-                        usage?.let { "${it.promptTokens} of ${it.contextLength} tokens" } ?: "Usage will appear after the next completed reply.",
+                        usage?.let { "${it.promptTokens} of ${it.contextLength} tokens" }
+                            ?: if (contextTrackingSupported) "Usage will appear after the next completed reply."
+                            else "This provider does not expose a standard context limit, so Natter cannot estimate usage or compact safely.",
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodyMedium,
                     )
@@ -2588,11 +2959,13 @@ private fun ContextDetailsSheet(
                 }
             }
             Spacer(Modifier.height(14.dp))
-            Text(
-                "Automatic compaction starts at ${(AUTO_COMPACTION_THRESHOLD * 100).toInt()}% usage before your next message is sent. Older turns are summarized by your selected Ollama model; the original messages remain visible in this chat.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
+            if (contextTrackingSupported) {
+                Text(
+                    "Automatic compaction starts at ${(AUTO_COMPACTION_THRESHOLD * 100).toInt()}% usage before your next message is sent. Older turns are summarized by your selected model; the original messages remain visible in this chat.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                )
+            }
             if (compactedMessageCount > 0) {
                 Text(
                     "$compactedMessageCount earlier messages are summarized for future prompts.",
@@ -2614,15 +2987,16 @@ private fun ContextDetailsSheet(
                 onClick = onCompact,
                 enabled = canCompact,
                 modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = RoundedCornerShape(16.dp),
+                shape = natterShape(16.dp),
             ) {
                 if (compacting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                 else Icon(Icons.Default.Refresh, contentDescription = null)
                 Spacer(Modifier.width(9.dp))
-                Text(if (compacting) "Compacting on Ollama…" else "Compact older messages")
+                Text(if (!contextTrackingSupported) "Compaction unavailable" else if (compacting) "Compacting…" else "Compact older messages")
             }
             Text(
-                if (canCompact || compacting) "Recent messages stay in the next prompt. Summarization runs on your laptop."
+                if (!contextTrackingSupported) "Choose Ollama to use token tracking and compaction."
+                else if (canCompact || compacting) "Recent messages stay in the next prompt. Summarization uses your selected model."
                 else "Keep chatting to build enough history to compact.",
                 modifier = Modifier.fillMaxWidth().padding(top = 9.dp),
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
