@@ -11,6 +11,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 
 data class ReplyProgress(
     val chatId: String,
@@ -20,6 +21,7 @@ data class ReplyProgress(
     val status: MessageStatus = MessageStatus.WAITING,
     val active: Boolean = true,
     val error: String? = null,
+    val errorDetails: String? = null,
     val contextUsage: ContextUsage? = null,
     internal val requestId: Long = 0,
 )
@@ -73,10 +75,12 @@ class ReplyViewModel : ViewModel() {
             } catch (exception: Exception) {
                 mutableReply.update { current ->
                     if (current?.requestId == id && current.active) {
+                        val failure = formatGenerationFailure(exception, model)
                         current.copy(
                             status = MessageStatus.FAILED,
                             active = false,
-                            error = exception.message ?: "The reply stopped unexpectedly.",
+                            error = failure.message,
+                            errorDetails = failure.details,
                         )
                     } else current
                 }
@@ -94,4 +98,43 @@ class ReplyViewModel : ViewModel() {
         requestJob = null
         notificationContext?.let { appContext -> runCatching { ReplyNotifications.cancel(appContext) } }
     }
+}
+
+internal data class GenerationFailureMessage(val message: String, val details: String?)
+
+internal fun formatOllamaHttpFailure(statusCode: Int, responseBody: String, model: String): GenerationFailureMessage {
+    val raw = responseBody.take(4_000)
+    val normalized = raw.lowercase()
+    val memoryFailure = listOf(
+        "out-of-memory",
+        "out of memory",
+        "unable to allocate",
+        "failed to allocate",
+        "cuda_host buffer",
+        "allocation failed",
+    ).any(normalized::contains)
+    val bodyMessage = runCatching { JSONObject(raw).optString("error") }.getOrNull()?.takeIf(String::isNotBlank)
+    val friendly = when {
+        memoryFailure -> "Ollama couldn't load $model because the laptop ran out of available memory. Try a smaller model or quantization, or reduce the model's context size on the laptop, then retry."
+        else -> bodyMessage?.takeIf { it.length <= 180 }
+            ?.let { "Ollama couldn't complete the request: $it" }
+            ?: "Ollama returned HTTP $statusCode. Open server details for more information."
+    }
+    return GenerationFailureMessage(friendly, "HTTP $statusCode\n$raw".take(4_100))
+}
+
+private fun formatGenerationFailure(exception: Exception, model: String): GenerationFailureMessage {
+    (exception as? OllamaHttpException)?.let {
+        return formatOllamaHttpFailure(it.statusCode, it.responseBody, model)
+    }
+    val details = exception.message?.take(4_000)
+    val normalized = details.orEmpty().lowercase()
+    val memoryFailure = listOf("out-of-memory", "out of memory", "unable to allocate", "failed to allocate", "cuda_host buffer", "allocation failed")
+        .any(normalized::contains)
+    val message = if (memoryFailure) {
+        "Ollama couldn't load $model because the laptop ran out of available memory. Try a smaller model or quantization, or reduce the model's context size on the laptop, then retry."
+    } else {
+        exception.message?.take(240) ?: "The model couldn't complete this reply. Retry, or open server details."
+    }
+    return GenerationFailureMessage(message, details)
 }

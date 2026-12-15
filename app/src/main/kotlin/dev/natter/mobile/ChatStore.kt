@@ -23,6 +23,7 @@ data class ChatMessage(
     val model: String? = null,
     val status: MessageStatus = MessageStatus.COMPLETE,
     val error: String? = null,
+    val errorDetails: String? = null,
     val attachments: List<ChatAttachment> = emptyList(),
 )
 
@@ -123,7 +124,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                     title = cursor.getString(1),
                     model = cursor.getString(2),
                     updatedAt = cursor.getLong(3),
-                    messages = decodeMessages(cursor.getString(4)),
+                    messages = decodeMessages(cursor.getString(4), cursor.getString(2)),
                     promptTokens = cursor.takeIntOrNull(5),
                     contextLength = cursor.takeIntOrNull(6),
                     compactedSummary = cursor.getString(7),
@@ -179,6 +180,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                     .put("model", message.model)
                     .put("status", message.status.name)
                     .put("error", message.error)
+                    .put("errorDetails", message.errorDetails)
                     .put("attachments", JSONArray().apply {
                         message.attachments.forEach { attachment ->
                             put(
@@ -194,7 +196,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
         }
     }.toString()
 
-    private fun decodeMessages(encoded: String): List<ChatMessage> = runCatching {
+    private fun decodeMessages(encoded: String, conversationModel: String = ""): List<ChatMessage> = runCatching {
         val array = JSONArray(encoded)
         buildList {
             for (index in 0 until array.length()) {
@@ -202,6 +204,18 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                 val role = item.optString("role")
                 if (role == "user" || role == "assistant") {
                     val content = item.optString("content")
+                    val model = if (item.isNull("model")) null else item.optString("model").takeIf { it.isNotBlank() }
+                    val savedError = if (item.isNull("error")) null else item.optString("error").takeIf { it.isNotBlank() }
+                    val oldHttpFailure = savedError?.let {
+                        Regex("^Ollama returned HTTP (\\d+)(?::\\s*(.*))?$", RegexOption.DOT_MATCHES_ALL).matchEntire(it)
+                    }
+                    val migratedFailure = oldHttpFailure?.let { match ->
+                        formatOllamaHttpFailure(
+                            statusCode = match.groupValues[1].toIntOrNull() ?: 500,
+                            responseBody = match.groupValues.getOrElse(2) { "" },
+                            model = model ?: conversationModel.ifBlank { "the selected model" },
+                        )
+                    }
                     val fallbackStatus = if (role == "assistant" && content.isBlank()) MessageStatus.WAITING else MessageStatus.COMPLETE
                     val status = runCatching { MessageStatus.valueOf(item.optString("status")) }.getOrDefault(fallbackStatus)
                     add(
@@ -209,9 +223,10 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                             role = role,
                             content = content,
                             id = item.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
-                            model = if (item.isNull("model")) null else item.optString("model").takeIf { it.isNotBlank() },
+                            model = model,
                             status = status,
-                            error = if (item.isNull("error")) null else item.optString("error").takeIf { it.isNotBlank() },
+                            error = migratedFailure?.message ?: savedError,
+                            errorDetails = if (item.isNull("errorDetails")) migratedFailure?.details else item.optString("errorDetails").takeIf { it.isNotBlank() },
                             attachments = item.optJSONArray("attachments")?.let { attachments ->
                                 buildList {
                                     for (attachmentIndex in 0 until attachments.length()) {

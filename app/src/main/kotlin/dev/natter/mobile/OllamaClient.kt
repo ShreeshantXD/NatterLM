@@ -117,7 +117,7 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
             override fun onResponse(call: Call, response: Response) {
                 response.use {
                     if (!response.isSuccessful) {
-                        close(IOExceptionWithResponse(response.code, response.body?.string().orEmpty()))
+                        close(OllamaHttpException(response.code, response.body?.string().orEmpty()))
                         return
                     }
 
@@ -228,7 +228,7 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
 
     private fun readResponse(connection: HttpURLConnection): String {
         val status = connection.responseCode
-        if (status !in 200..299) throw IOExceptionWithResponse(status, responseText(connection))
+        if (status !in 200..299) throw OllamaHttpException(status, responseText(connection))
         return connection.inputStream.bufferedReader(Charsets.UTF_8).use { it.readText() }
     }
 
@@ -241,8 +241,12 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
     }
 }
 
-private class IOExceptionWithResponse(code: Int, response: String) :
-    java.io.IOException("Ollama returned HTTP $code${if (response.isBlank()) "" else ": $response"}")
+internal class OllamaHttpException(
+    val statusCode: Int,
+    response: String,
+) : java.io.IOException("Ollama returned HTTP $statusCode${if (response.isBlank()) "" else ": ${response.take(4_000)}"}") {
+    val responseBody: String = response.take(4_000)
+}
 
 private data class ChatStreamEvent(
     val token: String? = null,

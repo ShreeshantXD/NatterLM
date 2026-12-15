@@ -638,7 +638,7 @@ private fun NatterScreen(
         }
         if (conversationId == reply.chatId) {
             updateMessage(reply.messageId) {
-                it.copy(content = reply.content, model = reply.model, status = reply.status, error = reply.error)
+                it.copy(content = reply.content, model = reply.model, status = reply.status, error = reply.error, errorDetails = reply.errorDetails)
             }
             generating = reply.active
             if (!reply.active) contextUsage = reply.contextUsage
@@ -720,7 +720,7 @@ private fun NatterScreen(
             val withModel = if (message.role == "assistant" && message.model == null) message.copy(model = conversation.model) else message
             val liveReply = activeReply?.takeIf { it.messageId == withModel.id }
             if (liveReply != null) {
-                withModel.copy(content = liveReply.content, model = liveReply.model, status = liveReply.status, error = liveReply.error)
+                withModel.copy(content = liveReply.content, model = liveReply.model, status = liveReply.status, error = liveReply.error, errorDetails = liveReply.errorDetails)
             } else if (withModel.status == MessageStatus.WAITING || withModel.status == MessageStatus.STREAMING) {
                 withModel.copy(status = MessageStatus.STOPPED, error = "Reply interrupted when Natter closed. Retry to continue.")
             } else withModel
@@ -988,7 +988,7 @@ private fun NatterScreen(
         if (model.isBlank()) return
         messages.drop(index + 1).flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
         while (messages.lastIndex > index) messages.removeAt(messages.lastIndex)
-        val assistant = messages[index].copy(content = "", status = MessageStatus.WAITING, error = null, model = model)
+        val assistant = messages[index].copy(content = "", status = MessageStatus.WAITING, error = null, errorDetails = null, model = model)
         messages[index] = assistant
         contextUsage = null
         conversationUpdatedAt = System.currentTimeMillis()
@@ -1593,6 +1593,7 @@ private fun MessageBubble(
     val Muted = MaterialTheme.colorScheme.onSurfaceVariant
     val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
     val isUser = message.role == "user"
+    var errorDetailsExpanded by remember(message.id) { mutableStateOf(false) }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
         Column(Modifier.fillMaxWidth(if (isUser) 0.86f else 0.96f)) {
             if (!isUser) {
@@ -1630,7 +1631,34 @@ private fun MessageBubble(
                         MessageStatus.WAITING -> ReplyStatus("Waiting for model…")
                         MessageStatus.STREAMING -> ReplyStatus(if (message.content.isBlank()) "Waiting for model…" else "Generating")
                         MessageStatus.STOPPED -> Text("Stopped · partial reply kept.", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp))
-                        MessageStatus.FAILED -> Text(message.error ?: "Reply failed. Your prompt is still here.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 8.dp))
+                        MessageStatus.FAILED -> Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
+                            Text(message.error ?: "Reply failed. Your prompt is still here.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
+                            if (message.errorDetails != null) {
+                                TextButton(
+                                    onClick = { errorDetailsExpanded = !errorDetailsExpanded },
+                                    contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 0.dp, vertical = 2.dp),
+                                ) {
+                                    Text(if (errorDetailsExpanded) "Hide server details" else "View server details", style = MaterialTheme.typography.labelSmall)
+                                }
+                                AnimatedVisibility(visible = errorDetailsExpanded, enter = fadeIn(tween(140)), exit = fadeOut(tween(120))) {
+                                    Surface(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        shape = natterShape(10.dp),
+                                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                                    ) {
+                                        SelectionContainer {
+                                            Text(
+                                                message.errorDetails,
+                                                modifier = Modifier.padding(10.dp),
+                                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
+                                            )
+                                        }
+                                    }
+                                }
+                            }
+                        }
                         else -> Unit
                     }
                 }
