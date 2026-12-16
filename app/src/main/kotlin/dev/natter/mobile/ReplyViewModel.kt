@@ -191,7 +191,7 @@ class ReplyViewModel : ViewModel() {
 private class SmoothStream(
     private val onChunk: (String) -> Unit,
     private val shouldDelay: () -> Boolean,
-    private val delayInMs: Long = 10,
+    private val delayInMs: Long = 24,
 ) {
     private val buffer = StringBuilder()
 
