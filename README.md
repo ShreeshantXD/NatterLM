@@ -52,6 +52,19 @@ The broader goal is to make local AI useful for everyday work across a range of 
 
 These ideas need product, privacy, security, and technical design before implementation. In particular, online research would be an optional capability and would not change the current stage-1 requirement that phone-to-laptop chat works over local Wi-Fi without internet.
 
+### Future app experience and agent roadmap
+
+The following is a preparation plan only. It does not describe features in the current app or authorize their implementation yet.
+
+- **Provider-neutral product:** grow Natter from an Ollama client into a place to use local Ollama, laptop-hosted, on-device, and user-configured API models. Move connection status and provider controls into a provider-neutral experience; remove the Ollama-only banner from the future chat surface.
+- **Full visual-design pass:** use [VoltAgent's awesome-design-md collection](https://github.com/voltagent/awesome-design-md) as a research library for documented product design systems, then create a cohesive Natter design specification and apply it across every screen, menu, sheet, picker, and control. The drawer opened from the left edge is a priority for review. Planned appearance: rename the current X visual theme to **Default**, then offer simple **Light** and **Dark** themes. In the future composer, make **Jump to latest** a down-arrow-only control, without its text label.
+- **Workspace categories:** explore distinct **Projects**, **Library**, **Customize**, **Plugins**, **Memory**, and **Personality** areas, plus optional connections for email, calendar, and contacts and a place to manage scheduled tasks. Let people turn each capability on or off individually.
+- **Per-chat agent mode:** keep ordinary chat simple and let a user opt a specific chat into an agent or coding mode. Research OpenCode's harness as an architectural reference for tool registration, task planning, scoped access, previews, cancellation, and review; adapt suitable ideas rather than copying implementation or branding. Make the first plugin an optional GitHub integration for repository operations, with clear scopes and confirmation before changes that affect a repository.
+- **Lite chat and context controls:** provide an explicitly minimal mode for smaller Ollama models and short context windows. In Lite mode, send only the conversation and the user's prompt; omit memory, tools, plugins, and extra system context. For other modes, explore per-feature context controls, context budgeting and compaction, user-approved memory generated from chats, a token-usage heat map, and concise summaries of errors.
+- **Consistent clients:** carry the provider-neutral design and user-controlled capabilities into the planned web and Windows clients, while keeping Android development focused on the existing milestones first.
+
+These items need separate design, compatibility, privacy, permission, and reliability decisions. They are not commitments to connect personal accounts or run tools automatically.
+
 ## Android local-network permission
 
 The app currently targets Android SDK 36, where `INTERNET` permits local-network connections. Before raising `targetSdk` to 37 or higher, add Android 17's `ACCESS_LOCAL_NETWORK` runtime permission and explain why Natter needs LAN access before requesting it. See the [Android local network permission guide](https://developer.android.com/privacy-and-security/local-network-permission).
