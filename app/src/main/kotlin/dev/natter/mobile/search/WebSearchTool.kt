@@ -1,0 +1,24 @@
+package dev.natter.mobile.search
+
+import dev.natter.mobile.tools.Tool
+import dev.natter.mobile.tools.ToolContext
+import dev.natter.mobile.tools.ToolPermission
+import org.json.JSONObject
+
+/** Adapter lets agent/runtime use the same search provider used by normal-chat search. */
+class WebSearchTool(private val provider: SearchProvider) : Tool {
+    override val name = "web_search"
+    override val description = "Search the public web for recent information. Search terms are sent to ${provider.name}."
+    override val permission = ToolPermission.ALLOW
+    override val inputSchema = JSONObject()
+        .put("type", "object")
+        .put("properties", JSONObject().put("query", JSONObject().put("type", "string").put("description", "A concise search query")))
+        .put("required", org.json.JSONArray().put("query"))
+
+    override suspend fun execute(context: ToolContext, arguments: JSONObject): String {
+        val response = provider.search(arguments.getString("query"), incognito = context.incognito)
+        return response.results.mapIndexed { index, result ->
+            "${index + 1}. ${result.title}\n${result.url}\n${result.snippet}"
+        }.joinToString("\n\n")
+    }
+}

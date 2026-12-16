@@ -4,9 +4,9 @@ Active work branch: `codex/on-device-search-agent` (branched from `03dcc2f`). Th
 
 Baseline check: `./gradlew assembleDebug --console=plain` succeeded before changes.
 
-Current checkpoint: shared tool runtime foundation is being added in `app/src/main/kotlin/dev/natter/mobile/tools/ToolRuntime.kt`. It defines the common tool/permission/call/result boundary, bounded output, JSON argument repair, and suspendable execution off the main thread. It is not yet connected to either chat backend or the UI. Do not describe tool calling or Agent mode as available until the later phases are complete and verified.
+Current checkpoints pushed: `dc9f116` shared tool runtime foundation; search-provider work is in progress. `search/WebSearch.kt` provides best-effort DuckDuckGo HTML parsing with a 15-minute memory cache, incognito cache bypass, bounded result parsing, and explicit challenge/HTTP error handling. `search/WebSearchTool.kt` adapts the provider to the shared tool interface. Both provider and adapter compile, but are not yet connected to normal chat, Agent UI, or a user-visible toggle. Do not describe search or tool calling as available until wired and verified.
 
-OpenCode reference review: web-accessible documentation/source summaries were consulted. A local shallow clone was attempted in the OS temp directory but the Git transfer stalled before checkout; retry later with a timeout or rely on direct source review before implementing behavior attributed to OpenCode. No OpenCode source has been copied into the app.
+Search research: DuckDuckGo's live HTML response was inspected; current selectors include `.result`, `a.result__a`, and `.result__snippet`. A challenge response is treated as a failure and never bypassed. DuckDuckGo terms say use must be authorized and may be suspended, but do not clearly resolve automated HTML-search use; keep this provider marked best-effort and revisit legal/provider suitability before broad release. A local shallow OpenCode clone was attempted in the OS temp directory but stalled before checkout; no OpenCode source has been copied into the app.
 
 ## Recent completed checkpoints
 
