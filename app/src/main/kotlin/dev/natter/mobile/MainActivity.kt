@@ -21,6 +21,10 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
@@ -71,6 +75,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PhotoCamera
+import androidx.compose.material.icons.filled.Psychology
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
@@ -130,7 +135,13 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.graphics.drawscope.Stroke
+import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -222,6 +233,16 @@ private fun natterShapes() =
     Shapes(small = RoundedCornerShape(6.dp), medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(14.dp))
 
 class MainActivity : ComponentActivity() {
+    override fun onStart() {
+        super.onStart()
+        ViewModelProvider(this)[ReplyViewModel::class.java].setAppVisible(true)
+    }
+
+    override fun onStop() {
+        ViewModelProvider(this)[ReplyViewModel::class.java].setAppVisible(false)
+        super.onStop()
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge(
@@ -271,6 +292,7 @@ class MainActivity : ComponentActivity() {
                 ) {
                     NatterScreen(
                         replyViewModel = replyViewModel,
+                        restoreConversationOnLaunch = savedInstanceState != null,
                         uiPreferences = uiPreferences,
                         onUiPreferencesChange = { updated ->
                             uiPreferences = updated
@@ -323,6 +345,7 @@ private suspend fun compactTranscriptLocally(
 @Composable
 private fun NatterScreen(
     replyViewModel: ReplyViewModel,
+    restoreConversationOnLaunch: Boolean,
     uiPreferences: NatterUiPreferences,
     onUiPreferencesChange: (NatterUiPreferences) -> Unit,
 ) {
@@ -735,6 +758,10 @@ private fun NatterScreen(
         if (persist) persistCurrentChat()
     }
 
+    LaunchedEffect(conversationId) {
+        replyViewModel.setVisibleChat(conversationId)
+    }
+
     fun updateMessage(id: String, update: (ChatMessage) -> ChatMessage) {
         val index = messages.indexOfFirst { it.id == id }
         if (index >= 0) messages[index] = update(messages[index])
@@ -762,6 +789,24 @@ private fun NatterScreen(
         } else {
             generating = false
         }
+    }
+
+    LaunchedEffect(retainedReply?.requestId, retainedReply?.active, conversationId) {
+        val reply = retainedReply?.takeIf { !it.active && it.chatId != conversationId } ?: return@LaunchedEffect
+        val saved = withContext(Dispatchers.IO) { chatStore.loadAll().firstOrNull { it.id == reply.chatId } } ?: return@LaunchedEffect
+        val updatedMessages = saved.messages.map { message ->
+            if (message.id != reply.messageId) message else message.copy(
+                content = reply.content,
+                thinkingContent = reply.thinkingContent.takeIf(String::isNotBlank),
+                model = reply.model,
+                status = reply.status,
+                error = reply.error,
+                errorDetails = reply.errorDetails,
+            )
+        }
+        val updated = saved.copy(messages = updatedMessages, promptTokens = reply.contextUsage?.promptTokens ?: saved.promptTokens, contextLength = reply.contextUsage?.contextLength ?: saved.contextLength)
+        withContext(Dispatchers.IO) { chatStore.save(updated) }
+        conversations = (conversations.filterNot { it.id == updated.id } + updated).sortedByDescending { it.updatedAt }
     }
 
     fun startReply(chatId: String, assistantId: String, model: String, turns: List<ChatTurn>) {
@@ -801,7 +846,7 @@ private fun NatterScreen(
     }
 
     fun startNewChat(incognito: Boolean = false) {
-        stopGeneration()
+        persistCurrentChat()
         cancelAutoScroll()
         followLatest = true
         jumpButtonVisible = false
@@ -827,8 +872,7 @@ private fun NatterScreen(
         if (incognitoChat) messages.flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
         clearPendingAttachments()
         incognitoChat = false
-        val activeReply = replyViewModel.reply.value?.takeIf { it.active && it.chatId == conversation.id }
-        if (activeReply == null) stopGeneration()
+        val chatReply = replyViewModel.reply.value?.takeIf { it.chatId == conversation.id }
         conversationId = conversation.id
         conversationTitle = conversation.title
         conversationUpdatedAt = conversation.updatedAt
@@ -842,7 +886,7 @@ private fun NatterScreen(
         messages.clear()
         val restoredMessages = conversation.messages.map { message ->
             val withModel = if (message.role == "assistant" && message.model == null) message.copy(model = conversation.model) else message
-            val liveReply = activeReply?.takeIf { it.messageId == withModel.id }
+            val liveReply = chatReply?.takeIf { it.messageId == withModel.id }
             if (liveReply != null) {
                 withModel.copy(
                     content = liveReply.content,
@@ -899,7 +943,11 @@ private fun NatterScreen(
     LaunchedEffect(Unit) {
         conversations = withContext(Dispatchers.IO) { chatStore.loadAll() }
         memories = withContext(Dispatchers.IO) { chatStore.loadMemories() }
-        val savedConversation = conversations.firstOrNull { it.id == conversationId } ?: conversations.firstOrNull()
+        val savedConversation = if (restoreConversationOnLaunch) {
+            conversations.firstOrNull { it.id == conversationId }
+        } else {
+            null
+        }
         savedConversation?.let(::openChat)
     }
 
@@ -923,7 +971,7 @@ private fun NatterScreen(
         conversations = (conversations.filterNot { it.id == id } + conversation).sortedByDescending { it.updatedAt }
     }
 
-    fun connectTo(profile: ApiProviderProfile?) {
+    fun connectTo(profile: ApiProviderProfile?, rediscoverOllamaOnFailure: Boolean = false) {
         if (connecting) return
         connecting = true
         error = null
@@ -931,6 +979,7 @@ private fun NatterScreen(
         models = emptyList()
         backend = null
         scope.launch {
+            var discoveredEndpoint: String? = null
             try {
                 val connection: InferenceBackend = if (profile == null) {
                     OllamaBackend(endpoint)
@@ -970,8 +1019,27 @@ private fun NatterScreen(
                 connected = false
                 error = exception.message ?: if (profile == null) "Could not connect to Ollama. Check the address and laptop network settings."
                 else "Could not connect to ${profile.name}. Check its base URL, API key, and network access."
+                if (profile == null && rediscoverOllamaOnFailure) {
+                    try {
+                        val found = discoverOllamaOnWifi(context)
+                        when (found.size) {
+                            1 -> if (found.single().endpoint != endpoint) discoveredEndpoint = found.single().endpoint
+                            in 2..Int.MAX_VALUE -> {
+                                discoveredServers = found
+                                showSettings = true
+                                error = "More than one Ollama server was found. Choose the laptop you want to use."
+                            }
+                        }
+                    } catch (_: Exception) {
+                        // Keep the original connection error and leave the new-chat screen available.
+                    }
+                }
             } finally {
                 connecting = false
+                discoveredEndpoint?.let { address ->
+                    endpoint = address
+                    connectTo(null)
+                }
             }
         }
     }
@@ -1064,7 +1132,10 @@ private fun NatterScreen(
                         discoveredServers = emptyList()
                         connectOllama()
                     }
-                    else -> error = "More than one Ollama server was found. Choose the laptop you want to use."
+                            else -> {
+                                error = "More than one Ollama server was found. Choose the laptop you want to use."
+                                showSettings = true
+                            }
                 }
             } catch (exception: Exception) {
                 error = exception.message ?: "Could not search this Wi-Fi network. Enter the laptop address manually."
@@ -1074,10 +1145,25 @@ private fun NatterScreen(
         }
     }
 
+    LaunchedEffect(Unit) {
+        if (connected || connecting) return@LaunchedEffect
+        if (activeProviderId.isNotBlank() && apiProviders.any { it.id == activeProviderId }) return@LaunchedEffect
+        if (activeProviderId.isNotBlank()) {
+            activeProviderId = ""
+            preferences.edit().putString("active_provider_id", "").apply()
+        }
+        if (endpoint.isBlank()) discover() else connectTo(null, rediscoverOllamaOnFailure = true)
+    }
+
     fun sendMessage() {
         val typedPrompt = messageText.trim()
         val attachments = pendingAttachments.toList()
         if ((typedPrompt.isEmpty() && attachments.isEmpty()) || !connected || selectedModel.isBlank() || generating || compacting) return
+        val otherChatReply = replyViewModel.reply.value?.takeIf { it.active && it.chatId != conversationId }
+        if (otherChatReply != null) {
+            android.widget.Toast.makeText(context, "A reply is still running in another chat. Wait for it to finish or open that chat to stop it.", android.widget.Toast.LENGTH_LONG).show()
+            return
+        }
         val previousUsage = contextUsage
         val shouldAutoCompact = activeProviderId.isBlank() && previousUsage != null &&
             previousUsage.promptTokens.toFloat() / previousUsage.contextLength.toFloat() >= AUTO_COMPACTION_THRESHOLD
@@ -1218,6 +1304,16 @@ private fun NatterScreen(
             modifier = Modifier
                 .fillMaxSize()
                 .background(MaterialTheme.colorScheme.background)
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0f to Color.Black.copy(alpha = 0.38f),
+                            0.42f to Color.Black.copy(alpha = 0.16f),
+                            1f to Color.Transparent,
+                        ),
+                        endY = with(LocalDensity.current) { 240.dp.toPx() },
+                    ),
+                )
                 // Keep the floating controls below system icons and keep the composer
                 // above the keyboard without reserving a toolbar row.
                 .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -1280,9 +1376,9 @@ private fun NatterScreen(
                                 },
                                 state = listState,
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                    start = 20.dp,
+                                    start = 12.dp,
                                     top = if (compactUi) 54.dp else 62.dp,
-                                    end = 20.dp,
+                                    end = 12.dp,
                                     bottom = if (compactUi) 12.dp else 18.dp,
                                 ),
                                 verticalArrangement = Arrangement.spacedBy(if (compactUi) 8.dp else 14.dp),
@@ -1357,6 +1453,17 @@ private fun NatterScreen(
                         thinkingControlsLoading = thinkingControlsLoading,
                         thinkingEffort = thinkingEffort,
                         onThinkingEffortChange = ::setThinkingEffort,
+                        onToggleThinking = {
+                            val options = thinkingControls.options
+                            val offOption = options.firstOrNull { it.value.equals("false", true) || it.value.equals("none", true) || it.value.equals("off", true) }
+                            val onOption = options.firstOrNull { it.value.equals("true", true) }
+                                ?: thinkingControls.defaultValue?.let { default -> options.firstOrNull { it.value == default && !it.value.equals("false", true) && !it.value.equals("none", true) && !it.value.equals("off", true) } }
+                                ?: options.firstOrNull { !it.value.equals("false", true) && !it.value.equals("none", true) && !it.value.equals("off", true) }
+                            val selectedValue = thinkingEffort ?: thinkingControls.defaultValue
+                            val currentlyOn = selectedValue == null || !(selectedValue.equals("false", true) || selectedValue.equals("none", true) || selectedValue.equals("off", true))
+                            val next = if (currentlyOn) offOption else onOption
+                            next?.let { setThinkingEffort(it.value) }
+                        },
                         onAddPhotos = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         onAddCamera = {
                             if (pendingAttachments.size >= MAX_CHAT_ATTACHMENTS) {
@@ -1827,7 +1934,7 @@ private fun MessageBubble(
     var errorDetailsExpanded by remember(message.id) { mutableStateOf(false) }
     var thinkingExpanded by remember(message.id) { mutableStateOf(false) }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
-        Column(Modifier.fillMaxWidth(if (isUser) 0.86f else 0.96f)) {
+        Column(Modifier.fillMaxWidth(if (isUser) 0.96f else 1f)) {
             if (!isUser) {
                 Text(
                     message.model ?: "Assistant",
@@ -2836,6 +2943,7 @@ private fun Composer(
     thinkingControlsLoading: Boolean,
     thinkingEffort: String?,
     onThinkingEffortChange: (String?) -> Unit,
+    onToggleThinking: () -> Unit,
     onAddPhotos: () -> Unit,
     onAddCamera: () -> Unit,
     onAddTextFile: () -> Unit,
@@ -2852,6 +2960,14 @@ private fun Composer(
     val Outline = MaterialTheme.colorScheme.outline
     val Mint = MaterialTheme.colorScheme.primary
     val Muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val composerShape = natterShape(28.dp)
+    val borderTransition = rememberInfiniteTransition(label = "composer border")
+    val generationBorderRotation by borderTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 360f,
+        animationSpec = infiniteRepeatable(animation = tween(2_400, easing = LinearEasing)),
+        label = "generation border rotation",
+    )
     var attachmentsExpanded by remember { mutableStateOf(false) }
     val attachmentSlotsAvailable = (MAX_CHAT_ATTACHMENTS - attachments.size).coerceAtLeast(0)
     val canAddTextFile = attachmentSlotsAvailable > 0 && attachments.sumOf { it.textContent?.length ?: 0 } < 80_000
@@ -2881,10 +2997,24 @@ private fun Composer(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 10.dp)
-                .animateContentSize(animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 520f)),
-            shape = natterShape(28.dp),
+                .animateContentSize(animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 520f))
+                .drawWithCache {
+                    val sweep = Brush.sweepGradient(
+                        colors = listOf(Color.Transparent, Mint.copy(alpha = 0.24f), Mint, Color.Transparent),
+                        center = Offset(size.width / 2f, size.height / 2f),
+                    )
+                    onDrawWithContent {
+                        drawContent()
+                        if (generating) {
+                            rotate(generationBorderRotation, pivot = Offset(size.width / 2f, size.height / 2f)) {
+                                drawRoundRect(sweep, cornerRadius = CornerRadius(16.dp.toPx()), style = Stroke(width = 2.dp.toPx()))
+                            }
+                        }
+                    }
+                },
+            shape = composerShape,
             color = Panel,
-            border = BorderStroke(1.dp, if (generating) MaterialTheme.colorScheme.error.copy(alpha = 0.55f) else Outline),
+            border = BorderStroke(1.dp, Outline),
         ) {
             Column(Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
                 if (attachments.isNotEmpty()) {
@@ -3003,6 +3133,12 @@ private fun Composer(
                     ContextUsageButton(
                         usage = contextUsage,
                         onClick = { onContextDetailsVisibleChange(true) },
+                    )
+                    ThinkingModeButton(
+                        controls = thinkingControls,
+                        selectedEffort = thinkingEffort,
+                        loading = thinkingControlsLoading,
+                        onClick = onToggleThinking,
                     )
                     Spacer(Modifier.weight(1f))
                     Box(
@@ -3458,6 +3594,48 @@ private fun ContextUsageButton(usage: ContextUsage?, onClick: () -> Unit) {
             style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
             fontWeight = FontWeight.SemiBold,
         )
+    }
+}
+
+@Composable
+private fun ThinkingModeButton(
+    controls: ThinkingControls,
+    selectedEffort: String?,
+    loading: Boolean,
+    onClick: () -> Unit,
+) {
+    val effectiveEffort = selectedEffort ?: controls.defaultValue
+    val off = effectiveEffort?.equals("false", true) == true ||
+        effectiveEffort?.equals("none", true) == true || effectiveEffort?.equals("off", true) == true
+    val supportsToggle = controls.supported && controls.options.any {
+        it.value.equals("false", true) || it.value.equals("none", true) || it.value.equals("off", true)
+    } && controls.options.any {
+        !it.value.equals("false", true) && !it.value.equals("none", true) && !it.value.equals("off", true)
+    }
+    val color = when {
+        !supportsToggle || loading -> MaterialTheme.colorScheme.onSurfaceVariant
+        !off -> MaterialTheme.colorScheme.primary
+        else -> MaterialTheme.colorScheme.onSurfaceVariant
+    }
+    Box(
+        modifier = Modifier
+            .size(36.dp)
+            .clip(CircleShape)
+            .border(1.dp, if (supportsToggle && !off) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline, CircleShape)
+            .background(if (supportsToggle && !off) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
+            .clickable(enabled = supportsToggle && !loading, onClick = onClick)
+            .semantics {
+                contentDescription = when {
+                    loading -> "Checking thinking mode support"
+                    !supportsToggle -> "Thinking mode toggle unavailable for this model"
+                    off -> "Thinking mode off. Turn on."
+                    else -> "Thinking mode on. Turn off."
+                }
+            },
+        contentAlignment = Alignment.Center,
+    ) {
+        if (loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = color)
+        else Icon(Icons.Default.Psychology, contentDescription = null, tint = color, modifier = Modifier.size(19.dp))
     }
 }
 

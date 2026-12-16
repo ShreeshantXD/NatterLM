@@ -34,6 +34,9 @@ class ReplyViewModel : ViewModel() {
     private var requestId = 0L
     private var requestJob: Job? = null
     private var notificationContext: Context? = null
+    private var appVisible = false
+    private var visibleChatId: String? = null
+    private var notificationShown = false
     // Keep the stream alive if the Activity is finished while the foreground service is active.
     private val replyScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -49,7 +52,6 @@ class ReplyViewModel : ViewModel() {
         requestJob?.cancel()
         val appContext = context.applicationContext
         notificationContext = appContext
-        runCatching { ReplyNotifications.start(appContext) }
         val id = ++requestId
         mutableReply.value = ReplyProgress(
             chatId = chatId,
@@ -57,6 +59,7 @@ class ReplyViewModel : ViewModel() {
             model = model,
             requestId = id,
         )
+        refreshNotification()
         requestJob = replyScope.launch {
             var receivedCharacters = 0
             var lastProgressNotification = 0
@@ -84,7 +87,7 @@ class ReplyViewModel : ViewModel() {
                     }
                     if (receivedCharacters - lastProgressNotification >= 500) {
                         lastProgressNotification = receivedCharacters
-                        runCatching { ReplyNotifications.progress(appContext, receivedCharacters) }
+                        if (notificationShown) runCatching { ReplyNotifications.progress(appContext, receivedCharacters) }
                     }
                 }
                 mutableReply.update { current ->
@@ -92,7 +95,7 @@ class ReplyViewModel : ViewModel() {
                         current.copy(status = MessageStatus.COMPLETE, active = false, contextUsage = usage)
                     } else current
                 }
-                if (mutableReply.value?.requestId == id) runCatching { ReplyNotifications.complete(appContext, succeeded = true) }
+                if (mutableReply.value?.requestId == id) finishNotification(succeeded = true)
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (exception: Exception) {
@@ -107,7 +110,7 @@ class ReplyViewModel : ViewModel() {
                         )
                     } else current
                 }
-                if (mutableReply.value?.requestId == id) runCatching { ReplyNotifications.complete(appContext, succeeded = false) }
+                if (mutableReply.value?.requestId == id) finishNotification(succeeded = false)
             }
         }
     }
@@ -120,6 +123,40 @@ class ReplyViewModel : ViewModel() {
         requestJob?.cancel()
         requestJob = null
         notificationContext?.let { appContext -> runCatching { ReplyNotifications.cancel(appContext) } }
+        notificationShown = false
+    }
+
+    fun setAppVisible(visible: Boolean) {
+        appVisible = visible
+        refreshNotification()
+    }
+
+    fun setVisibleChat(chatId: String?) {
+        visibleChatId = chatId
+        refreshNotification()
+    }
+
+    private fun shouldNotify(reply: ReplyProgress): Boolean = !appVisible || visibleChatId != reply.chatId
+
+    private fun refreshNotification() {
+        val current = mutableReply.value?.takeIf { it.active } ?: return
+        val appContext = notificationContext ?: return
+        val shouldShow = shouldNotify(current)
+        if (shouldShow && !notificationShown) {
+            runCatching { ReplyNotifications.start(appContext) }
+            notificationShown = true
+        } else if (!shouldShow && notificationShown) {
+            runCatching { ReplyNotifications.cancel(appContext) }
+            notificationShown = false
+        }
+    }
+
+    private fun finishNotification(succeeded: Boolean) {
+        val appContext = notificationContext ?: return
+        val finished = mutableReply.value ?: return
+        if (shouldNotify(finished)) runCatching { ReplyNotifications.complete(appContext, succeeded) }
+        else runCatching { ReplyNotifications.cancel(appContext) }
+        notificationShown = false
     }
 }
 
