@@ -3216,12 +3216,16 @@ private fun Composer(
                         }
                     },
                 )
-                Row(verticalAlignment = Alignment.CenterVertically) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp),
+                ) {
                     Box {
                         IconButton(
                             onClick = { attachmentsExpanded = true },
                             enabled = !importingAttachments,
-                            modifier = Modifier.size(42.dp),
+                            modifier = Modifier.size(40.dp),
                         ) {
                             if (importingAttachments) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Mint)
                             else Icon(
@@ -3260,12 +3264,14 @@ private fun Composer(
                     Surface(
                         modifier = Modifier
                             .weight(1f, fill = true)
+                            .height(40.dp)
                             .clip(CircleShape)
                             .clickable(onClick = onOpenModelPicker),
                         shape = CircleShape,
                         color = SoftPanel,
+                        border = BorderStroke(1.dp, Outline.copy(alpha = 0.55f)),
                     ) {
-                        Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 model.ifBlank { "Choose model" }.substringAfterLast("/"),
                                 modifier = Modifier.weight(1f),
@@ -3754,7 +3760,7 @@ private fun ThinkingModeButton(
     }
     Box(
         modifier = Modifier
-            .size(36.dp)
+            .size(40.dp)
             .clip(CircleShape)
             .border(1.dp, if (supportsToggle && !off) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline, CircleShape)
             .background(if (supportsToggle && !off) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent)
