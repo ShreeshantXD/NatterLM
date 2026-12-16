@@ -2,6 +2,10 @@
 
 An Android client for chatting with models that you run yourself. The first release connects to Ollama on a laptop over local Wi-Fi; later milestones add llama.cpp on-device inference and a hybrid mode.
 
+## Download
+
+[Download NatterLM v0.1.0-alpha.1 — LAN Chat Preview (APK)](https://github.com/ShreeshantXD/NatterLM/releases/download/v0.1.0-alpha.1/NatterLM-v0.1.0-alpha.1-debug.apk). This is an early, debug-signed preview build.
+
 ## Roadmap
 
 1. **Mobile client:** Connect to Ollama on a laptop over the local network and chat with its installed models.
