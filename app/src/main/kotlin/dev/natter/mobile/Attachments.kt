@@ -104,6 +104,7 @@ fun importTextAttachment(context: Context, uri: Uri, remainingCharacterBudget: I
     val knownTextExtension = extension in setOf(
         "txt", "md", "markdown", "csv", "json", "xml", "yaml", "yml", "log", "kt", "kts", "java", "py",
         "js", "ts", "html", "css", "c", "h", "cpp", "hpp", "rs", "go", "sh", "sql", "toml", "properties",
+        "ini", "conf", "env", "rst", "tex", "diff", "patch", "graphql", "proto", "ipynb", "gradle",
     )
     val isTextMime = mimeType.startsWith("text/") || mimeType in setOf(
         "application/json", "application/xml", "application/yaml", "application/x-yaml", "application/javascript",
@@ -131,7 +132,13 @@ fun importTextAttachment(context: Context, uri: Uri, remainingCharacterBudget: I
     val text = output.toString(Charsets.UTF_8.name())
         .replace("\u0000", "")
         .take(minOf(MAX_TEXT_CHARACTERS, remainingCharacterBudget))
-    val finalText = if (truncated || text.length >= minOf(MAX_TEXT_CHARACTERS, remainingCharacterBudget)) "$text\n… (file shortened to fit the attachment limit)" else text
+    val limit = minOf(MAX_TEXT_CHARACTERS, remainingCharacterBudget)
+    val shortenedNote = "\n… (file shortened to fit the attachment limit)"
+    val finalText = if (truncated || text.length >= limit) {
+        if (limit > shortenedNote.length) text.take(limit - shortenedNote.length) + shortenedNote else text
+    } else {
+        text
+    }
     if (finalText.isBlank()) throw IOException("This file does not contain readable text.")
     return ChatAttachment(name = name, mimeType = mimeType.ifBlank { "text/plain" }, textContent = finalText)
 }

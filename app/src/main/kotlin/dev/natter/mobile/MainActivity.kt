@@ -451,28 +451,46 @@ private fun NatterScreen(
         }
     }
     val textFilePicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.OpenDocument(),
-    ) { uri ->
-        if (uri != null) {
+        contract = ActivityResultContracts.OpenMultipleDocuments(),
+    ) { uris ->
+        if (uris.isNotEmpty()) {
             scope.launch {
-                val remainingTextBudget = (80_000 - pendingAttachments.sumOf { it.textContent?.length ?: 0 }).coerceAtLeast(0)
+                val availableSlots = (MAX_CHAT_ATTACHMENTS - pendingAttachments.size).coerceAtLeast(0)
+                var remainingTextBudget = (80_000 - pendingAttachments.sumOf { it.textContent?.length ?: 0 }).coerceAtLeast(0)
+                if (availableSlots == 0) {
+                    android.widget.Toast.makeText(context, "Remove an attachment before adding more files", android.widget.Toast.LENGTH_LONG).show()
+                    return@launch
+                }
                 if (remainingTextBudget == 0) {
                     android.widget.Toast.makeText(context, "Text attachments are limited to 80,000 characters per message", android.widget.Toast.LENGTH_LONG).show()
                     return@launch
                 }
                 importingAttachments = true
-                runCatching { withContext(Dispatchers.IO) { importTextAttachment(context, uri, remainingTextBudget) } }
-                    .onSuccess { attachment ->
-                        if (pendingAttachments.size < MAX_CHAT_ATTACHMENTS) pendingAttachments = pendingAttachments + attachment
-                        else {
-                            discardLocalAttachment(context, attachment)
-                            android.widget.Toast.makeText(context, "A message can include up to $MAX_CHAT_ATTACHMENTS attachments", android.widget.Toast.LENGTH_SHORT).show()
-                        }
+                var importedCount = 0
+                try {
+                    for (uri in uris.take(availableSlots)) {
+                        if (remainingTextBudget <= 0) break
+                        runCatching { withContext(Dispatchers.IO) { importTextAttachment(context, uri, remainingTextBudget) } }
+                            .onSuccess { attachment ->
+                                pendingAttachments = pendingAttachments + attachment
+                                remainingTextBudget = (remainingTextBudget - (attachment.textContent?.length ?: 0)).coerceAtLeast(0)
+                                importedCount++
+                            }
+                            .onFailure { exception ->
+                                android.widget.Toast.makeText(context, exception.message ?: "Could not read this text file", android.widget.Toast.LENGTH_LONG).show()
+                            }
                     }
-                    .onFailure { exception ->
-                        android.widget.Toast.makeText(context, exception.message ?: "Could not read this text file", android.widget.Toast.LENGTH_LONG).show()
+                    val reason = if (uris.size > importedCount) when {
+                        uris.size > availableSlots -> "A message can include up to $MAX_CHAT_ATTACHMENTS attachments"
+                        remainingTextBudget == 0 -> "Text attachments are limited to 80,000 characters per message"
+                        else -> null
+                    } else {
+                        null
                     }
-                importingAttachments = false
+                    if (reason != null) android.widget.Toast.makeText(context, reason, android.widget.Toast.LENGTH_SHORT).show()
+                } finally {
+                    importingAttachments = false
+                }
             }
         }
     }
@@ -2716,7 +2734,7 @@ private fun Composer(
                                 enabled = attachmentSlotsAvailable > 0,
                             ) { attachmentsExpanded = false; onAddPhotos() }
                             NatterMenuItem(
-                                "Text file",
+                                "Text, code or data files",
                                 Icons.AutoMirrored.Filled.InsertDriveFile,
                                 enabled = canAddTextFile,
                             ) { attachmentsExpanded = false; onAddTextFile() }
