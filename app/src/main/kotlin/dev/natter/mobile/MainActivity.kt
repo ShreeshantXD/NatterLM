@@ -22,9 +22,11 @@ import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
@@ -138,14 +140,10 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.geometry.CornerRadius
-import androidx.compose.ui.geometry.Size
-import androidx.compose.ui.graphics.drawscope.Stroke
-import androidx.compose.ui.graphics.drawscope.rotate
+import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
@@ -430,6 +428,7 @@ private fun NatterScreen(
     var activeProviderId by rememberSaveable { mutableStateOf(preferences.getString("active_provider_id", "") ?: "") }
     val activeProviderName = apiProviders.firstOrNull { it.id == activeProviderId }?.name ?: "Ollama"
     val compactUi = uiPreferences.spacing == "Compact"
+    val activeReplyForVisibleChat = retainedReply?.takeIf { it.active && it.chatId == conversationId }
 
     val cameraCaptureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture(),
@@ -1422,7 +1421,8 @@ private fun NatterScreen(
                                 item(key = "chat-bottom-anchor") { Spacer(Modifier.height(1.dp)) }
                             }
                             JumpToLatestButton(
-                                visible = jumpButtonVisible && !followLatest,
+                                visible = !followLatest && listState.canScrollForward && (jumpButtonVisible || activeReplyForVisibleChat != null),
+                                assistantWorking = activeReplyForVisibleChat != null,
                                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
                                 onClick = ::jumpToLatest,
                             )
@@ -1711,56 +1711,28 @@ private fun NatterMenuDivider() {
 }
 
 @Composable
-private fun ThinkingStatusIndicator(status: MessageStatus) {
-    val active = status == MessageStatus.WAITING || status == MessageStatus.STREAMING
+private fun ThinkingStatusIndicator(status: MessageStatus, thinking: Boolean) {
+    val active = thinking
     val primary = MaterialTheme.colorScheme.primary
     val transition = rememberInfiniteTransition(label = "thinking live dot")
     val pulse by transition.animateFloat(
-        initialValue = 0f,
+        initialValue = 0.15f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(animation = tween(1_350, easing = LinearEasing)),
+        animationSpec = infiniteRepeatable(
+            animation = tween(760, easing = FastOutSlowInEasing),
+            repeatMode = RepeatMode.Reverse,
+        ),
         label = "thinking dot pulse",
     )
     if (active) {
         Canvas(Modifier.size(16.dp)) {
-            val baseRadius = 3.dp.toPx()
-            drawCircle(primary.copy(alpha = (1f - pulse) * 0.42f), radius = baseRadius + pulse * 4.dp.toPx())
-            drawCircle(primary, radius = baseRadius)
+            val radius = 2.2.dp.toPx() + pulse * 1.3.dp.toPx()
+            drawCircle(primary.copy(alpha = 0.7f + pulse * 0.3f), radius = radius)
         }
     } else if (status == MessageStatus.COMPLETE) {
         Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
     } else {
         Box(Modifier.size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)))
-    }
-}
-
-@Composable
-private fun ThinkingProgressLine() {
-    val primary = MaterialTheme.colorScheme.primary
-    val track = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
-    val transition = rememberInfiniteTransition(label = "thinking progress line")
-    val progress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(animation = tween(1_500, easing = LinearEasing)),
-        label = "thinking line sweep",
-    )
-    Canvas(Modifier.fillMaxWidth().padding(top = 2.dp).height(2.dp)) {
-        val corner = CornerRadius(size.height / 2f)
-        drawRoundRect(track, cornerRadius = corner)
-        val segmentWidth = size.width * 0.28f
-        val startX = progress * (size.width + segmentWidth) - segmentWidth
-        val sweep = Brush.linearGradient(
-            colors = listOf(Color.Transparent, primary.copy(alpha = 0.25f), primary, Color.Transparent),
-            start = Offset(startX, 0f),
-            end = Offset(startX + segmentWidth, size.height),
-        )
-        drawRoundRect(
-            sweep,
-            topLeft = Offset(startX, 0f),
-            size = Size(segmentWidth, size.height),
-            cornerRadius = corner,
-        )
     }
 }
 
@@ -1866,7 +1838,12 @@ private fun FloatingChatControls(
 }
 
 @Composable
-private fun JumpToLatestButton(visible: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+private fun JumpToLatestButton(
+    visible: Boolean,
+    assistantWorking: Boolean,
+    modifier: Modifier = Modifier,
+    onClick: () -> Unit,
+) {
     val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
     val Outline = MaterialTheme.colorScheme.outline
     val Mint = MaterialTheme.colorScheme.primary
@@ -1879,16 +1856,60 @@ private fun JumpToLatestButton(visible: Boolean, modifier: Modifier = Modifier, 
             tonalElevation = 4.dp,
         ) {
             Box(
-                modifier = Modifier.fillMaxSize().clip(CircleShape).clickable(onClick = onClick),
+                modifier = Modifier.fillMaxSize().clip(CircleShape).clickable(onClick = onClick)
+                    .semantics { contentDescription = if (assistantWorking) "Assistant is replying. Jump to latest" else "Jump to latest" },
                 contentAlignment = Alignment.Center,
             ) {
-                Icon(
-                    Icons.Default.ExpandMore,
-                    contentDescription = "Jump to latest",
-                    tint = Mint,
-                    modifier = Modifier.size(25.dp),
-                )
+                if (assistantWorking) {
+                    AssistantTypingDots(color = Mint, dotDiameter = 4.2.dp, modifier = Modifier.size(width = 28.dp, height = 18.dp))
+                } else {
+                    Icon(
+                        Icons.Default.ExpandMore,
+                        contentDescription = null,
+                        tint = Mint,
+                        modifier = Modifier.size(25.dp),
+                    )
+                }
             }
+        }
+    }
+}
+
+@Composable
+private fun AssistantTypingDots(
+    color: Color = MaterialTheme.colorScheme.primary,
+    dotDiameter: androidx.compose.ui.unit.Dp = 4.dp,
+    modifier: Modifier = Modifier.size(width = 25.dp, height = 16.dp),
+) {
+    val transition = rememberInfiniteTransition(label = "assistant typing dots")
+    val first by transition.animateFloat(
+        initialValue = 0.15f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
+        label = "first typing dot",
+    )
+    val second by transition.animateFloat(
+        initialValue = 0.15f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(520, delayMillis = 120, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
+        label = "second typing dot",
+    )
+    val third by transition.animateFloat(
+        initialValue = 0.15f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(tween(520, delayMillis = 240, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
+        label = "third typing dot",
+    )
+    Canvas(modifier) {
+        val centerX = size.width / 2f
+        val spacing = 6.5.dp.toPx()
+        val baseRadius = dotDiameter.toPx() / 2f
+        listOf(first, second, third).forEachIndexed { index, progress ->
+            drawCircle(
+                color = color.copy(alpha = 0.58f + 0.42f * progress),
+                radius = baseRadius * (0.72f + 0.28f * progress),
+                center = Offset(centerX + (index - 1) * spacing, size.height / 2f),
+            )
         }
     }
 }
@@ -2027,10 +2048,13 @@ private fun MessageBubble(
         animationSpec = infiniteRepeatable(animation = tween(2_000, easing = LinearEasing)),
         label = "thinking shimmer progress",
     )
+    var thinkingLabelWidth by remember(message.id) { mutableStateOf(120f) }
     var thinkingStartedAt by remember(message.id) { mutableStateOf<Long?>(null) }
     var thinkingElapsedSeconds by remember(message.id) { mutableStateOf(0L) }
-    val thinkingInProgress = message.status == MessageStatus.WAITING || message.status == MessageStatus.STREAMING
-    LaunchedEffect(message.status) {
+    val thinkingInProgress =
+        (message.status == MessageStatus.WAITING || message.status == MessageStatus.STREAMING) &&
+            message.content.isBlank() && !message.thinkingContent.isNullOrBlank()
+    LaunchedEffect(message.status, thinkingInProgress) {
         if (thinkingInProgress) {
             if (thinkingStartedAt == null) thinkingStartedAt = System.currentTimeMillis()
             val startedAt = thinkingStartedAt ?: System.currentTimeMillis()
@@ -2056,6 +2080,25 @@ private fun MessageBubble(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
+                if ((message.status == MessageStatus.WAITING || message.status == MessageStatus.STREAMING) &&
+                    message.content.isBlank() && message.thinkingContent.isNullOrBlank()
+                ) {
+                    val shimmerStart = shimmerProgress * 240f - 120f
+                    val shimmerHighlight = lerp(Muted, MaterialTheme.colorScheme.onSurface, 0.5f)
+                    val waitingBrush = Brush.linearGradient(
+                        colorStops = arrayOf(0f to Muted, 0.43f to Muted, 0.5f to shimmerHighlight, 0.57f to Muted, 1f to Muted),
+                        start = Offset(shimmerStart, 0f),
+                        end = Offset(shimmerStart + 84f, 0f),
+                    )
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(start = 2.dp, bottom = 5.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ThinkingStatusIndicator(message.status, thinking = true)
+                        Spacer(Modifier.width(8.dp))
+                        Text("Thinking...", color = Color.Unspecified, style = MaterialTheme.typography.labelLarge.copy(brush = waitingBrush), fontWeight = FontWeight.Medium)
+                    }
+                }
             }
             Surface(
                 color = if (isUser) SoftPanel else Color.Transparent,
@@ -2087,28 +2130,33 @@ private fun MessageBubble(
                                     modifier = Modifier.fillMaxWidth().clickable(enabled = !thinkingInProgress) { thinkingExpanded = !thinkingExpanded }.padding(horizontal = 2.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    ThinkingStatusIndicator(message.status)
+                                    ThinkingStatusIndicator(message.status, thinkingInProgress)
                                     Spacer(Modifier.width(8.dp))
-                                    val shimmerStart = shimmerProgress * 240f - 170f
+                                    val shimmerSpread = (thinkingLabelWidth * 0.35f).coerceAtLeast(34f)
+                                    val shimmerStart = shimmerProgress * (thinkingLabelWidth + shimmerSpread * 2f) - shimmerSpread
+                                    val shimmerHighlight = lerp(Muted, MaterialTheme.colorScheme.onSurface, 0.5f)
                                     val shimmerBrush = Brush.linearGradient(
                                         colorStops = arrayOf(
-                                            0f to Muted.copy(alpha = 0.55f),
-                                            0.38f to Muted.copy(alpha = 0.8f),
-                                            0.48f to MaterialTheme.colorScheme.onSurface,
-                                            0.54f to MaterialTheme.colorScheme.primary,
-                                            0.64f to Muted.copy(alpha = 0.8f),
-                                            1f to Muted.copy(alpha = 0.55f),
+                                            0f to Muted,
+                                            0.43f to Muted,
+                                            0.5f to shimmerHighlight,
+                                            0.57f to Muted,
+                                            1f to Muted,
                                         ),
                                         start = Offset(shimmerStart, 0f),
-                                        end = Offset(shimmerStart + 130f, 0f),
+                                        end = Offset(shimmerStart + shimmerSpread, 0f),
                                     )
                                     Text(
                                         when {
-                                            thinkingInProgress -> "Thinking"
+                                            thinkingInProgress -> "Thinking..."
                                             thinkingElapsedSeconds > 0 -> "Worked for ${thinkingElapsedSeconds}s"
-                                            else -> "Thinking"
+                                            else -> "Thinking..."
                                         },
                                         modifier = Modifier.weight(1f),
+                                        onTextLayout = { layout ->
+                                            val measuredWidth = layout.size.width.toFloat()
+                                            if (measuredWidth > 0f && measuredWidth != thinkingLabelWidth) thinkingLabelWidth = measuredWidth
+                                        },
                                         color = if (thinkingInProgress) Color.Unspecified else Muted,
                                         style = MaterialTheme.typography.labelLarge.copy(brush = if (thinkingInProgress) shimmerBrush else null),
                                         fontWeight = FontWeight.Medium,
@@ -2136,7 +2184,6 @@ private fun MessageBubble(
                                         )
                                     }
                                 }
-                                if (thinkingInProgress) ThinkingProgressLine()
                             }
                         }
                     }
@@ -2146,14 +2193,7 @@ private fun MessageBubble(
                         }
                     }
                     when (message.status) {
-                        MessageStatus.WAITING -> ReplyStatus("Waiting for model…")
-                        MessageStatus.STREAMING -> ReplyStatus(
-                            when {
-                                message.content.isNotBlank() -> "Generating"
-                                !message.thinkingContent.isNullOrBlank() -> "Thinking…"
-                                else -> "Waiting for model…"
-                            },
-                        )
+                        MessageStatus.WAITING, MessageStatus.STREAMING -> Unit
                         MessageStatus.STOPPED -> Text("Stopped · partial reply kept.", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp))
                         MessageStatus.FAILED -> Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                             Text(message.error ?: "Reply failed. Your prompt is still here.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -2326,16 +2366,6 @@ private fun ImagePreviewDialog(attachment: ChatAttachment, onDismiss: () -> Unit
                 Icon(Icons.Default.Close, contentDescription = "Close image preview", tint = Color.White, modifier = Modifier.size(22.dp))
             }
         }
-    }
-}
-
-@Composable
-private fun ReplyStatus(label: String) {
-    val Mint = MaterialTheme.colorScheme.primary
-    val Muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Row(Modifier.padding(top = 4.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-        CircularProgressIndicator(Modifier.size(13.dp), color = Mint, strokeWidth = 2.dp)
-        Text(label, color = Muted, style = MaterialTheme.typography.labelSmall)
     }
 }
 
@@ -3093,13 +3123,6 @@ private fun Composer(
     val Mint = MaterialTheme.colorScheme.primary
     val Muted = MaterialTheme.colorScheme.onSurfaceVariant
     val composerShape = natterShape(28.dp)
-    val borderTransition = rememberInfiniteTransition(label = "composer border")
-    val generationBorderRotation by borderTransition.animateFloat(
-        initialValue = 0f,
-        targetValue = 360f,
-        animationSpec = infiniteRepeatable(animation = tween(4_000, easing = LinearEasing)),
-        label = "generation border rotation",
-    )
     var attachmentsExpanded by remember { mutableStateOf(false) }
     val attachmentSlotsAvailable = (MAX_CHAT_ATTACHMENTS - attachments.size).coerceAtLeast(0)
     val canAddTextFile = attachmentSlotsAvailable > 0 && attachments.sumOf { it.textContent?.length ?: 0 } < 80_000
@@ -3108,7 +3131,7 @@ private fun Composer(
         val canSend = !generating && !compacting && !importingAttachments && connected && modelAvailable && hasDraft
         val actionColor by animateColorAsState(
             targetValue = when {
-                generating -> Color(0xFFF29B91)
+                generating -> Mint
                 canSend -> Mint
                 else -> SoftPanel
             },
@@ -3129,44 +3152,7 @@ private fun Composer(
             modifier = Modifier
                 .fillMaxWidth()
                 .padding(horizontal = 12.dp, vertical = if (compact) 6.dp else 10.dp)
-                .animateContentSize(animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 520f))
-                .drawWithCache {
-                    val sweep = Brush.sweepGradient(
-                        colorStops = arrayOf(
-                            0f to Color.Transparent,
-                            0.055f to Mint.copy(alpha = 0.48f),
-                            0.083f to Mint,
-                            0.139f to Mint.copy(alpha = 0.42f),
-                            0.25f to Color.Transparent,
-                            1f to Color.Transparent,
-                        ),
-                        center = Offset(size.width / 2f, size.height / 2f),
-                    )
-                    onDrawWithContent {
-                        drawContent()
-                        if (generating) {
-                            rotate(generationBorderRotation, pivot = Offset(size.width / 2f, size.height / 2f)) {
-                                val inset = 1.5.dp.toPx()
-                                val borderSize = Size(size.width - inset * 2f, size.height - inset * 2f)
-                                val borderCorner = CornerRadius(14.5.dp.toPx())
-                                drawRoundRect(
-                                    sweep,
-                                    topLeft = Offset(inset, inset),
-                                    size = borderSize,
-                                    cornerRadius = borderCorner,
-                                    style = Stroke(width = 4.dp.toPx()),
-                                )
-                                drawRoundRect(
-                                    sweep,
-                                    topLeft = Offset(inset, inset),
-                                    size = borderSize,
-                                    cornerRadius = borderCorner,
-                                    style = Stroke(width = 1.6.dp.toPx()),
-                                )
-                            }
-                        }
-                    }
-                },
+                .animateContentSize(animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 520f)),
             shape = composerShape,
             color = Panel,
             border = BorderStroke(1.dp, Outline),
@@ -3387,34 +3373,10 @@ private fun ModelPickerSheet(
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Choose a model", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text("Select a source, then choose its model", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text("Choose a model, or switch source below", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
                 }
                 IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close model picker") }
             }
-            Text("SOURCES", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 12.dp, bottom = 6.dp))
-            ProviderChoiceRow(
-                name = "Ollama on laptop",
-                details = "Local network · no internet needed",
-                selected = activeProviderId.isBlank(),
-                enabled = providersEnabled,
-                onClick = { onSelectProvider("") },
-            )
-            apiProviders.forEach { provider ->
-                ProviderChoiceRow(
-                    name = provider.name,
-                    details = provider.endpoint,
-                    selected = provider.id == activeProviderId,
-                    enabled = providersEnabled,
-                    onClick = { onSelectProvider(provider.id) },
-                    onDelete = { pendingDeletion = provider },
-                )
-            }
-            TextButton(onClick = onAddProvider, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(7.dp))
-                Text("Add API provider")
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), modifier = Modifier.padding(vertical = 7.dp))
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("MODELS", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
@@ -3503,7 +3465,7 @@ private fun ModelPickerSheet(
             HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), modifier = Modifier.padding(top = 10.dp, bottom = 7.dp))
             if (models.isEmpty()) {
                 Text(
-                    if (activeProviderId.isBlank()) "Connect to Ollama, or add an API provider above to load its models."
+                    if (activeProviderId.isBlank()) "Connect to Ollama, or add an API provider below to load its models."
                     else "Choose this provider to fetch its model list.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
@@ -3553,6 +3515,30 @@ private fun ModelPickerSheet(
                         }
                     }
                 }
+            }
+            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), modifier = Modifier.padding(top = 12.dp, bottom = 8.dp))
+            Text("SOURCES", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 6.dp))
+            ProviderChoiceRow(
+                name = "Ollama on laptop",
+                details = "Local network · no internet needed",
+                selected = activeProviderId.isBlank(),
+                enabled = providersEnabled,
+                onClick = { onSelectProvider("") },
+            )
+            apiProviders.forEach { provider ->
+                ProviderChoiceRow(
+                    name = provider.name,
+                    details = provider.endpoint,
+                    selected = provider.id == activeProviderId,
+                    enabled = providersEnabled,
+                    onClick = { onSelectProvider(provider.id) },
+                    onDelete = { pendingDeletion = provider },
+                )
+            }
+            TextButton(onClick = onAddProvider, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(7.dp))
+                Text("Add API provider")
             }
         }
     }

@@ -187,7 +187,7 @@ class ReplyViewModel : ViewModel() {
     }
 }
 
-/** Buffers provider chunks until a word boundary, then releases them at a steady cadence. */
+/** Native equivalent of AI SDK smoothStream: buffer at word boundaries and pace visible output. */
 private class SmoothStream(
     private val onChunk: (String) -> Unit,
     private val shouldDelay: () -> Boolean,
@@ -201,7 +201,7 @@ private class SmoothStream(
         while (true) {
             val chunk = takeNextChunk() ?: break
             onChunk(chunk)
-            if (buffer.isNotEmpty() && shouldDelay()) delay(delayInMs)
+            if (shouldDelay()) delay(delayInMs)
         }
     }
 
