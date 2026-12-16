@@ -547,10 +547,10 @@ private fun NatterScreen(
         val token = ++autoScrollJobToken
         autoScrollJob = scope.launch {
             try {
-                delay(110)
+                delay(240)
                 while (followLatest && listState.canScrollForward) {
                     listState.animateScrollToItem(messages.size)
-                    if (followLatest && listState.canScrollForward) delay(110)
+                    if (followLatest && listState.canScrollForward) delay(240)
                 }
             } finally {
                 if (autoScrollJobToken == token) autoScrollJob = null
