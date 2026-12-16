@@ -59,6 +59,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
@@ -1933,6 +1934,25 @@ private fun MessageBubble(
     val isUser = message.role == "user"
     var errorDetailsExpanded by remember(message.id) { mutableStateOf(false) }
     var thinkingExpanded by remember(message.id) { mutableStateOf(false) }
+    val thinkingScrollState = rememberScrollState()
+    var thinkingStartedAt by remember(message.id) { mutableStateOf<Long?>(null) }
+    var thinkingElapsedSeconds by remember(message.id) { mutableStateOf(0L) }
+    val thinkingInProgress = message.status == MessageStatus.WAITING || message.status == MessageStatus.STREAMING
+    LaunchedEffect(message.status) {
+        if (thinkingInProgress) {
+            if (thinkingStartedAt == null) thinkingStartedAt = System.currentTimeMillis()
+            val startedAt = thinkingStartedAt ?: System.currentTimeMillis()
+            while (true) {
+                thinkingElapsedSeconds = ((System.currentTimeMillis() - startedAt) / 1_000L).coerceAtLeast(0L)
+                delay(1_000)
+            }
+        } else {
+            thinkingStartedAt?.let { startedAt ->
+                thinkingElapsedSeconds = ((System.currentTimeMillis() - startedAt) / 1_000L).coerceAtLeast(0L)
+            }
+            thinkingExpanded = false
+        }
+    }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
         Column(Modifier.fillMaxWidth(if (isUser) 0.96f else 1f)) {
             if (!isUser) {
@@ -1962,6 +1982,9 @@ private fun MessageBubble(
                         )
                     }
                     message.thinkingContent?.takeIf(String::isNotBlank)?.let { thinking ->
+                        LaunchedEffect(thinking, thinkingInProgress) {
+                            if (thinkingInProgress) thinkingScrollState.animateScrollTo(thinkingScrollState.maxValue)
+                        }
                         Surface(
                             modifier = Modifier.fillMaxWidth().padding(bottom = if (message.content.isNotBlank()) 10.dp else 0.dp),
                             shape = natterShape(12.dp),
@@ -1970,28 +1993,36 @@ private fun MessageBubble(
                         ) {
                             Column {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().clickable { thinkingExpanded = !thinkingExpanded }.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    modifier = Modifier.fillMaxWidth().clickable(enabled = !thinkingInProgress) { thinkingExpanded = !thinkingExpanded }.padding(horizontal = 12.dp, vertical = 9.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
                                     Text(
-                                        if (generating && message.content.isBlank()) "Thinking…" else "Thinking",
+                                        when {
+                                            thinkingInProgress -> "Thinking · ${thinkingElapsedSeconds}s"
+                                            thinkingElapsedSeconds > 0 -> "Worked for ${thinkingElapsedSeconds}s"
+                                            else -> "Thinking"
+                                        },
                                         modifier = Modifier.weight(1f),
                                         color = Muted,
                                         style = MaterialTheme.typography.labelLarge,
                                         fontWeight = FontWeight.Medium,
                                     )
                                     Icon(
-                                        if (thinkingExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                        if (!thinkingInProgress && thinkingExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
                                         contentDescription = if (thinkingExpanded) "Collapse thinking details" else "Expand thinking details",
                                         tint = Muted,
                                         modifier = Modifier.size(18.dp),
                                     )
                                 }
-                                AnimatedVisibility(visible = thinkingExpanded, enter = fadeIn(tween(140)), exit = fadeOut(tween(120))) {
+                                AnimatedVisibility(visible = thinkingInProgress || thinkingExpanded, enter = fadeIn(tween(140)), exit = fadeOut(tween(120))) {
                                     SelectionContainer {
                                         Text(
                                             thinking,
-                                            modifier = Modifier.fillMaxWidth().heightIn(max = 220.dp).verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                                            modifier = Modifier
+                                                .fillMaxWidth()
+                                                .heightIn(max = if (thinkingInProgress) 84.dp else 220.dp)
+                                                .verticalScroll(thinkingScrollState)
+                                                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             style = MaterialTheme.typography.bodySmall,
                                         )
