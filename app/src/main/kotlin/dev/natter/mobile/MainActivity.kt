@@ -28,6 +28,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -77,7 +78,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Lightbulb
-import androidx.compose.material.icons.filled.AutoAwesome
+import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
@@ -176,6 +177,7 @@ private val Warning = Color(0xFFF2CB7E)
 private val XBlue = Color(0xFF1D9BF0)
 private const val AUTO_COMPACTION_THRESHOLD = 0.80f
 private const val MAX_CHAT_ATTACHMENTS = 4
+private fun ollamaContextWindowPreferenceKey(model: String) = "ollama_context_window_${model.ifBlank { "default" }}"
 
 private data class NatterUiPreferences(
     val theme: String = "Default",
@@ -383,6 +385,8 @@ private fun NatterScreen(
     var autoScrollJobToken by remember { mutableStateOf(0) }
 
     var endpoint by rememberSaveable { mutableStateOf(preferences.getString("endpoint", "") ?: "") }
+    var selectedModel by rememberSaveable { mutableStateOf(preferences.getString("model", "") ?: "") }
+    var ollamaContextWindow by rememberSaveable { mutableStateOf(preferences.getInt(ollamaContextWindowPreferenceKey(selectedModel), 0)) }
     var conversations by remember { mutableStateOf(emptyList<LocalConversation>()) }
     var conversationId by rememberSaveable { mutableStateOf<String?>(null) }
     var conversationTitle by rememberSaveable { mutableStateOf("") }
@@ -400,12 +404,11 @@ private fun NatterScreen(
     var useMemories by remember { mutableStateOf(preferences.getBoolean("use_memories", true)) }
     var incognitoChat by remember { mutableStateOf(false) }
     var models by remember { mutableStateOf(emptyList<String>()) }
-    var selectedModel by rememberSaveable { mutableStateOf("") }
     var thinkingEffort by rememberSaveable { mutableStateOf<String?>(null) }
     var thinkingControls by remember { mutableStateOf(ThinkingControls()) }
     var thinkingControlsLoading by remember { mutableStateOf(false) }
     var connected by rememberSaveable { mutableStateOf(false) }
-    var backend by remember { mutableStateOf<InferenceBackend?>(if (connected) OllamaBackend(endpoint) else null) }
+    var backend by remember { mutableStateOf<InferenceBackend?>(if (connected) OllamaBackend(endpoint, ollamaContextWindow.takeIf { it > 0 }) else null) }
     var connecting by remember { mutableStateOf(false) }
     var discovering by remember { mutableStateOf(false) }
     var discoveredServers by remember { mutableStateOf(emptyList<DiscoveredOllama>()) }
@@ -580,7 +583,18 @@ private fun NatterScreen(
         preferences.edit().apply { if (value == null) remove(key) else putString(key, value) }.apply()
     }
 
+    fun setOllamaContextWindow(value: Int) {
+        ollamaContextWindow = value
+        preferences.edit().putInt(ollamaContextWindowPreferenceKey(selectedModel), value).apply()
+        if (connected && activeProviderId.isBlank()) {
+            backend = OllamaBackend(endpoint, value.takeIf { it > 0 })
+        }
+    }
+
     LaunchedEffect(activeProviderId, selectedModel) {
+        if (activeProviderId.isBlank()) {
+            ollamaContextWindow = preferences.getInt(ollamaContextWindowPreferenceKey(selectedModel), 0)
+        }
         val key = "thinking_${activeProviderId.ifBlank { "ollama" }}_$selectedModel"
         thinkingEffort = if (selectedModel.isBlank()) null else preferences.getString(key, null)
     }
@@ -985,7 +999,7 @@ private fun NatterScreen(
             var discoveredEndpoint: String? = null
             try {
                 val connection: InferenceBackend = if (profile == null) {
-                    OllamaBackend(endpoint)
+                    OllamaBackend(endpoint, ollamaContextWindow.takeIf { it > 0 })
                 } else {
                     OpenAiCompatibleBackend(
                         profile.endpoint,
@@ -1094,7 +1108,7 @@ private fun NatterScreen(
     LaunchedEffect(connected, endpoint, activeProviderId) {
         if (!connected || models.isNotEmpty()) return@LaunchedEffect
         val profile = apiProviders.firstOrNull { it.id == activeProviderId }
-        val connection = backend ?: if (profile == null) OllamaBackend(endpoint) else OpenAiCompatibleBackend(
+        val connection = backend ?: if (profile == null) OllamaBackend(endpoint, ollamaContextWindow.takeIf { it > 0 }) else OpenAiCompatibleBackend(
             profile.endpoint,
             apiProviderStore.apiKey(profile.id).orEmpty(),
             profile.supportsReasoningEffort,
@@ -1415,15 +1429,7 @@ private fun NatterScreen(
                         }
                     }
                     Composer(
-                        contextUsage = contextUsage.takeIf { activeProviderId.isBlank() },
-                        compactedMessageCount = compactedThroughMessageId?.let { id -> messages.indexOfFirst { it.id == id }.plus(1).coerceAtLeast(0) } ?: 0,
-                        contextDetailsVisible = contextDetailsVisible,
-                        onContextDetailsVisibleChange = { contextDetailsVisible = it },
                         compacting = compacting,
-                        compactionError = compactionError,
-                        canCompactContext = activeProviderId.isBlank() && connected && !generating && !compacting && canCompactNow(),
-                        contextTrackingSupported = activeProviderId.isBlank(),
-                        onCompactContext = ::compactNow,
                         value = messageText,
                         attachments = pendingAttachments,
                         importingAttachments = importingAttachments,
@@ -1440,6 +1446,7 @@ private fun NatterScreen(
                         onSelectModel = {
                             stopGeneration()
                             selectedModel = it
+                            ollamaContextWindow = preferences.getInt(ollamaContextWindowPreferenceKey(it), 0)
                             preferences.edit().putString("model", it).putString("model_${activeProviderId.ifBlank { "ollama" }}", it).apply()
                             contextUsage = null
                             showModelPicker = false
@@ -1513,7 +1520,9 @@ private fun NatterScreen(
                 chatTitle = conversationTitle,
                 canDeleteChat = conversationId != null && !incognitoChat,
                 incognito = incognitoChat,
+                contextUsage = contextUsage.takeIf { activeProviderId.isBlank() },
                 onOpenChats = { scope.launch { drawerState.open() } },
+                onShowModelSettings = { contextDetailsVisible = true },
                 onIncognito = { startNewChat(incognito = !incognitoChat) },
                 actionsExpanded = chatActionMenu,
                 onActionsExpandedChange = { chatActionMenu = it },
@@ -1522,6 +1531,21 @@ private fun NatterScreen(
                 onShowAppearance = { chatActionMenu = false; showAppearance = true },
                 onShowConnection = { chatActionMenu = false; showSettings = true },
                 onDeleteChat = { conversationId?.let(::deleteChat) },
+            )
+        }
+        if (contextDetailsVisible) {
+            ModelSettingsSheet(
+                model = selectedModel,
+                usage = contextUsage.takeIf { activeProviderId.isBlank() },
+                contextWindow = ollamaContextWindow,
+                onContextWindowChange = ::setOllamaContextWindow,
+                compactedMessageCount = compactedThroughMessageId?.let { id -> messages.indexOfFirst { it.id == id }.plus(1).coerceAtLeast(0) } ?: 0,
+                compacting = compacting,
+                compactionError = compactionError,
+                canCompact = activeProviderId.isBlank() && connected && !generating && !compacting && canCompactNow(),
+                contextTrackingSupported = activeProviderId.isBlank(),
+                onCompact = ::compactNow,
+                onDismiss = { contextDetailsVisible = false },
             )
         }
         if (showAppearance) {
@@ -1687,12 +1711,68 @@ private fun NatterMenuDivider() {
 }
 
 @Composable
+private fun ThinkingStatusIndicator(status: MessageStatus) {
+    val active = status == MessageStatus.WAITING || status == MessageStatus.STREAMING
+    val primary = MaterialTheme.colorScheme.primary
+    val transition = rememberInfiniteTransition(label = "thinking live dot")
+    val pulse by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(1_350, easing = LinearEasing)),
+        label = "thinking dot pulse",
+    )
+    if (active) {
+        Canvas(Modifier.size(16.dp)) {
+            val baseRadius = 3.dp.toPx()
+            drawCircle(primary.copy(alpha = (1f - pulse) * 0.42f), radius = baseRadius + pulse * 4.dp.toPx())
+            drawCircle(primary, radius = baseRadius)
+        }
+    } else if (status == MessageStatus.COMPLETE) {
+        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
+    } else {
+        Box(Modifier.size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)))
+    }
+}
+
+@Composable
+private fun ThinkingProgressLine() {
+    val primary = MaterialTheme.colorScheme.primary
+    val track = MaterialTheme.colorScheme.outline.copy(alpha = 0.2f)
+    val transition = rememberInfiniteTransition(label = "thinking progress line")
+    val progress by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(1_500, easing = LinearEasing)),
+        label = "thinking line sweep",
+    )
+    Canvas(Modifier.fillMaxWidth().padding(top = 2.dp).height(2.dp)) {
+        val corner = CornerRadius(size.height / 2f)
+        drawRoundRect(track, cornerRadius = corner)
+        val segmentWidth = size.width * 0.28f
+        val startX = progress * (size.width + segmentWidth) - segmentWidth
+        val sweep = Brush.linearGradient(
+            colors = listOf(Color.Transparent, primary.copy(alpha = 0.25f), primary, Color.Transparent),
+            start = Offset(startX, 0f),
+            end = Offset(startX + segmentWidth, size.height),
+        )
+        drawRoundRect(
+            sweep,
+            topLeft = Offset(startX, 0f),
+            size = Size(segmentWidth, size.height),
+            cornerRadius = corner,
+        )
+    }
+}
+
+@Composable
 private fun FloatingChatControls(
     modifier: Modifier = Modifier,
     chatTitle: String,
     canDeleteChat: Boolean,
     incognito: Boolean,
+    contextUsage: ContextUsage?,
     onOpenChats: () -> Unit,
+    onShowModelSettings: () -> Unit,
     onIncognito: () -> Unit,
     actionsExpanded: Boolean,
     onActionsExpandedChange: (Boolean) -> Unit,
@@ -1718,50 +1798,53 @@ private fun FloatingChatControls(
                 Icon(Icons.Default.Menu, contentDescription = "Open chat sidebar", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
             }
         }
-        Box {
-            Surface(
-                modifier = Modifier.size(42.dp).clip(CircleShape).clickable { onActionsExpandedChange(true) },
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-            ) {
-                Box(contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.MoreVert, contentDescription = "Chat options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            FloatingModelSettingsButton(contextUsage, onShowModelSettings)
+            Box {
+                Surface(
+                    modifier = Modifier.size(42.dp).clip(CircleShape).clickable { onActionsExpandedChange(true) },
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceVariant,
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+                ) {
+                    Box(contentAlignment = Alignment.Center) {
+                        Icon(Icons.Default.MoreVert, contentDescription = "Chat options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
+                    }
                 }
-            }
-            DropdownMenu(
-                expanded = actionsExpanded,
-                onDismissRequest = { onActionsExpandedChange(false) },
-                modifier = Modifier
-                    .widthIn(min = 256.dp, max = 288.dp)
-                    .clip(natterShape(22.dp))
-                    .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline), natterShape(22.dp)),
-                shape = natterShape(24.dp),
-                containerColor = MaterialTheme.colorScheme.surface,
-                tonalElevation = 2.dp,
-            ) {
-                Text(
-                    chatTitle.ifBlank { "Chat options" },
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 7.dp),
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
-                NatterMenuItem("New chat", Icons.Default.Add) { onActionsExpandedChange(false); onNewChat() }
-                NatterMenuItem(if (incognito) "Exit incognito chat" else "Incognito chat", Icons.Default.VisibilityOff) {
-                    onActionsExpandedChange(false)
-                    onIncognito()
-                }
-                NatterMenuDivider()
-                NatterMenuItem("Memory", Icons.Default.BookmarkBorder) { onShowMemories() }
-                NatterMenuItem("Theme", Icons.Default.Settings) { onShowAppearance() }
-                NatterMenuItem("Model sources", Icons.Default.Wifi) { onShowConnection() }
-                if (canDeleteChat) {
-                    NatterMenuDivider()
-                    NatterMenuItem("Delete chat", Icons.Default.Delete, destructive = true) {
+                DropdownMenu(
+                    expanded = actionsExpanded,
+                    onDismissRequest = { onActionsExpandedChange(false) },
+                    modifier = Modifier
+                        .widthIn(min = 256.dp, max = 288.dp)
+                        .clip(natterShape(22.dp))
+                        .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline), natterShape(22.dp)),
+                    shape = natterShape(24.dp),
+                    containerColor = MaterialTheme.colorScheme.surface,
+                    tonalElevation = 2.dp,
+                ) {
+                    Text(
+                        chatTitle.ifBlank { "Chat options" },
+                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 7.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.titleSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    NatterMenuItem("New chat", Icons.Default.Add) { onActionsExpandedChange(false); onNewChat() }
+                    NatterMenuItem(if (incognito) "Exit incognito chat" else "Incognito chat", Icons.Default.VisibilityOff) {
                         onActionsExpandedChange(false)
-                        confirmDelete = true
+                        onIncognito()
+                    }
+                    NatterMenuDivider()
+                    NatterMenuItem("Memory", Icons.Default.BookmarkBorder) { onShowMemories() }
+                    NatterMenuItem("Theme", Icons.Default.Settings) { onShowAppearance() }
+                    NatterMenuItem("Model sources", Icons.Default.Wifi) { onShowConnection() }
+                    if (canDeleteChat) {
+                        NatterMenuDivider()
+                        NatterMenuItem("Delete chat", Icons.Default.Delete, destructive = true) {
+                            onActionsExpandedChange(false)
+                            confirmDelete = true
+                        }
                     }
                 }
             }
@@ -1941,7 +2024,7 @@ private fun MessageBubble(
     val shimmerProgress by shimmerTransition.animateFloat(
         initialValue = 0f,
         targetValue = 1f,
-        animationSpec = infiniteRepeatable(animation = tween(1_500, easing = LinearEasing)),
+        animationSpec = infiniteRepeatable(animation = tween(2_000, easing = LinearEasing)),
         label = "thinking shimmer progress",
     )
     var thinkingStartedAt by remember(message.id) { mutableStateOf<Long?>(null) }
@@ -2004,24 +2087,20 @@ private fun MessageBubble(
                                     modifier = Modifier.fillMaxWidth().clickable(enabled = !thinkingInProgress) { thinkingExpanded = !thinkingExpanded }.padding(horizontal = 2.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    if (thinkingInProgress) {
-                                        Icon(
-                                            Icons.Default.AutoAwesome,
-                                            contentDescription = null,
-                                            tint = MaterialTheme.colorScheme.primary,
-                                            modifier = Modifier.size(17.dp),
-                                        )
-                                        Spacer(Modifier.width(8.dp))
-                                    }
-                                    val shimmerStart = shimmerProgress * 260f - 200f
+                                    ThinkingStatusIndicator(message.status)
+                                    Spacer(Modifier.width(8.dp))
+                                    val shimmerStart = shimmerProgress * 240f - 170f
                                     val shimmerBrush = Brush.linearGradient(
-                                        colors = listOf(
-                                            Muted.copy(alpha = 0.72f),
-                                            MaterialTheme.colorScheme.primary,
-                                            MaterialTheme.colorScheme.onSurfaceVariant,
+                                        colorStops = arrayOf(
+                                            0f to Muted.copy(alpha = 0.55f),
+                                            0.38f to Muted.copy(alpha = 0.8f),
+                                            0.48f to MaterialTheme.colorScheme.onSurface,
+                                            0.54f to MaterialTheme.colorScheme.primary,
+                                            0.64f to Muted.copy(alpha = 0.8f),
+                                            1f to Muted.copy(alpha = 0.55f),
                                         ),
                                         start = Offset(shimmerStart, 0f),
-                                        end = Offset(shimmerStart + 150f, 0f),
+                                        end = Offset(shimmerStart + 130f, 0f),
                                     )
                                     Text(
                                         when {
@@ -2057,6 +2136,7 @@ private fun MessageBubble(
                                         )
                                     }
                                 }
+                                if (thinkingInProgress) ThinkingProgressLine()
                             }
                         }
                     }
@@ -2968,15 +3048,7 @@ private fun PreferenceOptions(
 
 @Composable
 private fun Composer(
-    contextUsage: ContextUsage?,
-    compactedMessageCount: Int,
-    contextDetailsVisible: Boolean,
-    onContextDetailsVisibleChange: (Boolean) -> Unit,
     compacting: Boolean,
-    compactionError: String?,
-    canCompactContext: Boolean,
-    contextTrackingSupported: Boolean,
-    onCompactContext: () -> Unit,
     value: String,
     attachments: List<ChatAttachment>,
     importingAttachments: Boolean,
@@ -3043,7 +3115,7 @@ private fun Composer(
             animationSpec = tween(180),
             label = "composer action color",
         )
-        AnimatedVisibility(visible = compacting && !contextDetailsVisible, enter = fadeIn(tween(140)), exit = fadeOut(tween(120))) {
+        AnimatedVisibility(visible = compacting, enter = fadeIn(tween(140)), exit = fadeOut(tween(120))) {
             Row(
                 modifier = Modifier.fillMaxWidth().padding(start = 24.dp, end = 24.dp, bottom = 4.dp),
                 verticalAlignment = Alignment.CenterVertically,
@@ -3195,7 +3267,7 @@ private fun Composer(
                     }
                     Surface(
                         modifier = Modifier
-                            .weight(1f, fill = false)
+                            .weight(1f, fill = true)
                             .clip(CircleShape)
                             .clickable(onClick = onOpenModelPicker),
                         shape = CircleShape,
@@ -3204,7 +3276,7 @@ private fun Composer(
                         Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
                                 model.ifBlank { "Choose model" }.substringAfterLast("/"),
-                                modifier = Modifier.weight(1f, fill = false),
+                                modifier = Modifier.weight(1f),
                                 color = if (modelAvailable) MaterialTheme.colorScheme.onSurface else Muted,
                                 style = MaterialTheme.typography.labelLarge,
                                 maxLines = 1,
@@ -3213,17 +3285,12 @@ private fun Composer(
                             Icon(Icons.Default.ExpandMore, contentDescription = "Choose model", tint = Muted, modifier = Modifier.size(18.dp))
                         }
                     }
-                    ContextUsageButton(
-                        usage = contextUsage,
-                        onClick = { onContextDetailsVisibleChange(true) },
-                    )
                     ThinkingModeButton(
                         controls = thinkingControls,
                         selectedEffort = thinkingEffort,
                         loading = thinkingControlsLoading,
                         onClick = onToggleThinking,
                     )
-                    Spacer(Modifier.weight(1f))
                     Box(
                         modifier = Modifier
                             .size(48.dp)
@@ -3274,18 +3341,6 @@ private fun Composer(
             thinkingEffort = thinkingEffort,
             onThinkingEffortChange = onThinkingEffortChange,
             onDismiss = onCloseModelPicker,
-        )
-    }
-    if (contextDetailsVisible) {
-        ContextDetailsSheet(
-            usage = contextUsage,
-            compactedMessageCount = compactedMessageCount,
-            compacting = compacting,
-            compactionError = compactionError,
-            canCompact = canCompactContext,
-            contextTrackingSupported = contextTrackingSupported,
-            onCompact = onCompactContext,
-            onDismiss = { onContextDetailsVisibleChange(false) },
         )
     }
 }
@@ -3651,32 +3706,37 @@ private fun ApiProviderSheet(
 }
 
 @Composable
-private fun ContextUsageButton(usage: ContextUsage?, onClick: () -> Unit) {
+private fun FloatingModelSettingsButton(usage: ContextUsage?, onClick: () -> Unit) {
     val fraction = usage?.let { (it.promptTokens.toFloat() / it.contextLength.toFloat()).coerceIn(0f, 1f) } ?: 0f
     val animatedFraction by animateFloatAsState(fraction, animationSpec = tween(natterMotionDuration(360)), label = "context usage ring")
     val highUsage = fraction >= 0.8f
     val accent = if (highUsage) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
-    Box(
+    Surface(
         modifier = Modifier
-            .size(40.dp)
+            .size(42.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick)
-            .semantics { contentDescription = usage?.let { "Context window ${(fraction * 100).toInt()} percent used. Show details." } ?: "Context window usage details" },
-        contentAlignment = Alignment.Center,
+            .semantics { contentDescription = usage?.let { "Model settings. Context window ${(fraction * 100).toInt()} percent used." } ?: "Model settings" },
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceVariant,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
-        CircularProgressIndicator(
-            progress = { animatedFraction },
-            modifier = Modifier.size(28.dp),
-            color = accent,
-            trackColor = MaterialTheme.colorScheme.surfaceVariant,
-            strokeWidth = 2.5.dp,
-        )
-        Text(
-            usage?.let { "${(fraction * 100).toInt()}" } ?: "–",
-            color = if (highUsage) accent else MaterialTheme.colorScheme.onSurfaceVariant,
-            style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
-            fontWeight = FontWeight.SemiBold,
-        )
+        Box(contentAlignment = Alignment.Center) {
+            CircularProgressIndicator(
+                progress = { animatedFraction },
+                modifier = Modifier.size(27.dp),
+                color = accent,
+                trackColor = MaterialTheme.colorScheme.outline.copy(alpha = 0.35f),
+                strokeWidth = 2.2.dp,
+            )
+            if (usage == null) Icon(Icons.Default.Tune, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(16.dp))
+            else Text(
+                "${(fraction * 100).toInt()}",
+                color = if (highUsage) accent else MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall.copy(fontSize = 8.sp),
+                fontWeight = FontWeight.SemiBold,
+            )
+        }
     }
 }
 
@@ -3724,8 +3784,11 @@ private fun ThinkingModeButton(
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
 @Composable
-private fun ContextDetailsSheet(
+private fun ModelSettingsSheet(
+    model: String,
     usage: ContextUsage?,
+    contextWindow: Int,
+    onContextWindowChange: (Int) -> Unit,
     compactedMessageCount: Int,
     compacting: Boolean,
     compactionError: String?,
@@ -3734,6 +3797,7 @@ private fun ContextDetailsSheet(
     onCompact: () -> Unit,
     onDismiss: () -> Unit,
 ) {
+    var contextWindowExpanded by remember { mutableStateOf(false) }
     val fraction = usage?.let { (it.promptTokens.toFloat() / it.contextLength.toFloat()).coerceIn(0f, 1f) }
     val percent = fraction?.let { (it * 100).toInt() }
     val highUsage = (fraction ?: 0f) >= 0.8f
@@ -3746,9 +3810,9 @@ private fun ContextDetailsSheet(
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 18.dp, bottom = 28.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("Context window", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text("Model settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
                     Text(
-                        if (contextTrackingSupported) "Usage from the last completed reply" else "Token usage is not reported by this API",
+                        model.ifBlank { "Choose a model to customize it" },
                         color = MaterialTheme.colorScheme.onSurfaceVariant,
                         style = MaterialTheme.typography.bodySmall,
                     )
@@ -3779,6 +3843,55 @@ private fun ContextDetailsSheet(
                     )
                 }
             }
+            Spacer(Modifier.height(14.dp))
+            Box {
+                Surface(
+                    modifier = Modifier.fillMaxWidth().clip(natterShape(16.dp)).clickable(enabled = contextTrackingSupported) { contextWindowExpanded = true },
+                    shape = natterShape(16.dp),
+                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Column(Modifier.weight(1f)) {
+                            Text("Context length", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                            Text(
+                                if (!contextTrackingSupported) "Unavailable for this API provider"
+                                else if (contextWindow == 0) "Automatic · model/server default"
+                                else "${contextWindow.toString().replace(Regex("(\\d)(?=(\\d{3})+$)"), "$1,")} tokens",
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.bodySmall,
+                            )
+                        }
+                        Icon(Icons.Default.ExpandMore, contentDescription = if (contextTrackingSupported) "Choose context length" else null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                    }
+                }
+                DropdownMenu(
+                    expanded = contextWindowExpanded,
+                    onDismissRequest = { contextWindowExpanded = false },
+                    modifier = Modifier.widthIn(min = 220.dp, max = 280.dp),
+                    shape = natterShape(18.dp),
+                    containerColor = MaterialTheme.colorScheme.surface,
+                ) {
+                    listOf(0, 2_048, 4_096, 8_192, 16_384, 32_768, 65_536).forEach { option ->
+                        val label = if (option == 0) "Automatic" else "${option.toString().replace(Regex("(\\d)(?=(\\d{3})+$)"), "$1,")} tokens"
+                        DropdownMenuItem(
+                            text = { Text(label) },
+                            onClick = { onContextWindowChange(option); contextWindowExpanded = false },
+                            trailingIcon = if (contextWindow == option) ({ Icon(Icons.Default.Check, contentDescription = "Selected") }) else null,
+                        )
+                    }
+                }
+            }
+            Text(
+                if (contextTrackingSupported) "Applies to future Ollama replies. Larger context windows use more laptop memory; Automatic keeps the model/server default."
+                else "This API provider does not expose a standard context setting, so Natter cannot safely adjust it.",
+                modifier = Modifier.padding(top = 8.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
             Spacer(Modifier.height(14.dp))
             if (contextTrackingSupported) {
                 Text(

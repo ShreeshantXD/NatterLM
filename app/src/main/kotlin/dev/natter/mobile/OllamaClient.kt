@@ -49,7 +49,10 @@ interface InferenceBackend {
     ): ContextUsage?
 }
 
-class OllamaBackend(private val endpoint: String) : InferenceBackend {
+class OllamaBackend(
+    private val endpoint: String,
+    private val contextWindowOverride: Int? = null,
+) : InferenceBackend {
     private val httpClient = OkHttpClient.Builder()
         .connectTimeout(6, TimeUnit.SECONDS)
         // Generation can pause for a long time while a laptop loads or evaluates a model.
@@ -103,6 +106,9 @@ class OllamaBackend(private val endpoint: String) : InferenceBackend {
                 .put("messages", messages)
                 .put("stream", true)
                 .apply {
+                    contextWindowOverride?.takeIf { it > 0 }?.let { contextLength ->
+                        put("options", JSONObject().put("num_ctx", contextLength))
+                    }
                     thinkingEffort?.let { effort ->
                         put("think", when (effort.lowercase()) {
                             "true" -> true
