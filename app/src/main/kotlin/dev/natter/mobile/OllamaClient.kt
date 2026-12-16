@@ -25,7 +25,14 @@ import java.net.URI
 import java.net.URL
 import java.util.concurrent.TimeUnit
 
-data class ChatTurn(val role: String, val content: String, val imagePaths: List<String> = emptyList())
+data class BackendToolCall(val id: String, val name: String, val arguments: String)
+data class ChatTurn(
+    val role: String,
+    val content: String,
+    val imagePaths: List<String> = emptyList(),
+    val toolCalls: List<BackendToolCall> = emptyList(),
+    val toolCallId: String? = null,
+)
 data class ContextUsage(val promptTokens: Int, val contextLength: Int)
 data class ThinkingOption(val value: String, val label: String)
 data class ThinkingControls(
@@ -45,6 +52,8 @@ interface InferenceBackend {
         turns: List<ChatTurn>,
         thinkingEffort: String? = null,
         onThinking: suspend (String) -> Unit = {},
+        toolDefinitions: JSONArray = JSONArray(),
+        onToolCall: suspend (BackendToolCall) -> Unit = {},
         onToken: suspend (String) -> Unit,
     ): ContextUsage?
 }
@@ -82,6 +91,8 @@ class OllamaBackend(
         turns: List<ChatTurn>,
         thinkingEffort: String?,
         onThinking: suspend (String) -> Unit,
+        toolDefinitions: JSONArray,
+        onToolCall: suspend (BackendToolCall) -> Unit,
         onToken: suspend (String) -> Unit,
     ): ContextUsage? {
         val base = validateEndpoint(endpoint)
@@ -89,6 +100,10 @@ class OllamaBackend(
             val messages = JSONArray().apply {
                 turns.forEach { turn ->
                     val message = JSONObject().put("role", turn.role).put("content", turn.content)
+                    turn.toolCallId?.let { message.put("tool_name", it) }
+                    if (turn.toolCalls.isNotEmpty()) message.put("tool_calls", JSONArray().apply {
+                        turn.toolCalls.forEach { call -> put(JSONObject().put("function", JSONObject().put("name", call.name).put("arguments", JSONObject(call.arguments)))) }
+                    })
                     if (turn.imagePaths.isNotEmpty()) {
                         message.put("images", JSONArray().apply {
                             turn.imagePaths.forEach { path ->
@@ -106,6 +121,7 @@ class OllamaBackend(
                 .put("messages", messages)
                 .put("stream", true)
                 .apply {
+                    if (toolDefinitions.length() > 0) put("tools", toolDefinitions)
                     contextWindowOverride?.takeIf { it > 0 }?.let { contextLength ->
                         put("options", JSONObject().put("num_ctx", contextLength))
                     }
@@ -122,6 +138,7 @@ class OllamaBackend(
         var promptTokens: Int? = null
         streamEvents(base, payload).collect { event ->
             event.thinking?.takeIf(String::isNotEmpty)?.let { onThinking(it) }
+            event.toolCalls.forEach { onToolCall(it) }
             if (!event.token.isNullOrEmpty()) onToken(event.token)
             if (event.done) promptTokens = event.promptTokens
         }
@@ -208,6 +225,22 @@ class OllamaBackend(
                             }
 
                             val token = event.optJSONObject("message")?.optString("content").orEmpty()
+                            val toolCalls = event.optJSONObject("message")?.optJSONArray("tool_calls")?.let { calls ->
+                                buildList {
+                                    for (index in 0 until calls.length()) {
+                                        val function = calls.optJSONObject(index)?.optJSONObject("function") ?: continue
+                                        val args = function.opt("arguments")
+                                        add(BackendToolCall(
+                                            id = calls.optJSONObject(index)?.optString("id").orEmpty().ifBlank { "ollama-$index" },
+                                            name = function.optString("name"),
+                                            arguments = if (args is JSONObject) args.toString() else args?.toString() ?: "{}",
+                                        ))
+                                    }
+                                }
+                            }.orEmpty()
+                            if (toolCalls.isNotEmpty() && trySend(ChatStreamEvent(toolCalls = toolCalls)).isFailure) {
+                                call.cancel(); return
+                            }
                             val thinking = event.optJSONObject("message")?.optString("thinking")?.takeIf(String::isNotEmpty)
                             if (thinking != null && trySend(ChatStreamEvent(thinking = thinking)).isFailure) {
                                 call.cancel()
@@ -324,6 +357,7 @@ internal class OllamaHttpException(
 private data class ChatStreamEvent(
     val token: String? = null,
     val thinking: String? = null,
+    val toolCalls: List<BackendToolCall> = emptyList(),
     val done: Boolean = false,
     val promptTokens: Int? = null,
 )

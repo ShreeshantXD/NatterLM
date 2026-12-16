@@ -68,6 +68,8 @@ class OpenAiCompatibleBackend(
         turns: List<ChatTurn>,
         thinkingEffort: String?,
         onThinking: suspend (String) -> Unit,
+        toolDefinitions: JSONArray,
+        onToolCall: suspend (BackendToolCall) -> Unit,
         onToken: suspend (String) -> Unit,
     ): ContextUsage? {
         val messages = JSONArray()
@@ -83,16 +85,28 @@ class OpenAiCompatibleBackend(
                         put(JSONObject().put("type", "image_url").put("image_url", JSONObject().put("url", dataUrl)))
                     }
                 }
-                messages.put(JSONObject().put("role", turn.role).put("content", content))
+                val message = JSONObject().put("role", turn.role).put("content", content)
+                turn.toolCallId?.let { message.put("tool_call_id", it) }
+                if (turn.toolCalls.isNotEmpty()) message.put("tool_calls", JSONArray().apply {
+                    turn.toolCalls.forEach { call ->
+                        put(JSONObject().put("id", call.id).put("type", "function")
+                            .put("function", JSONObject().put("name", call.name).put("arguments", call.arguments)))
+                    }
+                })
+                messages.put(message)
             }
         }
         val payload = JSONObject()
             .put("model", model)
             .put("messages", messages)
             .put("stream", true)
-            .apply { thinkingEffort?.takeIf { supportsReasoningEffort }?.let { put("reasoning_effort", it) } }
+            .apply {
+                thinkingEffort?.takeIf { supportsReasoningEffort }?.let { put("reasoning_effort", it) }
+                if (toolDefinitions.length() > 0) put("tools", toolDefinitions)
+            }
         stream(payload).collect { event ->
             event.thinking?.takeIf(String::isNotEmpty)?.let { onThinking(it) }
+            event.toolCalls.forEach { onToolCall(it) }
             event.token?.takeIf(String::isNotEmpty)?.let { onToken(it) }
         }
         // OpenAI-compatible providers do not expose a standard model context limit.
@@ -110,6 +124,7 @@ class OpenAiCompatibleBackend(
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
         val call = client.newCall(request)
+        val toolFragments = sortedMapOf<Int, ToolFragment>()
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { close(e) }
             override fun onResponse(call: Call, response: Response) {
@@ -124,13 +139,30 @@ class OpenAiCompatibleBackend(
                             val line = source.readUtf8Line() ?: break
                             if (!line.startsWith("data:")) continue
                             val data = line.removePrefix("data:").trim()
-                            if (data == "[DONE]") { close(); return }
+                            if (data == "[DONE]") {
+                                toolFragments.values.forEach { fragment ->
+                                    if (trySend(ApiStreamEvent(toolCalls = listOf(fragment.toCall()))).isFailure) call.cancel()
+                                }
+                                close(); return
+                            }
                             val json = runCatching { JSONObject(data) }.getOrNull() ?: continue
                             json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }?.let {
                                 close(IOException(it))
                                 return
                             }
                             val delta = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
+                            val deltas = delta?.optJSONArray("tool_calls")
+                            if (deltas != null) {
+                                for (index in 0 until deltas.length()) {
+                                    val item = deltas.optJSONObject(index) ?: continue
+                                    val fragment = toolFragments.getOrPut(item.optInt("index")) { ToolFragment() }
+                                    item.optString("id").takeIf(String::isNotBlank)?.let { fragment.id = it }
+                                    item.optJSONObject("function")?.let { function ->
+                                        function.optString("name").takeIf(String::isNotBlank)?.let(fragment.name::append)
+                                        function.optString("arguments").takeIf(String::isNotBlank)?.let(fragment.arguments::append)
+                                    }
+                                }
+                            }
                             val token = delta?.optString("content")?.takeIf { it.isNotEmpty() }
                             val thinking = delta?.let { deltaObject ->
                                 sequenceOf("reasoning_content", "thinking", "reasoning")
@@ -144,6 +176,9 @@ class OpenAiCompatibleBackend(
                                 call.cancel(); return
                             }
                         }
+                        toolFragments.values.forEach { fragment ->
+                            if (trySend(ApiStreamEvent(toolCalls = listOf(fragment.toCall()))).isFailure) call.cancel()
+                        }
                         close()
                     } catch (exception: Exception) { close(exception) }
                 }
@@ -152,7 +187,19 @@ class OpenAiCompatibleBackend(
         awaitClose { call.cancel() }
     }.buffer(Channel.UNLIMITED)
 
-    private data class ApiStreamEvent(val token: String? = null, val thinking: String? = null)
+    private data class ApiStreamEvent(
+        val token: String? = null,
+        val thinking: String? = null,
+        val toolCalls: List<BackendToolCall> = emptyList(),
+    )
+
+    private data class ToolFragment(
+        var id: String = "",
+        val name: StringBuilder = StringBuilder(),
+        val arguments: StringBuilder = StringBuilder(),
+    ) {
+        fun toCall() = BackendToolCall(id.ifBlank { "tool-call" }, name.toString(), arguments.toString().ifBlank { "{}" })
+    }
 
     private companion object { val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType() }
 }
