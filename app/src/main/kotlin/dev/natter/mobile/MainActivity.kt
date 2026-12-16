@@ -27,6 +27,8 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -131,6 +133,7 @@ import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -144,6 +147,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -386,6 +390,10 @@ private fun NatterScreen(
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val retainedReply by replyViewModel.reply.collectAsState()
     var followLatest by remember { mutableStateOf(true) }
+    var jumpButtonVisible by remember { mutableStateOf(false) }
+    var scrollInteractionVersion by remember { mutableStateOf(0) }
+    var autoScrollJob by remember { mutableStateOf<Job?>(null) }
+    var autoScrollJobToken by remember { mutableStateOf(0) }
 
     var endpoint by rememberSaveable { mutableStateOf(preferences.getString("endpoint", "") ?: "") }
     var conversations by remember { mutableStateOf(emptyList<LocalConversation>()) }
@@ -501,6 +509,44 @@ private fun NatterScreen(
         pendingAttachments = emptyList()
     }
 
+    fun cancelAutoScroll() {
+        autoScrollJobToken++
+        autoScrollJob?.cancel()
+        autoScrollJob = null
+    }
+
+    fun startAutoScrollIfNeeded() {
+        if (!followLatest || !listState.canScrollForward || autoScrollJob?.isActive == true) return
+        val token = ++autoScrollJobToken
+        autoScrollJob = scope.launch {
+            try {
+                delay(45)
+                while (followLatest && listState.canScrollForward) {
+                    listState.animateScrollToItem(messages.size)
+                    if (followLatest && listState.canScrollForward) delay(45)
+                }
+            } finally {
+                if (autoScrollJobToken == token) autoScrollJob = null
+            }
+        }
+    }
+
+    fun noteManualChatInteraction() {
+        followLatest = false
+        scrollInteractionVersion++
+        cancelAutoScroll()
+        if (messages.isNotEmpty()) {
+            jumpButtonVisible = true
+        }
+    }
+
+    fun jumpToLatest() {
+        cancelAutoScroll()
+        followLatest = true
+        jumpButtonVisible = false
+        startAutoScrollIfNeeded()
+    }
+
     fun setThinkingEffort(value: String?) {
         if (value != null && thinkingControls.options.none { it.value == value }) return
         thinkingEffort = value
@@ -533,35 +579,23 @@ private fun NatterScreen(
     }
 
     LaunchedEffect(listState) {
-        var userScrollInProgress = false
         launch {
             listState.interactionSource.interactions.collect { interaction ->
                 if (interaction is DragInteraction.Start) {
-                    userScrollInProgress = true
-                    followLatest = false
+                    noteManualChatInteraction()
                 }
             }
         }
         launch {
-            snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
-                if (!scrolling && userScrollInProgress) {
-                    val layout = listState.layoutInfo
-                    followLatest = layout.totalItemsCount > 0 && layout.visibleItemsInfo.lastOrNull()?.index == layout.totalItemsCount - 1
-                    userScrollInProgress = false
+            snapshotFlow {
+                val latest = messages.lastOrNull()
+                val contentKey = latest?.let {
+                    "${messages.size}:${it.id}:${it.content.length}:${it.thinkingContent?.length ?: 0}:$followLatest:$scrollInteractionVersion"
                 }
+                contentKey to listState.canScrollForward
+            }.collect { (contentKey, canScrollForward) ->
+                if (contentKey != null && followLatest && canScrollForward) startAutoScrollIfNeeded()
             }
-        }
-        launch {
-            var previousCount = -1
-            snapshotFlow { messages.size }
-                .collect { count ->
-                    if (!followLatest || count == 0) {
-                        previousCount = count
-                        return@collect
-                    }
-                    if (count != previousCount) listState.animateScrollToItem(count - 1)
-                    previousCount = count
-                }
         }
     }
 
@@ -747,6 +781,9 @@ private fun NatterScreen(
 
     fun startNewChat(incognito: Boolean = false) {
         stopGeneration()
+        cancelAutoScroll()
+        followLatest = true
+        jumpButtonVisible = false
         if (incognitoChat) messages.flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
         clearPendingAttachments()
         conversationId = null
@@ -763,6 +800,9 @@ private fun NatterScreen(
 
     fun openChat(conversation: LocalConversation) {
         persistCurrentChat()
+        cancelAutoScroll()
+        followLatest = true
+        jumpButtonVisible = false
         if (incognitoChat) messages.flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
         clearPendingAttachments()
         incognitoChat = false
@@ -813,6 +853,9 @@ private fun NatterScreen(
 
     fun deleteChat(id: String) {
         if (conversationId == id) {
+            cancelAutoScroll()
+            followLatest = true
+            jumpButtonVisible = false
             messages.flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
             stopGeneration(persist = false)
             clearPendingAttachments()
@@ -1028,6 +1071,7 @@ private fun NatterScreen(
         conversationUpdatedAt = System.currentTimeMillis()
         val chatId = conversationId ?: return
         followLatest = true
+        jumpButtonVisible = false
         messages.add(ChatMessage("user", prompt, attachments = attachments))
         val assistant = ChatMessage("assistant", "", model = selectedModel, status = MessageStatus.WAITING)
         messages.add(assistant)
@@ -1207,7 +1251,12 @@ private fun NatterScreen(
                     } else {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             LazyColumn(
-                                modifier = Modifier.fillMaxSize(),
+                                modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        noteManualChatInteraction()
+                                    }
+                                },
                                 state = listState,
                                 contentPadding = androidx.compose.foundation.layout.PaddingValues(
                                     start = 20.dp,
@@ -1236,14 +1285,12 @@ private fun NatterScreen(
                                         },
                                     )
                                 }
+                                item(key = "chat-bottom-anchor") { Spacer(Modifier.height(1.dp)) }
                             }
                             JumpToLatestButton(
-                                visible = !followLatest,
+                                visible = jumpButtonVisible && !followLatest,
                                 modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
-                                onClick = {
-                                    followLatest = true
-                                    scope.launch { if (messages.isNotEmpty()) listState.animateScrollToItem(messages.lastIndex) }
-                                },
+                                onClick = ::jumpToLatest,
                             )
                         }
                     }
