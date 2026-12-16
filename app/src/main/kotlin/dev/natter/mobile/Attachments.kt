@@ -3,14 +3,17 @@ package dev.natter.mobile
 import android.content.Context
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
+import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.ExifInterface
 import android.net.Uri
+import android.os.Build
 import android.provider.OpenableColumns
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import kotlin.math.ceil
 
 private const val ATTACHMENT_DIRECTORY = "attachments"
 private const val MAX_TEXT_BYTES = 200 * 1024
@@ -46,16 +49,19 @@ fun importPhotoAttachment(context: Context, uri: Uri, temporary: Boolean = false
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
     context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
         ?: throw IOException("Could not open this image.")
-    if (options.outWidth <= 0 || options.outHeight <= 0) throw IOException("This image format could not be read.")
-
-    var sampleSize = 1
-    while (options.outWidth / sampleSize > MAX_IMAGE_EDGE || options.outHeight / sampleSize > MAX_IMAGE_EDGE) {
-        sampleSize *= 2
-    }
-    val bitmap = context.contentResolver.openInputStream(uri)?.use {
-        BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sampleSize })
-    } ?: throw IOException("Could not decode this image.")
-    val orientedBitmap = applyExifOrientation(context, uri, bitmap)
+    var decoderAppliedOrientation = false
+    val bitmap = if (options.outWidth > 0 && options.outHeight > 0) {
+        var sampleSize = 1
+        while (options.outWidth / sampleSize > MAX_IMAGE_EDGE || options.outHeight / sampleSize > MAX_IMAGE_EDGE) {
+            sampleSize *= 2
+        }
+        context.contentResolver.openInputStream(uri)?.use {
+            BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sampleSize })
+        } ?: decodeWithImageDecoder(context, uri)?.also { decoderAppliedOrientation = true }
+    } else {
+        decodeWithImageDecoder(context, uri)?.also { decoderAppliedOrientation = true }
+    } ?: throw IOException("This image format is not supported on this phone. Try JPEG or PNG.")
+    val orientedBitmap = if (decoderAppliedOrientation) bitmap else applyExifOrientation(context, uri, bitmap)
     val directory = File(if (temporary) context.cacheDir else context.filesDir, ATTACHMENT_DIRECTORY)
     if (!directory.exists() && !directory.mkdirs()) {
         orientedBitmap.recycle()
@@ -75,6 +81,19 @@ fun importPhotoAttachment(context: Context, uri: Uri, temporary: Boolean = false
         orientedBitmap.recycle()
     }
     return ChatAttachment(name = name, mimeType = "image/jpeg", localPath = file.absolutePath)
+}
+
+private fun decodeWithImageDecoder(context: Context, uri: Uri): Bitmap? {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.P) return null
+    return runCatching {
+        ImageDecoder.decodeBitmap(ImageDecoder.createSource(context.contentResolver, uri)) { decoder, info, _ ->
+            val largestEdge = maxOf(info.size.width, info.size.height)
+            if (largestEdge <= 0) throw IOException("The image has invalid dimensions.")
+            val sampleSize = ceil(largestEdge.toDouble() / MAX_IMAGE_EDGE).toInt().coerceAtLeast(1)
+            decoder.setTargetSampleSize(sampleSize)
+            decoder.setAllocator(ImageDecoder.ALLOCATOR_SOFTWARE)
+        }
+    }.getOrNull()
 }
 
 fun importTextAttachment(context: Context, uri: Uri, remainingCharacterBudget: Int = MAX_TEXT_CHARACTERS): ChatAttachment {
