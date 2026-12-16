@@ -149,6 +149,7 @@ import androidx.compose.ui.layout.ContentScale
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -391,6 +392,7 @@ private fun NatterScreen(
     val retainedReply by replyViewModel.reply.collectAsState()
     var followLatest by remember { mutableStateOf(true) }
     var jumpButtonVisible by remember { mutableStateOf(false) }
+    var jumpButtonTimer by remember { mutableStateOf(0) }
     var scrollInteractionVersion by remember { mutableStateOf(0) }
     var autoScrollJob by remember { mutableStateOf<Job?>(null) }
     var autoScrollJobToken by remember { mutableStateOf(0) }
@@ -537,6 +539,7 @@ private fun NatterScreen(
         cancelAutoScroll()
         if (messages.isNotEmpty()) {
             jumpButtonVisible = true
+            jumpButtonTimer++
         }
     }
 
@@ -578,11 +581,32 @@ private fun NatterScreen(
         thinkingControlsLoading = false
     }
 
+    LaunchedEffect(jumpButtonTimer) {
+        if (!jumpButtonVisible || followLatest) return@LaunchedEffect
+        val timer = jumpButtonTimer
+        snapshotFlow { listState.isScrollInProgress }.first { scrolling -> !scrolling }
+        delay(2_500)
+        if (jumpButtonTimer == timer && !followLatest && !listState.isScrollInProgress) {
+            jumpButtonVisible = false
+        }
+    }
+
     LaunchedEffect(listState) {
         launch {
             listState.interactionSource.interactions.collect { interaction ->
                 if (interaction is DragInteraction.Start) {
                     noteManualChatInteraction()
+                }
+            }
+        }
+        launch {
+            var userScrollInProgress = false
+            snapshotFlow { listState.isScrollInProgress }.collect { scrolling ->
+                if (scrolling) {
+                    userScrollInProgress = true
+                } else if (userScrollInProgress) {
+                    userScrollInProgress = false
+                    if (!followLatest && jumpButtonVisible) jumpButtonTimer++
                 }
             }
         }
@@ -1587,7 +1611,7 @@ private fun JumpToLatestButton(visible: Boolean, modifier: Modifier = Modifier, 
     val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
     val Outline = MaterialTheme.colorScheme.outline
     val Mint = MaterialTheme.colorScheme.primary
-    AnimatedVisibility(visible = visible, modifier = modifier, enter = fadeIn(tween(140)), exit = fadeOut(tween(120))) {
+    AnimatedVisibility(visible = visible, modifier = modifier, enter = fadeIn(tween(180)), exit = fadeOut(tween(240))) {
         Surface(
             modifier = Modifier.clickable(onClick = onClick),
             shape = CircleShape,
