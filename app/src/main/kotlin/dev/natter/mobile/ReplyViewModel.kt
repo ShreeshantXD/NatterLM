@@ -77,7 +77,7 @@ class ReplyViewModel : ViewModel() {
                     } else current
                 }
             },
-            shouldDelay = { appVisible },
+            shouldDelay = { appVisible && visibleChatId == chatId },
         )
         val contentStream = SmoothStream(
             onChunk = { chunk ->
@@ -87,7 +87,7 @@ class ReplyViewModel : ViewModel() {
                     } else current
                 }
             },
-            shouldDelay = { appVisible },
+            shouldDelay = { appVisible && visibleChatId == chatId },
         )
         thinkingSmoother = thinkingStream
         contentSmoother = contentStream
@@ -191,7 +191,7 @@ class ReplyViewModel : ViewModel() {
 private class SmoothStream(
     private val onChunk: (String) -> Unit,
     private val shouldDelay: () -> Boolean,
-    private val delayInMs: Long = 36,
+    private val delayInMs: Long = 55,
 ) {
     private val buffer = StringBuilder()
 
