@@ -77,6 +77,7 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Lightbulb
+import androidx.compose.material.icons.filled.AutoAwesome
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
@@ -1936,6 +1937,13 @@ private fun MessageBubble(
     var errorDetailsExpanded by remember(message.id) { mutableStateOf(false) }
     var thinkingExpanded by remember(message.id) { mutableStateOf(false) }
     val thinkingScrollState = rememberScrollState()
+    val shimmerTransition = rememberInfiniteTransition(label = "thinking label shimmer")
+    val shimmerProgress by shimmerTransition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1f,
+        animationSpec = infiniteRepeatable(animation = tween(1_500, easing = LinearEasing)),
+        label = "thinking shimmer progress",
+    )
     var thinkingStartedAt by remember(message.id) { mutableStateOf<Long?>(null) }
     var thinkingElapsedSeconds by remember(message.id) { mutableStateOf(0L) }
     val thinkingInProgress = message.status == MessageStatus.WAITING || message.status == MessageStatus.STREAMING
@@ -1989,31 +1997,51 @@ private fun MessageBubble(
                         Surface(
                             modifier = Modifier.fillMaxWidth().padding(bottom = if (message.content.isNotBlank()) 10.dp else 0.dp),
                             shape = natterShape(12.dp),
-                            color = SoftPanel.copy(alpha = 0.48f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.42f)),
+                            color = Color.Transparent,
                         ) {
                             Column {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().clickable(enabled = !thinkingInProgress) { thinkingExpanded = !thinkingExpanded }.padding(horizontal = 12.dp, vertical = 9.dp),
+                                    modifier = Modifier.fillMaxWidth().clickable(enabled = !thinkingInProgress) { thinkingExpanded = !thinkingExpanded }.padding(horizontal = 2.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
+                                    if (thinkingInProgress) {
+                                        Icon(
+                                            Icons.Default.AutoAwesome,
+                                            contentDescription = null,
+                                            tint = MaterialTheme.colorScheme.primary,
+                                            modifier = Modifier.size(17.dp),
+                                        )
+                                        Spacer(Modifier.width(8.dp))
+                                    }
+                                    val shimmerStart = shimmerProgress * 260f - 200f
+                                    val shimmerBrush = Brush.linearGradient(
+                                        colors = listOf(
+                                            Muted.copy(alpha = 0.72f),
+                                            MaterialTheme.colorScheme.primary,
+                                            MaterialTheme.colorScheme.onSurfaceVariant,
+                                        ),
+                                        start = Offset(shimmerStart, 0f),
+                                        end = Offset(shimmerStart + 150f, 0f),
+                                    )
                                     Text(
                                         when {
-                                            thinkingInProgress -> "Thinking · ${thinkingElapsedSeconds}s"
+                                            thinkingInProgress -> "Thinking"
                                             thinkingElapsedSeconds > 0 -> "Worked for ${thinkingElapsedSeconds}s"
                                             else -> "Thinking"
                                         },
                                         modifier = Modifier.weight(1f),
-                                        color = Muted,
-                                        style = MaterialTheme.typography.labelLarge,
+                                        color = if (thinkingInProgress) Color.Unspecified else Muted,
+                                        style = MaterialTheme.typography.labelLarge.copy(brush = if (thinkingInProgress) shimmerBrush else null),
                                         fontWeight = FontWeight.Medium,
                                     )
-                                    Icon(
-                                        if (!thinkingInProgress && thinkingExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                        contentDescription = if (thinkingExpanded) "Collapse thinking details" else "Expand thinking details",
-                                        tint = Muted,
-                                        modifier = Modifier.size(18.dp),
-                                    )
+                                    if (!thinkingInProgress) {
+                                        Icon(
+                                            if (thinkingExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
+                                            contentDescription = if (thinkingExpanded) "Collapse thinking details" else "Expand thinking details",
+                                            tint = Muted,
+                                            modifier = Modifier.size(18.dp),
+                                        )
+                                    }
                                 }
                                 AnimatedVisibility(visible = thinkingInProgress || thinkingExpanded, enter = fadeIn(tween(140)), exit = fadeOut(tween(120))) {
                                     SelectionContainer {
@@ -2023,7 +2051,7 @@ private fun MessageBubble(
                                                 .fillMaxWidth()
                                                 .heightIn(max = if (thinkingInProgress) 84.dp else 220.dp)
                                                 .verticalScroll(thinkingScrollState)
-                                                .padding(start = 12.dp, end = 12.dp, bottom = 12.dp),
+                                                .padding(start = 27.dp, end = 12.dp, bottom = 8.dp),
                                             color = MaterialTheme.colorScheme.onSurfaceVariant,
                                             style = MaterialTheme.typography.bodySmall,
                                         )

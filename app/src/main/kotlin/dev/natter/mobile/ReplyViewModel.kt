@@ -11,7 +11,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.delay
 import org.json.JSONObject
+import java.text.BreakIterator
+import java.util.Locale
 
 data class ReplyProgress(
     val chatId: String,
@@ -37,6 +40,8 @@ class ReplyViewModel : ViewModel() {
     private var appVisible = false
     private var visibleChatId: String? = null
     private var notificationShown = false
+    private var contentSmoother: SmoothStream? = null
+    private var thinkingSmoother: SmoothStream? = null
     // Keep the stream alive if the Activity is finished while the foreground service is active.
     private val replyScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
@@ -49,6 +54,8 @@ class ReplyViewModel : ViewModel() {
         thinkingEffort: String?,
         turns: List<ChatTurn>,
     ) {
+        contentSmoother?.flush()
+        thinkingSmoother?.flush()
         requestJob?.cancel()
         val appContext = context.applicationContext
         notificationContext = appContext
@@ -59,6 +66,31 @@ class ReplyViewModel : ViewModel() {
             model = model,
             requestId = id,
         )
+        val thinkingStream = SmoothStream(
+            onChunk = { part ->
+                mutableReply.update { current ->
+                    if (current?.requestId == id && current.active) {
+                        current.copy(
+                            thinkingContent = appendThinkingContent(current.thinkingContent, part),
+                            status = MessageStatus.STREAMING,
+                        )
+                    } else current
+                }
+            },
+            shouldDelay = { appVisible },
+        )
+        val contentStream = SmoothStream(
+            onChunk = { chunk ->
+                mutableReply.update { current ->
+                    if (current?.requestId == id && current.active) {
+                        current.copy(content = current.content + chunk, status = MessageStatus.STREAMING)
+                    } else current
+                }
+            },
+            shouldDelay = { appVisible },
+        )
+        thinkingSmoother = thinkingStream
+        contentSmoother = contentStream
         refreshNotification()
         requestJob = replyScope.launch {
             var receivedCharacters = 0
@@ -68,28 +100,17 @@ class ReplyViewModel : ViewModel() {
                     model = model,
                     turns = turns,
                     thinkingEffort = thinkingEffort,
-                    onThinking = { part ->
-                        mutableReply.update { current ->
-                            if (current?.requestId == id && current.active) {
-                                current.copy(
-                                    thinkingContent = appendThinkingContent(current.thinkingContent, part),
-                                    status = MessageStatus.STREAMING,
-                                )
-                            } else current
-                        }
-                    },
+                    onThinking = thinkingStream::append,
                 ) { token ->
                     receivedCharacters += token.length
-                    mutableReply.update { current ->
-                        if (current?.requestId == id && current.active) {
-                            current.copy(content = current.content + token, status = MessageStatus.STREAMING)
-                        } else current
-                    }
+                    contentStream.append(token)
                     if (receivedCharacters - lastProgressNotification >= 500) {
                         lastProgressNotification = receivedCharacters
                         if (notificationShown) runCatching { ReplyNotifications.progress(appContext, receivedCharacters) }
                     }
                 }
+                thinkingStream.flush()
+                contentStream.flush()
                 mutableReply.update { current ->
                     if (current?.requestId == id && current.active) {
                         current.copy(status = MessageStatus.COMPLETE, active = false, contextUsage = usage)
@@ -97,8 +118,12 @@ class ReplyViewModel : ViewModel() {
                 }
                 if (mutableReply.value?.requestId == id) finishNotification(succeeded = true)
             } catch (cancellation: CancellationException) {
+                thinkingStream.flush()
+                contentStream.flush()
                 throw cancellation
             } catch (exception: Exception) {
+                thinkingStream.flush()
+                contentStream.flush()
                 mutableReply.update { current ->
                     if (current?.requestId == id && current.active) {
                         val failure = formatGenerationFailure(exception, model)
@@ -118,6 +143,8 @@ class ReplyViewModel : ViewModel() {
     fun stop() {
         val current = mutableReply.value ?: return
         if (!current.active) return
+        thinkingSmoother?.flush()
+        contentSmoother?.flush()
         requestId += 1
         mutableReply.value = current.copy(status = MessageStatus.STOPPED, active = false, error = null)
         requestJob?.cancel()
@@ -157,6 +184,53 @@ class ReplyViewModel : ViewModel() {
         if (shouldNotify(finished)) runCatching { ReplyNotifications.complete(appContext, succeeded) }
         else runCatching { ReplyNotifications.cancel(appContext) }
         notificationShown = false
+    }
+}
+
+/** Buffers provider chunks until a word boundary, then releases them at a steady cadence. */
+private class SmoothStream(
+    private val onChunk: (String) -> Unit,
+    private val shouldDelay: () -> Boolean,
+    private val delayInMs: Long = 10,
+) {
+    private val buffer = StringBuilder()
+
+    suspend fun append(text: String) {
+        if (text.isEmpty()) return
+        buffer.append(text)
+        while (true) {
+            val chunk = takeNextChunk() ?: break
+            onChunk(chunk)
+            if (buffer.isNotEmpty() && shouldDelay()) delay(delayInMs)
+        }
+    }
+
+    fun flush() {
+        if (buffer.isEmpty()) return
+        onChunk(buffer.toString())
+        buffer.setLength(0)
+    }
+
+    private fun takeNextChunk(): String? {
+        val text = buffer.toString()
+        val whitespace = text.indexOfFirst(Char::isWhitespace)
+        val end = if (whitespace >= 0) {
+            var boundary = whitespace + 1
+            while (boundary < text.length && text[boundary].isWhitespace()) boundary++
+            boundary
+        } else {
+            val iterator = BreakIterator.getCharacterInstance(Locale.ROOT).apply { setText(text) }
+            var boundary = iterator.first()
+            repeat(8) {
+                val next = iterator.next()
+                if (next != BreakIterator.DONE) boundary = next
+            }
+            boundary.takeIf { it < text.length }
+        }
+        if (end == null || end <= 0 || end > text.length) return null
+        val chunk = text.substring(0, end)
+        buffer.delete(0, end)
+        return chunk
     }
 }
 
