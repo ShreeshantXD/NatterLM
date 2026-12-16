@@ -547,10 +547,10 @@ private fun NatterScreen(
         val token = ++autoScrollJobToken
         autoScrollJob = scope.launch {
             try {
-                delay(45)
+                delay(110)
                 while (followLatest && listState.canScrollForward) {
                     listState.animateScrollToItem(messages.size)
-                    if (followLatest && listState.canScrollForward) delay(45)
+                    if (followLatest && listState.canScrollForward) delay(110)
                 }
             } finally {
                 if (autoScrollJobToken == token) autoScrollJob = null
@@ -2248,10 +2248,16 @@ private fun MessageBubble(
                     }
                 }
                 if (!isUser && !generating && message.status in setOf(MessageStatus.COMPLETE, MessageStatus.STOPPED, MessageStatus.FAILED)) {
-                    TextButton(onClick = onRetry, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                        Icon(Icons.Default.Refresh, contentDescription = null, tint = Muted, modifier = Modifier.size(16.dp))
-                        Spacer(Modifier.width(4.dp))
-                        Text(if (message.status == MessageStatus.FAILED || message.status == MessageStatus.STOPPED) "Retry" else "Regenerate", color = Muted, style = MaterialTheme.typography.labelSmall)
+                    if (message.status == MessageStatus.COMPLETE) {
+                        IconButton(onClick = onRetry, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.Refresh, contentDescription = "Regenerate reply", tint = Muted, modifier = Modifier.size(18.dp))
+                        }
+                    } else {
+                        TextButton(onClick = onRetry, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                            Icon(Icons.Default.Refresh, contentDescription = null, tint = Muted, modifier = Modifier.size(16.dp))
+                            Spacer(Modifier.width(4.dp))
+                            Text("Retry", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        }
                     }
                 }
             }
