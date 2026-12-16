@@ -9,6 +9,7 @@ import android.media.ExifInterface
 import android.net.Uri
 import android.os.Build
 import android.provider.OpenableColumns
+import androidx.core.content.FileProvider
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -19,6 +20,28 @@ private const val ATTACHMENT_DIRECTORY = "attachments"
 private const val MAX_TEXT_BYTES = 200 * 1024
 private const val MAX_TEXT_CHARACTERS = 80_000
 private const val MAX_IMAGE_EDGE = 1800
+
+data class CameraCapture(val uri: Uri, val path: String)
+
+fun createCameraCapture(context: Context): CameraCapture {
+    val directory = File(context.cacheDir, "camera-captures")
+    if (!directory.exists() && !directory.mkdirs()) throw IOException("Could not prepare camera capture storage.")
+    val file = File.createTempFile("natter_capture_", ".jpg", directory)
+    return try {
+        val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+        CameraCapture(uri, file.absolutePath)
+    } catch (exception: Exception) {
+        file.delete()
+        throw IOException("Could not start the camera safely.", exception)
+    }
+}
+
+fun discardCameraCapture(context: Context, path: String?) {
+    if (path.isNullOrBlank()) return
+    val target = runCatching { File(path).canonicalFile }.getOrNull() ?: return
+    val captureDirectory = runCatching { File(context.cacheDir, "camera-captures").canonicalFile }.getOrNull() ?: return
+    if (target.parentFile == captureDirectory) target.delete()
+}
 
 fun ChatMessage.toChatTurn(): ChatTurn {
     val textFiles = attachments.filter { !it.textContent.isNullOrBlank() }

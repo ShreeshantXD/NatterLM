@@ -68,6 +68,7 @@ import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Image
+import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
@@ -145,6 +146,8 @@ import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
@@ -382,6 +385,9 @@ private fun NatterScreen(
     var messageText by rememberSaveable { mutableStateOf("") }
     var pendingAttachments by remember { mutableStateOf(emptyList<ChatAttachment>()) }
     var importingAttachments by remember { mutableStateOf(false) }
+    var cameraCaptureUri by rememberSaveable { mutableStateOf<String?>(null) }
+    var cameraCapturePath by rememberSaveable { mutableStateOf<String?>(null) }
+    var cameraCaptureTemporary by rememberSaveable { mutableStateOf(false) }
     var editingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var regeneratingMessage by remember { mutableStateOf<ChatMessage?>(null) }
     var editDraft by rememberSaveable { mutableStateOf("") }
@@ -393,6 +399,41 @@ private fun NatterScreen(
     var activeProviderId by rememberSaveable { mutableStateOf(preferences.getString("active_provider_id", "") ?: "") }
     val activeProviderName = apiProviders.firstOrNull { it.id == activeProviderId }?.name ?: "Ollama"
     val compactUi = uiPreferences.spacing == "Compact"
+
+    val cameraCaptureLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.TakePicture(),
+    ) { captured ->
+        val uri = cameraCaptureUri
+        val path = cameraCapturePath
+        val temporary = cameraCaptureTemporary
+        cameraCaptureUri = null
+        cameraCapturePath = null
+        if (captured && uri != null) {
+            scope.launch {
+                importingAttachments = true
+                try {
+                    if (pendingAttachments.size >= MAX_CHAT_ATTACHMENTS) {
+                        android.widget.Toast.makeText(context, "A message can include up to $MAX_CHAT_ATTACHMENTS attachments", android.widget.Toast.LENGTH_SHORT).show()
+                    } else {
+                        runCatching {
+                            withContext(Dispatchers.IO) {
+                                importPhotoAttachment(context, android.net.Uri.parse(uri), temporary = temporary)
+                            }
+                        }.onSuccess { attachment ->
+                            pendingAttachments = pendingAttachments + attachment
+                        }.onFailure { exception ->
+                            android.widget.Toast.makeText(context, exception.message ?: "Could not add this photo", android.widget.Toast.LENGTH_LONG).show()
+                        }
+                    }
+                } finally {
+                    discardCameraCapture(context, path)
+                    importingAttachments = false
+                }
+            }
+        } else {
+            discardCameraCapture(context, path)
+        }
+    }
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(MAX_CHAT_ATTACHMENTS),
@@ -1315,6 +1356,28 @@ private fun NatterScreen(
                         thinkingEffort = thinkingEffort,
                         onThinkingEffortChange = ::setThinkingEffort,
                         onAddPhotos = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
+                        onAddCamera = {
+                            if (pendingAttachments.size >= MAX_CHAT_ATTACHMENTS) {
+                                android.widget.Toast.makeText(context, "A message can include up to $MAX_CHAT_ATTACHMENTS attachments", android.widget.Toast.LENGTH_SHORT).show()
+                            } else {
+                                runCatching { createCameraCapture(context) }
+                                    .onSuccess { capture ->
+                                        cameraCaptureUri = capture.uri.toString()
+                                        cameraCapturePath = capture.path
+                                        cameraCaptureTemporary = incognitoChat
+                                        runCatching { cameraCaptureLauncher.launch(capture.uri) }
+                                            .onFailure { exception ->
+                                                discardCameraCapture(context, capture.path)
+                                                cameraCaptureUri = null
+                                                cameraCapturePath = null
+                                                android.widget.Toast.makeText(context, exception.message ?: "No camera app is available", android.widget.Toast.LENGTH_LONG).show()
+                                            }
+                                    }
+                                    .onFailure { exception ->
+                                        android.widget.Toast.makeText(context, exception.message ?: "Could not open the camera", android.widget.Toast.LENGTH_LONG).show()
+                                    }
+                            }
+                        },
                         onAddTextFile = {
                         textFilePicker.launch(arrayOf("*/*"))
                         },
@@ -1432,25 +1495,15 @@ private fun NatterMenuItem(
     label: String,
     icon: ImageVector,
     enabled: Boolean = true,
-    supportingText: String? = null,
     onClick: () -> Unit,
 ) {
     DropdownMenuItem(
         text = {
-            Column {
-                Text(
-                    label,
-                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-                supportingText?.let {
-                    Text(
-                        it,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f),
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-            }
+            Text(
+                label,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
+                style = MaterialTheme.typography.bodyMedium,
+            )
         },
         leadingIcon = {
             Icon(
@@ -1847,6 +1900,7 @@ private fun AttachmentStrip(
     modifier: Modifier = Modifier,
     onRemove: ((ChatAttachment) -> Unit)? = null,
 ) {
+    var previewedImage by remember { mutableStateOf<ChatAttachment?>(null) }
     Row(
         modifier = modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -1872,9 +1926,12 @@ private fun AttachmentStrip(
                     if (imagePreview != null) {
                         Image(
                             bitmap = imagePreview,
-                            contentDescription = attachment.name,
+                            contentDescription = "Preview ${attachment.name}",
                             contentScale = ContentScale.Crop,
-                            modifier = Modifier.size(width = 54.dp, height = 46.dp).clip(natterShape(9.dp)),
+                            modifier = Modifier
+                                .size(width = 54.dp, height = 46.dp)
+                                .clip(natterShape(9.dp))
+                                .clickable { previewedImage = attachment },
                         )
                         Spacer(Modifier.width(7.dp))
                     }
@@ -1899,6 +1956,49 @@ private fun AttachmentStrip(
                         }
                     }
                 }
+            }
+        }
+    }
+    previewedImage?.let { attachment ->
+        ImagePreviewDialog(attachment, onDismiss = { previewedImage = null })
+    }
+}
+
+@Composable
+private fun ImagePreviewDialog(attachment: ChatAttachment, onDismiss: () -> Unit) {
+    val image = produceState<androidx.compose.ui.graphics.ImageBitmap?>(null, attachment.localPath) {
+        value = withContext(Dispatchers.IO) {
+            runCatching { attachment.localPath?.let { BitmapFactory.decodeFile(it) }?.asImageBitmap() }.getOrNull()
+        }
+    }.value
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false),
+    ) {
+        Box(
+            modifier = Modifier.fillMaxSize().background(Color.Black.copy(alpha = 0.96f)),
+            contentAlignment = Alignment.Center,
+        ) {
+            if (image != null) {
+                Image(
+                    bitmap = image,
+                    contentDescription = attachment.name,
+                    contentScale = ContentScale.Fit,
+                    modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 64.dp),
+                )
+            } else {
+                Text("Preview unavailable", color = Color.White, style = MaterialTheme.typography.bodyMedium)
+            }
+            Text(
+                attachment.name,
+                modifier = Modifier.align(Alignment.BottomStart).padding(start = 20.dp, bottom = 22.dp, end = 72.dp),
+                color = Color.White.copy(alpha = 0.78f),
+                style = MaterialTheme.typography.labelMedium,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+            IconButton(onClick = onDismiss, modifier = Modifier.align(Alignment.TopEnd).padding(8.dp).size(44.dp)) {
+                Icon(Icons.Default.Close, contentDescription = "Close image preview", tint = Color.White, modifier = Modifier.size(22.dp))
             }
         }
     }
@@ -2659,6 +2759,7 @@ private fun Composer(
     thinkingEffort: String?,
     onThinkingEffortChange: (String?) -> Unit,
     onAddPhotos: () -> Unit,
+    onAddCamera: () -> Unit,
     onAddTextFile: () -> Unit,
     onRemoveAttachment: (ChatAttachment) -> Unit,
     compact: Boolean,
@@ -2781,30 +2882,29 @@ private fun Composer(
                             containerColor = MaterialTheme.colorScheme.surface,
                             tonalElevation = 2.dp,
                         ) {
-                            Text(
-                                "ADD TO MESSAGE",
-                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelSmall,
-                                letterSpacing = 0.8.sp,
-                            )
-                            Text(
-                                "${attachments.size} of $MAX_CHAT_ATTACHMENTS attachments used",
-                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp),
-                                color = Muted,
-                                style = MaterialTheme.typography.labelSmall,
-                            )
+                            Row(
+                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text("Attachments", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
+                                Spacer(Modifier.weight(1f))
+                                Text("${attachments.size}/$MAX_CHAT_ATTACHMENTS", color = Muted, style = MaterialTheme.typography.labelSmall)
+                            }
+                            HorizontalDivider(color = Outline.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 12.dp))
                             NatterMenuItem(
-                                "Photos and screenshots",
+                                "Camera",
+                                Icons.Default.PhotoCamera,
+                                enabled = attachmentSlotsAvailable > 0,
+                            ) { attachmentsExpanded = false; onAddCamera() }
+                            NatterMenuItem(
+                                "Photos",
                                 Icons.Default.Image,
                                 enabled = attachmentSlotsAvailable > 0,
-                                supportingText = "Choose images from your phone",
                             ) { attachmentsExpanded = false; onAddPhotos() }
                             NatterMenuItem(
-                                "Text, code, or data files",
+                                "File",
                                 Icons.AutoMirrored.Filled.InsertDriveFile,
                                 enabled = canAddTextFile,
-                                supportingText = "TXT, Markdown, JSON, and source code",
                             ) { attachmentsExpanded = false; onAddTextFile() }
                             if (attachmentSlotsAvailable == 0) {
                                 Text(
