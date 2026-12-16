@@ -49,6 +49,7 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.items
@@ -1398,6 +1399,8 @@ private fun NatterScreen(
             }
             FloatingChatControls(
                 modifier = Modifier.align(Alignment.TopCenter),
+                chatTitle = conversationTitle,
+                canDeleteChat = conversationId != null && !incognitoChat,
                 incognito = incognitoChat,
                 onOpenChats = { scope.launch { drawerState.open() } },
                 onIncognito = { startNewChat(incognito = !incognitoChat) },
@@ -1407,6 +1410,7 @@ private fun NatterScreen(
                 onShowMemories = { chatActionMenu = false; showMemories = true },
                 onShowAppearance = { chatActionMenu = false; showAppearance = true },
                 onShowConnection = { chatActionMenu = false; showSettings = true },
+                onDeleteChat = { conversationId?.let(::deleteChat) },
             )
         }
         if (showAppearance) {
@@ -1495,28 +1499,71 @@ private fun NatterMenuItem(
     label: String,
     icon: ImageVector,
     enabled: Boolean = true,
+    destructive: Boolean = false,
     onClick: () -> Unit,
 ) {
     DropdownMenuItem(
         text = {
             Text(
                 label,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
-                style = MaterialTheme.typography.bodyMedium,
+                color = (if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
+                    .copy(alpha = if (enabled) 1f else 0.38f),
+                style = MaterialTheme.typography.bodyLarge,
             )
         },
         leadingIcon = {
             Icon(
                 icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f),
-                modifier = Modifier.size(19.dp),
+                tint = (if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                    .copy(alpha = if (enabled) 1f else 0.38f),
+                modifier = Modifier.size(22.dp),
             )
         },
+        modifier = Modifier.heightIn(min = 56.dp),
         onClick = onClick,
         enabled = enabled,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
     )
+}
+
+@Composable
+private fun AttachmentMenuItem(
+    label: String,
+    icon: ImageVector,
+    enabled: Boolean,
+    onClick: () -> Unit,
+) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(natterShape(20.dp))
+            .clickable(enabled = enabled, onClick = onClick)
+            .padding(horizontal = 10.dp, vertical = 8.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(14.dp),
+    ) {
+        Surface(
+            modifier = Modifier.size(52.dp),
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.09f else 0.04f),
+        ) {
+            Box(contentAlignment = Alignment.Center) {
+                Icon(
+                    icon,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
+                    modifier = Modifier.size(25.dp),
+                )
+            }
+        }
+        Text(
+            label,
+            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
+            style = MaterialTheme.typography.titleMedium,
+            fontWeight = FontWeight.Medium,
+        )
+    }
 }
 
 @Composable
@@ -1530,6 +1577,8 @@ private fun NatterMenuDivider() {
 @Composable
 private fun FloatingChatControls(
     modifier: Modifier = Modifier,
+    chatTitle: String,
+    canDeleteChat: Boolean,
     incognito: Boolean,
     onOpenChats: () -> Unit,
     onIncognito: () -> Unit,
@@ -1539,7 +1588,9 @@ private fun FloatingChatControls(
     onShowMemories: () -> Unit,
     onShowAppearance: () -> Unit,
     onShowConnection: () -> Unit,
+    onDeleteChat: () -> Unit,
 ) {
+    var confirmDelete by remember { mutableStateOf(false) }
     Row(
         modifier = modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
@@ -1569,16 +1620,18 @@ private fun FloatingChatControls(
             DropdownMenu(
                 expanded = actionsExpanded,
                 onDismissRequest = { onActionsExpandedChange(false) },
-                shape = natterShape(18.dp),
-                containerColor = MaterialTheme.colorScheme.surface,
+                modifier = Modifier.widthIn(min = 280.dp, max = 320.dp),
+                shape = natterShape(24.dp),
+                containerColor = MaterialTheme.colorScheme.surfaceVariant,
                 tonalElevation = 2.dp,
             ) {
                 Text(
-                    "CHAT OPTIONS",
-                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+                    chatTitle.ifBlank { "Chat options" },
+                    modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 10.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.labelSmall,
-                    letterSpacing = 0.8.sp,
+                    style = MaterialTheme.typography.titleMedium,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
                 )
                 NatterMenuItem("New chat", Icons.Default.Add) { onActionsExpandedChange(false); onNewChat() }
                 NatterMenuItem(if (incognito) "Exit incognito chat" else "Incognito chat", Icons.Default.VisibilityOff) {
@@ -1589,8 +1642,28 @@ private fun FloatingChatControls(
                 NatterMenuItem("Memory", Icons.Default.BookmarkBorder) { onShowMemories() }
                 NatterMenuItem("Theme", Icons.Default.Settings) { onShowAppearance() }
                 NatterMenuItem("Model sources", Icons.Default.Wifi) { onShowConnection() }
+                if (canDeleteChat) {
+                    NatterMenuDivider()
+                    NatterMenuItem("Delete chat", Icons.Default.Delete, destructive = true) {
+                        onActionsExpandedChange(false)
+                        confirmDelete = true
+                    }
+                }
             }
         }
+    }
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            title = { Text("Delete chat?") },
+            text = { Text("This chat will be permanently deleted from this phone.") },
+            confirmButton = {
+                TextButton(onClick = { confirmDelete = false; onDeleteChat() }) {
+                    Text("Delete", color = MaterialTheme.colorScheme.error)
+                }
+            },
+            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
+        )
     }
 }
 
@@ -2878,48 +2951,24 @@ private fun Composer(
                         DropdownMenu(
                             expanded = attachmentsExpanded,
                             onDismissRequest = { attachmentsExpanded = false },
-                            shape = natterShape(18.dp),
-                            containerColor = MaterialTheme.colorScheme.surface,
+                            modifier = Modifier.widthIn(min = 260.dp, max = 300.dp).padding(vertical = 6.dp),
+                            shape = natterShape(26.dp),
+                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
                             tonalElevation = 2.dp,
                         ) {
-                            Row(
-                                modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 9.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                Text("Attachments", color = MaterialTheme.colorScheme.onSurface, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                                Spacer(Modifier.weight(1f))
-                                Text("${attachments.size}/$MAX_CHAT_ATTACHMENTS", color = Muted, style = MaterialTheme.typography.labelSmall)
-                            }
-                            HorizontalDivider(color = Outline.copy(alpha = 0.6f), modifier = Modifier.padding(horizontal = 12.dp))
-                            NatterMenuItem(
-                                "Camera",
-                                Icons.Default.PhotoCamera,
-                                enabled = attachmentSlotsAvailable > 0,
-                            ) { attachmentsExpanded = false; onAddCamera() }
-                            NatterMenuItem(
-                                "Photos",
-                                Icons.Default.Image,
-                                enabled = attachmentSlotsAvailable > 0,
-                            ) { attachmentsExpanded = false; onAddPhotos() }
-                            NatterMenuItem(
-                                "File",
-                                Icons.AutoMirrored.Filled.InsertDriveFile,
-                                enabled = canAddTextFile,
-                            ) { attachmentsExpanded = false; onAddTextFile() }
-                            if (attachmentSlotsAvailable == 0) {
-                                Text(
-                                    "Remove an attachment to add another.",
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                    color = Muted,
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
-                            } else if (!canAddTextFile) {
-                                Text(
-                                    "Text file limit reached for this message.",
-                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
-                                    color = Muted,
-                                    style = MaterialTheme.typography.labelSmall,
-                                )
+                            Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                                AttachmentMenuItem("Camera", Icons.Default.PhotoCamera, attachmentSlotsAvailable > 0) {
+                                    attachmentsExpanded = false
+                                    onAddCamera()
+                                }
+                                AttachmentMenuItem("Photos", Icons.Default.Image, attachmentSlotsAvailable > 0) {
+                                    attachmentsExpanded = false
+                                    onAddPhotos()
+                                }
+                                AttachmentMenuItem("File", Icons.AutoMirrored.Filled.InsertDriveFile, canAddTextFile) {
+                                    attachmentsExpanded = false
+                                    onAddTextFile()
+                                }
                             }
                         }
                     }

@@ -55,6 +55,8 @@ Use the Android system sans-serif and Material 3 type roles. Keep message text c
 - Use a single filled primary action for the highest-priority action in a surface. Use outlined or quiet controls for secondary actions.
 - Keep controls at least 40 dp high, use clear icon descriptions, and maintain visible focus/selection states.
 - Keep model/source status in the drawer and model-source controls. State labels must not imply that the app only supports Ollama.
+- Style the plus-button attachment picker as a rounded floating panel with large circular icon tiles and the short actions **Camera**, **Photos**, and **File**.
+- Style the top-right chat menu as a wider rounded panel with the current chat title as its header, generous icon rows, and destructive actions clearly separated and colored.
 - Render **Jump to latest** as a small circular down-arrow button with the accessibility label “Jump to latest”; do not show a text pill.
 - Keep the composer unified: attachments belong inside its outline, model selection and context controls stay secondary to the input, and the send/stop action remains visually balanced with the composer.
 - Use the same surface, border, shape, and spacing roles in menus, bottom sheets, dialogs, model selection, and context details.
