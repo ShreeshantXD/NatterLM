@@ -74,6 +74,7 @@ import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
@@ -2862,6 +2863,11 @@ private fun ModelPickerSheet(
 ) {
     var pendingDeletion by remember { mutableStateOf<ApiProviderProfile?>(null) }
     var thinkingMenuExpanded by remember(activeProviderId, selectedModel) { mutableStateOf(false) }
+    var modelQuery by rememberSaveable(activeProviderId) { mutableStateOf("") }
+    val filteredModels = remember(models, modelQuery) {
+        val query = modelQuery.trim()
+        if (query.isEmpty()) models else models.filter { it.contains(query, ignoreCase = true) }
+    }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
@@ -2996,12 +3002,37 @@ private fun ModelPickerSheet(
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                 )
+            } else {
+                OutlinedTextField(
+                    value = modelQuery,
+                    onValueChange = { modelQuery = it.take(120) },
+                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
+                    label = { Text("Search models") },
+                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
+                    trailingIcon = if (modelQuery.isNotEmpty()) {
+                        {
+                            IconButton(onClick = { modelQuery = "" }) {
+                                Icon(Icons.Default.Close, contentDescription = "Clear model search")
+                            }
+                        }
+                    } else null,
+                    singleLine = true,
+                    shape = natterShape(14.dp),
+                )
+            }
+            if (models.isNotEmpty() && filteredModels.isEmpty() && modelQuery.isNotBlank()) {
+                Text(
+                    "No models match “${modelQuery.trim()}”.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
+                )
             }
             LazyColumn(
                 modifier = Modifier.fillMaxWidth().heightIn(max = 250.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                items(models, key = { it }) { item ->
+                items(filteredModels, key = { it }) { item ->
                     val selected = item == selectedModel
                     Surface(
                         modifier = Modifier.fillMaxWidth().clip(natterShape(16.dp)).clickable { onSelect(item) },
