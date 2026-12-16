@@ -2084,7 +2084,7 @@ private fun MessageBubble(
                     message.content.isBlank() && message.thinkingContent.isNullOrBlank()
                 ) {
                     val shimmerStart = shimmerProgress * 240f - 120f
-                    val shimmerHighlight = lerp(Muted, MaterialTheme.colorScheme.onSurface, 0.5f)
+                    val shimmerHighlight = Color.White
                     val waitingBrush = Brush.linearGradient(
                         colorStops = arrayOf(0f to Muted, 0.43f to Muted, 0.5f to shimmerHighlight, 0.57f to Muted, 1f to Muted),
                         start = Offset(shimmerStart, 0f),
@@ -2134,7 +2134,7 @@ private fun MessageBubble(
                                     Spacer(Modifier.width(8.dp))
                                     val shimmerSpread = (thinkingLabelWidth * 0.35f).coerceAtLeast(34f)
                                     val shimmerStart = shimmerProgress * (thinkingLabelWidth + shimmerSpread * 2f) - shimmerSpread
-                                    val shimmerHighlight = lerp(Muted, MaterialTheme.colorScheme.onSurface, 0.5f)
+                                    val shimmerHighlight = Color.White
                                     val shimmerBrush = Brush.linearGradient(
                                         colorStops = arrayOf(
                                             0f to Muted,
