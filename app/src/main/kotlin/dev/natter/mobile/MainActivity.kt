@@ -76,7 +76,7 @@ import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PhotoCamera
-import androidx.compose.material.icons.filled.Psychology
+import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.BookmarkBorder
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
@@ -141,6 +141,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.drawscope.Stroke
 import androidx.compose.ui.graphics.drawscope.rotate
 import androidx.compose.ui.graphics.Shape
@@ -2996,7 +2997,7 @@ private fun Composer(
     val generationBorderRotation by borderTransition.animateFloat(
         initialValue = 0f,
         targetValue = 360f,
-        animationSpec = infiniteRepeatable(animation = tween(2_400, easing = LinearEasing)),
+        animationSpec = infiniteRepeatable(animation = tween(4_000, easing = LinearEasing)),
         label = "generation border rotation",
     )
     var attachmentsExpanded by remember { mutableStateOf(false) }
@@ -3031,14 +3032,37 @@ private fun Composer(
                 .animateContentSize(animationSpec = androidx.compose.animation.core.spring(dampingRatio = 0.86f, stiffness = 520f))
                 .drawWithCache {
                     val sweep = Brush.sweepGradient(
-                        colors = listOf(Color.Transparent, Mint.copy(alpha = 0.24f), Mint, Color.Transparent),
+                        colorStops = arrayOf(
+                            0f to Color.Transparent,
+                            0.055f to Mint.copy(alpha = 0.48f),
+                            0.083f to Mint,
+                            0.139f to Mint.copy(alpha = 0.42f),
+                            0.25f to Color.Transparent,
+                            1f to Color.Transparent,
+                        ),
                         center = Offset(size.width / 2f, size.height / 2f),
                     )
                     onDrawWithContent {
                         drawContent()
                         if (generating) {
                             rotate(generationBorderRotation, pivot = Offset(size.width / 2f, size.height / 2f)) {
-                                drawRoundRect(sweep, cornerRadius = CornerRadius(16.dp.toPx()), style = Stroke(width = 2.dp.toPx()))
+                                val inset = 1.5.dp.toPx()
+                                val borderSize = Size(size.width - inset * 2f, size.height - inset * 2f)
+                                val borderCorner = CornerRadius(14.5.dp.toPx())
+                                drawRoundRect(
+                                    sweep,
+                                    topLeft = Offset(inset, inset),
+                                    size = borderSize,
+                                    cornerRadius = borderCorner,
+                                    style = Stroke(width = 4.dp.toPx()),
+                                )
+                                drawRoundRect(
+                                    sweep,
+                                    topLeft = Offset(inset, inset),
+                                    size = borderSize,
+                                    cornerRadius = borderCorner,
+                                    style = Stroke(width = 1.6.dp.toPx()),
+                                )
                             }
                         }
                     }
@@ -3666,7 +3690,7 @@ private fun ThinkingModeButton(
         contentAlignment = Alignment.Center,
     ) {
         if (loading) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp, color = color)
-        else Icon(Icons.Default.Psychology, contentDescription = null, tint = color, modifier = Modifier.size(19.dp))
+        else Icon(Icons.Default.Lightbulb, contentDescription = null, tint = color, modifier = Modifier.size(19.dp))
     }
 }
 
