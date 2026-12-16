@@ -1547,7 +1547,7 @@ private fun AttachmentMenuItem(
         Surface(
             modifier = Modifier.size(44.dp),
             shape = CircleShape,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.09f else 0.04f),
+            color = MaterialTheme.colorScheme.surfaceVariant,
             border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)),
         ) {
             Box(contentAlignment = Alignment.Center) {
@@ -1627,7 +1627,7 @@ private fun FloatingChatControls(
                     .clip(natterShape(22.dp))
                     .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline), natterShape(22.dp)),
                 shape = natterShape(24.dp),
-                containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                containerColor = MaterialTheme.colorScheme.surface,
                 tonalElevation = 2.dp,
             ) {
                 Text(
@@ -2961,7 +2961,7 @@ private fun Composer(
                                 .clip(natterShape(22.dp))
                                 .border(BorderStroke(1.dp, Outline), natterShape(22.dp)),
                             shape = natterShape(22.dp),
-                            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+                            containerColor = MaterialTheme.colorScheme.surface,
                             tonalElevation = 2.dp,
                         ) {
                             Column(Modifier.fillMaxWidth().padding(6.dp)) {
