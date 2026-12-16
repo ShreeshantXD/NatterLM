@@ -150,6 +150,7 @@ import kotlinx.coroutines.withContext
 private val Mint = Color(0xFFA6E8C4)
 private val Warning = Color(0xFFF2CB7E)
 private const val AUTO_COMPACTION_THRESHOLD = 0.80f
+private const val MAX_CHAT_ATTACHMENTS = 4
 private val LocalNatterTheme = staticCompositionLocalOf { "Natter" }
 
 private data class NatterUiPreferences(
@@ -429,12 +430,12 @@ private fun NatterScreen(
     val compactUi = uiPreferences.theme == "X" || uiPreferences.spacing == "Compact"
 
     val photoPicker = rememberLauncherForActivityResult(
-        contract = ActivityResultContracts.PickMultipleVisualMedia(4),
+        contract = ActivityResultContracts.PickMultipleVisualMedia(MAX_CHAT_ATTACHMENTS),
     ) { selectedUris ->
         if (selectedUris.isNotEmpty()) {
             scope.launch {
                 importingAttachments = true
-                val availableSlots = (4 - pendingAttachments.size).coerceAtLeast(0)
+                val availableSlots = (MAX_CHAT_ATTACHMENTS - pendingAttachments.size).coerceAtLeast(0)
                 selectedUris.take(availableSlots).forEach { uri ->
                     runCatching { withContext(Dispatchers.IO) { importPhotoAttachment(context, uri, temporary = incognitoChat) } }
                         .onSuccess { attachment -> pendingAttachments = pendingAttachments + attachment }
@@ -443,7 +444,7 @@ private fun NatterScreen(
                         }
                 }
                 if (selectedUris.size > availableSlots) {
-                    android.widget.Toast.makeText(context, "A message can include up to four attachments", android.widget.Toast.LENGTH_SHORT).show()
+                        android.widget.Toast.makeText(context, "A message can include up to $MAX_CHAT_ATTACHMENTS attachments", android.widget.Toast.LENGTH_SHORT).show()
                 }
                 importingAttachments = false
             }
@@ -462,10 +463,10 @@ private fun NatterScreen(
                 importingAttachments = true
                 runCatching { withContext(Dispatchers.IO) { importTextAttachment(context, uri, remainingTextBudget) } }
                     .onSuccess { attachment ->
-                        if (pendingAttachments.size < 4) pendingAttachments = pendingAttachments + attachment
+                        if (pendingAttachments.size < MAX_CHAT_ATTACHMENTS) pendingAttachments = pendingAttachments + attachment
                         else {
                             discardLocalAttachment(context, attachment)
-                            android.widget.Toast.makeText(context, "A message can include up to four attachments", android.widget.Toast.LENGTH_SHORT).show()
+                            android.widget.Toast.makeText(context, "A message can include up to $MAX_CHAT_ATTACHMENTS attachments", android.widget.Toast.LENGTH_SHORT).show()
                         }
                     }
                     .onFailure { exception ->
@@ -1393,13 +1394,14 @@ private fun NatterScreen(
 private fun NatterMenuItem(
     label: String,
     icon: ImageVector,
+    enabled: Boolean = true,
     onClick: () -> Unit,
 ) {
     DropdownMenuItem(
         text = {
             Text(
                 label,
-                color = MaterialTheme.colorScheme.onSurface,
+                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
                 style = MaterialTheme.typography.bodyMedium,
             )
         },
@@ -1407,11 +1409,12 @@ private fun NatterMenuItem(
             Icon(
                 icon,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f),
                 modifier = Modifier.size(19.dp),
             )
         },
         onClick = onClick,
+        enabled = enabled,
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
     )
 }
@@ -2601,6 +2604,8 @@ private fun Composer(
     val Mint = MaterialTheme.colorScheme.primary
     val Muted = MaterialTheme.colorScheme.onSurfaceVariant
     var attachmentsExpanded by remember { mutableStateOf(false) }
+    val attachmentSlotsAvailable = (MAX_CHAT_ATTACHMENTS - attachments.size).coerceAtLeast(0)
+    val canAddTextFile = attachmentSlotsAvailable > 0 && attachments.sumOf { it.textContent?.length ?: 0 } < 80_000
     Column {
         val canSend = !generating && !compacting && connected && modelAvailable && (value.isNotBlank() || attachments.isNotEmpty())
         val actionColor by animateColorAsState(
@@ -2686,13 +2691,50 @@ private fun Composer(
                 )
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Box {
-                        IconButton(onClick = { attachmentsExpanded = true }, enabled = !importingAttachments, modifier = Modifier.size(42.dp)) {
+                        IconButton(
+                            onClick = { attachmentsExpanded = true },
+                            enabled = !importingAttachments,
+                            modifier = Modifier.size(42.dp),
+                        ) {
                             if (importingAttachments) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp, color = Mint)
-                            else Icon(Icons.Default.Add, contentDescription = "Add attachments or open chat actions", tint = MaterialTheme.colorScheme.onSurfaceVariant)
+                            else Icon(
+                                Icons.Default.Add,
+                                contentDescription = if (attachmentSlotsAvailable == 0) "Attachment limit reached ($MAX_CHAT_ATTACHMENTS of $MAX_CHAT_ATTACHMENTS)" else "Add attachments",
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
                         }
                         DropdownMenu(expanded = attachmentsExpanded, onDismissRequest = { attachmentsExpanded = false }) {
-                            NatterMenuItem("Photo or screenshot", Icons.Default.Image) { attachmentsExpanded = false; onAddPhotos() }
-                            NatterMenuItem("Text file", Icons.AutoMirrored.Filled.InsertDriveFile) { attachmentsExpanded = false; onAddTextFile() }
+                            Text(
+                                "${attachments.size} of $MAX_CHAT_ATTACHMENTS attached",
+                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                color = Muted,
+                                style = MaterialTheme.typography.labelSmall,
+                            )
+                            NatterMenuItem(
+                                "Photo or screenshot",
+                                Icons.Default.Image,
+                                enabled = attachmentSlotsAvailable > 0,
+                            ) { attachmentsExpanded = false; onAddPhotos() }
+                            NatterMenuItem(
+                                "Text file",
+                                Icons.AutoMirrored.Filled.InsertDriveFile,
+                                enabled = canAddTextFile,
+                            ) { attachmentsExpanded = false; onAddTextFile() }
+                            if (attachmentSlotsAvailable == 0) {
+                                Text(
+                                    "Remove an attachment to add another.",
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                    color = Muted,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            } else if (!canAddTextFile) {
+                                Text(
+                                    "Text file limit reached for this message.",
+                                    modifier = Modifier.padding(horizontal = 14.dp, vertical = 6.dp),
+                                    color = Muted,
+                                    style = MaterialTheme.typography.labelSmall,
+                                )
+                            }
                         }
                     }
                     Surface(
