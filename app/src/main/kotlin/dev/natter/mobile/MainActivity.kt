@@ -118,7 +118,6 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
-import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.LinkAnnotation
 import androidx.compose.ui.text.SpanStyle
@@ -155,16 +154,14 @@ import kotlinx.coroutines.withContext
 
 private val Mint = Color(0xFFA6E8C4)
 private val Warning = Color(0xFFF2CB7E)
+private val XBlue = Color(0xFF1D9BF0)
 private const val AUTO_COMPACTION_THRESHOLD = 0.80f
 private const val MAX_CHAT_ATTACHMENTS = 4
-private val LocalNatterTheme = staticCompositionLocalOf { "Natter" }
 
 private data class NatterUiPreferences(
-    val theme: String = "Natter",
-    val appearance: String = "System",
-    val accent: String = "Mint",
+    val theme: String = "Default",
     val textSize: String = "Default",
-    val spacing: String = "Comfortable",
+    val spacing: String = "Compact",
 )
 
 private fun NatterUiPreferences.textScale(): Float = when (textSize) {
@@ -173,95 +170,51 @@ private fun NatterUiPreferences.textScale(): Float = when (textSize) {
     else -> 1f
 }
 
-private fun natterColorScheme(isDark: Boolean, accentName: String, themeName: String) = if (themeName == "X") {
-    if (isDark) {
-        darkColorScheme(
-            primary = Color(0xFF1D9BF0),
-            onPrimary = Color.White,
-            background = Color(0xFF000000),
-            surface = Color(0xFF000000),
-            surfaceVariant = Color(0xFF16181C),
-            onSurface = Color(0xFFE7E9EA),
-            onSurfaceVariant = Color(0xFF8B98A5),
-            secondary = Color(0xFF8B98A5),
-            outline = Color(0xFF2F3336),
-            surfaceTint = Color(0xFF1D9BF0),
-            tertiary = Color(0xFFFFD166),
-            error = Color(0xFFF4212E),
-        )
-    } else {
-        lightColorScheme(
-            primary = Color(0xFF1D9BF0),
-            onPrimary = Color.White,
-            background = Color.White,
-            surface = Color.White,
-            surfaceVariant = Color(0xFFF7F9F9),
-            onSurface = Color(0xFF0F1419),
-            onSurfaceVariant = Color(0xFF536471),
-            secondary = Color(0xFF536471),
-            outline = Color(0xFFE1E8ED),
-            surfaceTint = Color(0xFF1D9BF0),
-            tertiary = Color(0xFFB7791F),
-            error = Color(0xFFF4212E),
-        )
-    }
-} else if (isDark) {
-    val accent = when (accentName) {
-        "Blue" -> Color(0xFF91BFFF)
-        "Violet" -> Color(0xFFC7A5FF)
-        else -> Mint
-    }
+private fun natterColorScheme(isDark: Boolean, themeName: String) = if (isDark) {
+    val defaultTheme = themeName == "Default"
     darkColorScheme(
-        primary = accent,
-        onPrimary = Color(0xFF101317),
-        background = Color(0xFF101113),
-        surface = Color(0xFF191A1D),
-        surfaceVariant = Color(0xFF26282C),
-        onSurface = Color(0xFFE9E9EB),
-        onSurfaceVariant = Color(0xFFA9AAAF),
-        secondary = Color(0xFFA9AAAF),
-        outline = Color(0xFF3A3C41),
-        surfaceTint = accent,
-        tertiary = Warning,
-        error = Color(0xFFFF8F83),
+        primary = XBlue,
+        onPrimary = Color.White,
+        background = if (defaultTheme) Color(0xFF000000) else Color(0xFF101113),
+        surface = if (defaultTheme) Color(0xFF000000) else Color(0xFF191A1D),
+        surfaceVariant = if (defaultTheme) Color(0xFF16181C) else Color(0xFF26282C),
+        onSurface = if (defaultTheme) Color(0xFFE7E9EA) else Color(0xFFE9E9EB),
+        onSurfaceVariant = if (defaultTheme) Color(0xFF8B98A5) else Color(0xFFA9AAAF),
+        secondary = if (defaultTheme) Color(0xFF8B98A5) else Color(0xFFA9AAAF),
+        outline = if (defaultTheme) Color(0xFF2F3336) else Color(0xFF3A3C41),
+        surfaceTint = XBlue,
+        tertiary = if (defaultTheme) Color(0xFFFFD166) else Warning,
+        error = if (defaultTheme) Color(0xFFF4212E) else Color(0xFFFF8F83),
     )
 } else {
-    val accent = when (accentName) {
-        "Blue" -> Color(0xFF225FC0)
-        "Violet" -> Color(0xFF6941A5)
-        else -> Color(0xFF23774E)
-    }
+    val defaultTheme = themeName == "Default"
     lightColorScheme(
-        primary = accent,
+        primary = XBlue,
         onPrimary = Color.White,
-        background = Color(0xFFF7F7F8),
+        background = if (defaultTheme) Color.White else Color(0xFFF7F7F8),
         surface = Color.White,
-        surfaceVariant = Color(0xFFECEDEF),
-        onSurface = Color(0xFF1B1C1F),
-        onSurfaceVariant = Color(0xFF62646A),
-        secondary = Color(0xFF62646A),
-        outline = Color(0xFFD4D6DA),
-        surfaceTint = accent,
-        tertiary = Color(0xFF8B5C00),
-        error = Color(0xFFB3261E),
+        surfaceVariant = if (defaultTheme) Color(0xFFF7F9F9) else Color(0xFFECEDEF),
+        onSurface = if (defaultTheme) Color(0xFF0F1419) else Color(0xFF1B1C1F),
+        onSurfaceVariant = if (defaultTheme) Color(0xFF536471) else Color(0xFF62646A),
+        secondary = if (defaultTheme) Color(0xFF536471) else Color(0xFF62646A),
+        outline = if (defaultTheme) Color(0xFFE1E8ED) else Color(0xFFD4D6DA),
+        surfaceTint = XBlue,
+        tertiary = if (defaultTheme) Color(0xFFB7791F) else Color(0xFF8B5C00),
+        error = if (defaultTheme) Color(0xFFF4212E) else Color(0xFFB3261E),
     )
 }
 
 @Composable
 private fun natterShape(radius: androidx.compose.ui.unit.Dp): Shape {
-    val xInspired = LocalNatterTheme.current == "X"
-    return RoundedCornerShape(if (xInspired) minOf(radius, 16.dp) else radius)
+    return RoundedCornerShape(minOf(radius, 16.dp))
 }
 
 @Composable
 private fun natterMotionDuration(durationMillis: Int): Int =
-    if (LocalNatterTheme.current == "X") durationMillis.coerceAtMost(180) else durationMillis
+    durationMillis.coerceAtMost(180)
 
-private fun natterShapes(themeName: String) = if (themeName == "X") {
+private fun natterShapes() =
     Shapes(small = RoundedCornerShape(6.dp), medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(14.dp))
-} else {
-    Shapes()
-}
 
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -276,19 +229,24 @@ class MainActivity : ComponentActivity() {
             var uiPreferences by remember {
                 mutableStateOf(
                     NatterUiPreferences(
-                        theme = uiPreferencesStore.getString("theme", "Natter") ?: "Natter",
-                        appearance = uiPreferencesStore.getString("appearance", "System") ?: "System",
-                        accent = uiPreferencesStore.getString("accent", "Mint") ?: "Mint",
+                        theme = when (val savedTheme = uiPreferencesStore.getString("theme", null)) {
+                            "Default", "Light", "Dark" -> savedTheme
+                            else -> when (uiPreferencesStore.getString("appearance", "System")) {
+                                "Light" -> "Light"
+                                "Dark" -> "Dark"
+                                else -> "Default"
+                            }
+                        } ?: "Default",
                         textSize = uiPreferencesStore.getString("textSize", "Default") ?: "Default",
-                        spacing = uiPreferencesStore.getString("spacing", "Comfortable") ?: "Comfortable",
+                        spacing = uiPreferencesStore.getString("spacing", "Compact") ?: "Compact",
                     ),
                 )
             }
             val systemDark = isSystemInDarkTheme()
-            val isDark = when (uiPreferences.appearance) {
+            val isDark = when (uiPreferences.theme) {
                 "Light" -> false
-                "System" -> systemDark
-                else -> true
+                "Dark" -> true
+                else -> systemDark
             }
             val density = LocalDensity.current
             LaunchedEffect(isDark) {
@@ -302,26 +260,22 @@ class MainActivity : ComponentActivity() {
             androidx.compose.runtime.CompositionLocalProvider(
                 LocalDensity provides Density(density.density, density.fontScale * uiPreferences.textScale()),
             ) {
-                androidx.compose.runtime.CompositionLocalProvider(LocalNatterTheme provides uiPreferences.theme) {
-                    MaterialTheme(
-                        colorScheme = natterColorScheme(isDark, uiPreferences.accent, uiPreferences.theme),
-                        shapes = natterShapes(uiPreferences.theme),
-                    ) {
-                        NatterScreen(
+                MaterialTheme(
+                    colorScheme = natterColorScheme(isDark, uiPreferences.theme),
+                    shapes = natterShapes(),
+                ) {
+                    NatterScreen(
                         replyViewModel = replyViewModel,
                         uiPreferences = uiPreferences,
                         onUiPreferencesChange = { updated ->
                             uiPreferences = updated
                             uiPreferencesStore.edit()
                                 .putString("theme", updated.theme)
-                                .putString("appearance", updated.appearance)
-                                .putString("accent", updated.accent)
                                 .putString("textSize", updated.textSize)
                                 .putString("spacing", updated.spacing)
                                 .apply()
                         },
-                        )
-                    }
+                    )
                 }
             }
         }
@@ -438,7 +392,7 @@ private fun NatterScreen(
     var apiProviders by remember { mutableStateOf(apiProviderStore.load()) }
     var activeProviderId by rememberSaveable { mutableStateOf(preferences.getString("active_provider_id", "") ?: "") }
     val activeProviderName = apiProviders.firstOrNull { it.id == activeProviderId }?.name ?: "Ollama"
-    val compactUi = uiPreferences.theme == "X" || uiPreferences.spacing == "Compact"
+    val compactUi = uiPreferences.spacing == "Compact"
 
     val photoPicker = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.PickMultipleVisualMedia(MAX_CHAT_ATTACHMENTS),
@@ -1387,7 +1341,6 @@ private fun NatterScreen(
             }
             FloatingChatControls(
                 modifier = Modifier.align(Alignment.TopCenter),
-                connected = connected,
                 incognito = incognitoChat,
                 onOpenChats = { scope.launch { drawerState.open() } },
                 onIncognito = { startNewChat(incognito = !incognitoChat) },
@@ -1520,7 +1473,6 @@ private fun NatterMenuDivider() {
 @Composable
 private fun FloatingChatControls(
     modifier: Modifier = Modifier,
-    connected: Boolean,
     incognito: Boolean,
     onOpenChats: () -> Unit,
     onIncognito: () -> Unit,
@@ -1546,40 +1498,6 @@ private fun FloatingChatControls(
                 Icon(Icons.Default.Menu, contentDescription = "Open chat sidebar", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
             }
         }
-        AnimatedVisibility(
-            visible = !connected,
-            modifier = Modifier.weight(1f).padding(horizontal = 10.dp),
-            enter = fadeIn(tween(180)) + slideInVertically(tween(natterMotionDuration(220))) { it / 2 },
-            exit = fadeOut(tween(160)) + slideOutVertically(tween(200)) { height -> -height },
-        ) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().height(42.dp).clip(CircleShape).clickable(onClick = onShowConnection),
-                shape = CircleShape,
-                color = MaterialTheme.colorScheme.tertiary.copy(alpha = 0.13f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.tertiary.copy(alpha = 0.30f)),
-            ) {
-                Row(
-                    modifier = Modifier.padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.Center,
-                ) {
-                    Icon(
-                        Icons.Default.Wifi,
-                        contentDescription = null,
-                        tint = MaterialTheme.colorScheme.tertiary,
-                        modifier = Modifier.size(15.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        "Not connected · Tap to connect",
-                        color = MaterialTheme.colorScheme.onSurface,
-                        style = MaterialTheme.typography.labelSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-            }
-        }
         Box {
             Surface(
                 modifier = Modifier.size(42.dp).clip(CircleShape).clickable { onActionsExpandedChange(true) },
@@ -1599,8 +1517,8 @@ private fun FloatingChatControls(
                 }
                 NatterMenuDivider()
                 NatterMenuItem("Memory", Icons.Default.BookmarkBorder) { onShowMemories() }
-                NatterMenuItem("Appearance", Icons.Default.Settings) { onShowAppearance() }
-                NatterMenuItem("Connection settings", Icons.Default.Wifi) { onShowConnection() }
+                NatterMenuItem("Theme", Icons.Default.Settings) { onShowAppearance() }
+                NatterMenuItem("Model sources", Icons.Default.Wifi) { onShowConnection() }
             }
         }
     }
@@ -1613,13 +1531,23 @@ private fun JumpToLatestButton(visible: Boolean, modifier: Modifier = Modifier, 
     val Mint = MaterialTheme.colorScheme.primary
     AnimatedVisibility(visible = visible, modifier = modifier, enter = fadeIn(tween(180)), exit = fadeOut(tween(240))) {
         Surface(
-            modifier = Modifier.clickable(onClick = onClick),
+            modifier = Modifier.size(44.dp),
             shape = CircleShape,
             color = SoftPanel,
             border = BorderStroke(1.dp, Outline),
             tonalElevation = 4.dp,
         ) {
-            Text("Jump to latest ↓", color = Mint, style = MaterialTheme.typography.labelLarge, modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp))
+            Box(
+                modifier = Modifier.fillMaxSize().clip(CircleShape).clickable(onClick = onClick),
+                contentAlignment = Alignment.Center,
+            ) {
+                Icon(
+                    Icons.Default.ExpandMore,
+                    contentDescription = "Jump to latest",
+                    tint = Mint,
+                    modifier = Modifier.size(25.dp),
+                )
+            }
         }
     }
 }
@@ -2333,7 +2261,12 @@ private fun ChatDrawer(
     var renameTarget by remember { mutableStateOf<LocalConversation?>(null) }
     var deleteTarget by remember { mutableStateOf<LocalConversation?>(null) }
     var draftTitle by rememberSaveable { mutableStateOf("") }
-    val selectedContainer = MaterialTheme.colorScheme.primary.copy(alpha = 0.13f)
+    var searchQuery by rememberSaveable { mutableStateOf("") }
+    val visibleConversations = remember(conversations, searchQuery) {
+        if (searchQuery.isBlank()) conversations
+        else conversations.filter { it.title.contains(searchQuery.trim(), ignoreCase = true) || it.model.contains(searchQuery.trim(), ignoreCase = true) }
+    }
+    val selectedContainer = MaterialTheme.colorScheme.primary.copy(alpha = 0.11f)
     val selectedBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
     Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
         Row(
@@ -2342,7 +2275,7 @@ private fun ChatDrawer(
         ) {
             Column(Modifier.weight(1f)) {
                 Text("NatterLM", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.35).sp)
-                Text("Your local chats", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text("Private chat history", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
             }
             IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
                 Icon(Icons.Default.Close, contentDescription = "Close chat drawer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
@@ -2373,12 +2306,41 @@ private fun ChatDrawer(
             ),
         )
         Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 8.dp, top = 20.dp, bottom = 7.dp),
+            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 6.dp, top = 16.dp, bottom = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            Text("RECENT", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, letterSpacing = 0.8.sp)
+            Text("Chats", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
             Spacer(Modifier.weight(1f))
-            Text("${conversations.size}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+            Text("${visibleConversations.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        Surface(
+            modifier = Modifier.fillMaxWidth().height(46.dp),
+            shape = natterShape(14.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)),
+        ) {
+            Row(Modifier.fillMaxSize().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
+                Spacer(Modifier.width(9.dp))
+                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
+                    if (searchQuery.isBlank()) {
+                        Text("Search chats", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
+                    }
+                    BasicTextField(
+                        value = searchQuery,
+                        onValueChange = { searchQuery = it },
+                        singleLine = true,
+                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
+                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
+                        modifier = Modifier.fillMaxWidth(),
+                    )
+                }
+                if (searchQuery.isNotBlank()) {
+                    IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(38.dp)) {
+                        Icon(Icons.Default.Close, contentDescription = "Clear chat search", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                    }
+                }
+            }
         }
         if (conversations.isEmpty()) {
             Surface(
@@ -2390,24 +2352,29 @@ private fun ChatDrawer(
                 Text("Saved chats will appear here.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(14.dp))
             }
             Spacer(Modifier.weight(1f))
+        } else if (visibleConversations.isEmpty()) {
+            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp)) {
+                Text("No matching chats", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                Text("Try another title or model name.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 3.dp))
+            }
         } else {
             LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                verticalArrangement = Arrangement.spacedBy(3.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 10.dp),
+                modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp),
+                verticalArrangement = Arrangement.spacedBy(2.dp),
+                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp),
             ) {
-                items(conversations, key = { it.id }) { chat ->
+                items(visibleConversations, key = { it.id }) { chat ->
                     var actionsExpanded by remember(chat.id) { mutableStateOf(false) }
                     val selected = chat.id == selectedId
                     Surface(
-                        modifier = Modifier.fillMaxWidth().animateContentSize(tween(160)),
-                        shape = natterShape(16.dp),
+                        modifier = Modifier.fillMaxWidth().animateContentSize(tween(natterMotionDuration(180))),
+                        shape = natterShape(13.dp),
                         color = if (selected) selectedContainer else Color.Transparent,
                         border = BorderStroke(1.dp, if (selected) selectedBorder else Color.Transparent),
                     ) {
                         Row(Modifier.padding(start = 9.dp, end = 3.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(
-                                modifier = Modifier.weight(1f).clip(natterShape(12.dp)).clickable { onOpenChat(chat) }.padding(horizontal = 7.dp, vertical = 9.dp),
+                                modifier = Modifier.weight(1f).clip(natterShape(10.dp)).clickable { onOpenChat(chat) }.padding(horizontal = 9.dp, vertical = 9.dp),
                             ) {
                                 Text(chat.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
                                 Text(chat.model.ifBlank { "No model selected" }, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
@@ -2430,21 +2397,21 @@ private fun ChatDrawer(
         Surface(
             modifier = Modifier.fillMaxWidth().clip(natterShape(15.dp)).clickable(onClick = onConnectionSettings),
             shape = natterShape(15.dp),
-            color = if (connected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.10f),
-            border = BorderStroke(1.dp, if (connected) MaterialTheme.colorScheme.primary.copy(alpha = 0.22f) else MaterialTheme.colorScheme.tertiary.copy(alpha = 0.22f)),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.66f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)),
         ) {
             Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Wifi, contentDescription = null, tint = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.tertiary, modifier = Modifier.size(18.dp))
+                Icon(Icons.Default.Wifi, contentDescription = null, tint = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                 Spacer(Modifier.width(10.dp))
                 Column(Modifier.weight(1f)) {
-                    Text(if (connected) "$connectionLabel connected" else "Not connected", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
-                    Text(if (connected) "Tap to manage provider and models" else "Tap to connect your laptop", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                    Text(if (connected) "$connectionLabel ready" else "No model source connected", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                    Text(if (connected) "Manage models and sources" else "Choose a source to start chatting", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 }
             }
         }
         Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             NavigationDrawerItem(
-                label = { Text("Appearance", style = MaterialTheme.typography.labelMedium) },
+                label = { Text("Theme", style = MaterialTheme.typography.labelMedium) },
                 selected = false,
                 onClick = onAppearance,
                 icon = { Icon(Icons.Default.Settings, contentDescription = null) },
@@ -2511,31 +2478,26 @@ private fun AppearanceSheet(
                 .padding(horizontal = 22.dp)
                 .padding(bottom = 30.dp),
         ) {
-            Text("Personalization", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
+            Text("Theme", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
             Text(
-                "Make the chat feel right for you. Changes are saved on this phone.",
+                "Choose how Natter looks. Changes are saved on this phone.",
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 4.dp, bottom = 20.dp),
             )
-            PreferenceOptions("App theme", preferences.theme, listOf("Natter", "X")) {
+            PreferenceOptions("Color mode", preferences.theme, listOf("Default", "Light", "Dark")) {
                 onChange(preferences.copy(theme = it))
             }
             Text(
-                if (preferences.theme == "X") "X inspired: black or white canvas, X blue, compact spacing, and restrained surfaces across chat and menus."
-                else "Natter: the original soft surfaces, rounded controls, and selectable accent colors.",
+                when (preferences.theme) {
+                    "Light" -> "A clean light palette with soft neutral surfaces."
+                    "Dark" -> "A simple dark palette with clear contrast for reading."
+                    else -> "The current X-inspired look, following your device's light or dark setting."
+                },
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                 style = MaterialTheme.typography.bodySmall,
                 modifier = Modifier.padding(top = 2.dp, bottom = 14.dp),
             )
-            PreferenceOptions("Appearance", preferences.appearance, listOf("Dark", "Light", "System")) {
-                onChange(preferences.copy(appearance = it))
-            }
-            if (preferences.theme == "Natter") {
-                PreferenceOptions("Accent color", preferences.accent, listOf("Mint", "Blue", "Violet")) {
-                    onChange(preferences.copy(accent = it))
-                }
-            }
             PreferenceOptions("Text size", preferences.textSize, listOf("Small", "Default", "Large")) {
                 onChange(preferences.copy(textSize = it))
             }
