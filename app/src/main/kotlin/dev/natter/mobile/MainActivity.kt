@@ -1316,16 +1316,7 @@ private fun NatterScreen(
                         onThinkingEffortChange = ::setThinkingEffort,
                         onAddPhotos = { photoPicker.launch(PickVisualMediaRequest(ActivityResultContracts.PickVisualMedia.ImageOnly)) },
                         onAddTextFile = {
-                            textFilePicker.launch(
-                                arrayOf(
-                                    "text/*",
-                                    "application/json",
-                                    "application/xml",
-                                    "application/yaml",
-                                    "application/x-yaml",
-                                    "application/javascript",
-                                ),
-                            )
+                        textFilePicker.launch(arrayOf("*/*"))
                         },
                         onRemoveAttachment = { attachment ->
                             pendingAttachments = pendingAttachments - attachment
@@ -1333,6 +1324,9 @@ private fun NatterScreen(
                         },
                         compact = compactUi,
                         onValueChange = { messageText = it },
+                        onConnectionNeeded = {
+                            if (activeProviderId.isBlank()) showSettings = true else showModelPicker = true
+                        },
                         onSend = ::sendMessage,
                         onStop = ::stopGeneration,
                     )
@@ -1438,15 +1432,25 @@ private fun NatterMenuItem(
     label: String,
     icon: ImageVector,
     enabled: Boolean = true,
+    supportingText: String? = null,
     onClick: () -> Unit,
 ) {
     DropdownMenuItem(
         text = {
-            Text(
-                label,
-                color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
-                style = MaterialTheme.typography.bodyMedium,
-            )
+            Column {
+                Text(
+                    label,
+                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+                supportingText?.let {
+                    Text(
+                        it,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = if (enabled) 1f else 0.38f),
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
         },
         leadingIcon = {
             Icon(
@@ -1509,7 +1513,20 @@ private fun FloatingChatControls(
                     Icon(Icons.Default.MoreVert, contentDescription = "Chat options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
                 }
             }
-            DropdownMenu(expanded = actionsExpanded, onDismissRequest = { onActionsExpandedChange(false) }) {
+            DropdownMenu(
+                expanded = actionsExpanded,
+                onDismissRequest = { onActionsExpandedChange(false) },
+                shape = natterShape(18.dp),
+                containerColor = MaterialTheme.colorScheme.surface,
+                tonalElevation = 2.dp,
+            ) {
+                Text(
+                    "CHAT OPTIONS",
+                    modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 6.dp),
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.labelSmall,
+                    letterSpacing = 0.8.sp,
+                )
                 NatterMenuItem("New chat", Icons.Default.Add) { onActionsExpandedChange(false); onNewChat() }
                 NatterMenuItem(if (incognito) "Exit incognito chat" else "Incognito chat", Icons.Default.VisibilityOff) {
                     onActionsExpandedChange(false)
@@ -2646,6 +2663,7 @@ private fun Composer(
     onRemoveAttachment: (ChatAttachment) -> Unit,
     compact: Boolean,
     onValueChange: (String) -> Unit,
+    onConnectionNeeded: () -> Unit,
     onSend: () -> Unit,
     onStop: () -> Unit,
 ) {
@@ -2658,8 +2676,9 @@ private fun Composer(
     var attachmentsExpanded by remember { mutableStateOf(false) }
     val attachmentSlotsAvailable = (MAX_CHAT_ATTACHMENTS - attachments.size).coerceAtLeast(0)
     val canAddTextFile = attachmentSlotsAvailable > 0 && attachments.sumOf { it.textContent?.length ?: 0 } < 80_000
+    val hasDraft = value.isNotBlank() || attachments.isNotEmpty()
     Column {
-        val canSend = !generating && !compacting && connected && modelAvailable && (value.isNotBlank() || attachments.isNotEmpty())
+        val canSend = !generating && !compacting && !importingAttachments && connected && modelAvailable && hasDraft
         val actionColor by animateColorAsState(
             targetValue = when {
                 generating -> Color(0xFFF29B91)
@@ -2755,22 +2774,37 @@ private fun Composer(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        DropdownMenu(expanded = attachmentsExpanded, onDismissRequest = { attachmentsExpanded = false }) {
+                        DropdownMenu(
+                            expanded = attachmentsExpanded,
+                            onDismissRequest = { attachmentsExpanded = false },
+                            shape = natterShape(18.dp),
+                            containerColor = MaterialTheme.colorScheme.surface,
+                            tonalElevation = 2.dp,
+                        ) {
                             Text(
-                                "${attachments.size} of $MAX_CHAT_ATTACHMENTS attached",
-                                modifier = Modifier.padding(horizontal = 14.dp, vertical = 7.dp),
+                                "ADD TO MESSAGE",
+                                modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 10.dp, bottom = 2.dp),
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                style = MaterialTheme.typography.labelSmall,
+                                letterSpacing = 0.8.sp,
+                            )
+                            Text(
+                                "${attachments.size} of $MAX_CHAT_ATTACHMENTS attachments used",
+                                modifier = Modifier.padding(horizontal = 16.dp, vertical = 3.dp),
                                 color = Muted,
                                 style = MaterialTheme.typography.labelSmall,
                             )
                             NatterMenuItem(
-                                "Photo or screenshot",
+                                "Photos and screenshots",
                                 Icons.Default.Image,
                                 enabled = attachmentSlotsAvailable > 0,
+                                supportingText = "Choose images from your phone",
                             ) { attachmentsExpanded = false; onAddPhotos() }
                             NatterMenuItem(
-                                "Text, code or data files",
+                                "Text, code, or data files",
                                 Icons.AutoMirrored.Filled.InsertDriveFile,
                                 enabled = canAddTextFile,
+                                supportingText = "TXT, Markdown, JSON, and source code",
                             ) { attachmentsExpanded = false; onAddTextFile() }
                             if (attachmentSlotsAvailable == 0) {
                                 Text(
@@ -2818,7 +2852,14 @@ private fun Composer(
                         modifier = Modifier
                             .size(48.dp)
                             .semantics { contentDescription = if (generating) "Stop reply" else "Send message" }
-                            .clickable(enabled = generating || canSend) { if (generating) onStop() else onSend() }
+                            .clickable(enabled = generating || (!compacting && !importingAttachments && hasDraft)) {
+                                when {
+                                    generating -> onStop()
+                                    compacting || importingAttachments -> Unit
+                                    !connected || !modelAvailable -> onConnectionNeeded()
+                                    hasDraft -> onSend()
+                                }
+                            }
                             .padding(4.dp),
                         contentAlignment = Alignment.Center,
                     ) {

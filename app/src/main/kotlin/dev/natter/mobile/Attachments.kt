@@ -40,27 +40,24 @@ fun ChatMessage.toChatTurn(): ChatTurn {
 }
 
 fun importPhotoAttachment(context: Context, uri: Uri, temporary: Boolean = false): ChatAttachment {
-    val sourceMimeType = context.contentResolver.getType(uri).orEmpty()
     val name = queryDisplayName(context, uri)
-    val imageExtension = name.substringAfterLast('.', "").lowercase() in setOf(
-        "jpg", "jpeg", "png", "webp", "gif", "bmp", "heic", "heif", "avif",
-    )
-    if (!sourceMimeType.startsWith("image/") && !imageExtension) throw IOException("Choose an image or screenshot.")
     val options = BitmapFactory.Options().apply { inJustDecodeBounds = true }
-    context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
-        ?: throw IOException("Could not open this image.")
+    val hasBitmapFactoryBounds = runCatching {
+        context.contentResolver.openInputStream(uri)?.use { BitmapFactory.decodeStream(it, null, options) }
+        options.outWidth > 0 && options.outHeight > 0
+    }.getOrDefault(false)
     var decoderAppliedOrientation = false
-    val bitmap = if (options.outWidth > 0 && options.outHeight > 0) {
+    val bitmap = if (hasBitmapFactoryBounds) {
         var sampleSize = 1
         while (options.outWidth / sampleSize > MAX_IMAGE_EDGE || options.outHeight / sampleSize > MAX_IMAGE_EDGE) {
             sampleSize *= 2
         }
-        context.contentResolver.openInputStream(uri)?.use {
+        runCatching { context.contentResolver.openInputStream(uri)?.use {
             BitmapFactory.decodeStream(it, null, BitmapFactory.Options().apply { inSampleSize = sampleSize })
-        } ?: decodeWithImageDecoder(context, uri)?.also { decoderAppliedOrientation = true }
+        } }.getOrNull() ?: decodeWithImageDecoder(context, uri)?.also { decoderAppliedOrientation = true }
     } else {
         decodeWithImageDecoder(context, uri)?.also { decoderAppliedOrientation = true }
-    } ?: throw IOException("This image format is not supported on this phone. Try JPEG or PNG.")
+    } ?: throw IOException("Natter couldn't read this image. Try saving it as JPEG or PNG, then attach it again.")
     val orientedBitmap = if (decoderAppliedOrientation) bitmap else applyExifOrientation(context, uri, bitmap)
     val directory = File(if (temporary) context.cacheDir else context.filesDir, ATTACHMENT_DIRECTORY)
     if (!directory.exists() && !directory.mkdirs()) {
