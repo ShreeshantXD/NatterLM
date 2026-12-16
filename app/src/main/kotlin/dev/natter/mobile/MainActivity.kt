@@ -2232,7 +2232,7 @@ private fun MessageBubble(
                 horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                if (message.content.isNotBlank()) {
+                if (message.content.isNotBlank() && (isUser || message.status == MessageStatus.COMPLETE)) {
                     IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Default.ContentCopy, contentDescription = "Copy message", tint = Muted, modifier = Modifier.size(18.dp))
                     }
