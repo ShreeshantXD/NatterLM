@@ -1,6 +1,12 @@
 # Work status
 
-Last documented checkpoint: `a27082d` (`ui: follow latest reply line during streaming`). Verify Git before using this as current state.
+Active work branch: `codex/on-device-search-agent` (branched from `03dcc2f`). This branch is reserved for the on-device search and Kotlin agent task; do not merge it to `main` without an explicit request.
+
+Baseline check: `./gradlew assembleDebug --console=plain` succeeded before changes.
+
+Current checkpoint: shared tool runtime foundation is being added in `app/src/main/kotlin/dev/natter/mobile/tools/ToolRuntime.kt`. It defines the common tool/permission/call/result boundary, bounded output, JSON argument repair, and suspendable execution off the main thread. It is not yet connected to either chat backend or the UI. Do not describe tool calling or Agent mode as available until the later phases are complete and verified.
+
+OpenCode reference review: web-accessible documentation/source summaries were consulted. A local shallow clone was attempted in the OS temp directory but the Git transfer stalled before checkout; retry later with a timeout or rely on direct source review before implementing behavior attributed to OpenCode. No OpenCode source has been copied into the app.
 
 ## Recent completed checkpoints
 
@@ -17,10 +23,12 @@ The APK was installed on the connected device at the last code checkpoint. Do no
 
 ## Known pending work
 
-1. **Mono icon assets:** User chose the recommended option to use the actual `witalihirsch/Mono-icon-theme` artwork with GPL-3.0 notices. The repository is a GNOME/Linux icon theme, so select scalable symbolic SVGs that map well to Android controls, convert only those assets to Android-compatible resources, preserve attribution/license notices, and explicitly note unavailable icon mappings. A temporary checkout is under ignored `work/Mono-icon-theme`; verify it exists before relying on it. No converted app icons have been committed yet.
-2. **Auto-scroll feel:** Latest user asked to chase the newest reply line. Current code uses a 45 ms follow loop and `animateScrollToItem`; re-evaluate carefully if the user reports visible snapping. Manual touch/scroll must continue to cancel following.
-3. **Future laptop pairing:** Safer phone pairing with firewall restricted to the phone is reserved future work. Current same-Wi-Fi setup is not paired-device firewall isolation.
-4. **Long-term feature plan:** Agent/tool execution, plugins, GitHub, projects/library, personal data integrations, scheduled tasks, local on-device inference, web search, memory management, and cross-platform clients remain roadmap items.
+1. **On-device search + Kotlin agent (active task):** implement in the user-provided phases. Search is opt-in, off by default, and its query leaves the phone. Incognito must never persist or reuse query/source/page cache. Add SSRF-safe page retrieval only after validating resolved addresses and redirect hops. Agent mode stays disabled unless explicitly enabled; no shell/command tool. Persist sources and agent sessions compatibly and test older chat records.
+
+2. **Mono icon assets:** User chose the recommended option to use the actual `witalihirsch/Mono-icon-theme` artwork with GPL-3.0 notices. The repository is a GNOME/Linux icon theme, so select scalable symbolic SVGs that map well to Android controls, convert only those assets to Android-compatible resources, preserve attribution/license notices, and explicitly note unavailable icon mappings. A temporary checkout is under ignored `work/Mono-icon-theme`; verify it exists before relying on it. No converted app icons have been committed yet.
+3. **Auto-scroll feel:** Latest user asked to chase the newest reply line. Current code uses a 45 ms follow loop and `animateScrollToItem`; re-evaluate carefully if the user reports visible snapping. Manual touch/scroll must continue to cancel following.
+4. **Future laptop pairing:** Safer phone pairing with firewall restricted to the phone is reserved future work. Current same-Wi-Fi setup is not paired-device firewall isolation.
+5. **Long-term product plan:** Projects/library, personal data integrations, scheduled tasks, local on-device inference, memory management, and cross-platform clients remain roadmap items.
 
 ## Next-step guidance
 
