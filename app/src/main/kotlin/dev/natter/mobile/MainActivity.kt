@@ -26,6 +26,7 @@ import androidx.compose.animation.animateContentSize
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
@@ -1508,7 +1509,7 @@ private fun NatterMenuItem(
                 label,
                 color = (if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface)
                     .copy(alpha = if (enabled) 1f else 0.38f),
-                style = MaterialTheme.typography.bodyLarge,
+                style = MaterialTheme.typography.bodyMedium,
             )
         },
         leadingIcon = {
@@ -1517,13 +1518,13 @@ private fun NatterMenuItem(
                 contentDescription = null,
                 tint = (if (destructive) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
                     .copy(alpha = if (enabled) 1f else 0.38f),
-                modifier = Modifier.size(22.dp),
+                modifier = Modifier.size(20.dp),
             )
         },
-        modifier = Modifier.heightIn(min = 56.dp),
+        modifier = Modifier.heightIn(min = 50.dp),
         onClick = onClick,
         enabled = enabled,
-        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
+        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 14.dp),
     )
 }
 
@@ -1539,28 +1540,29 @@ private fun AttachmentMenuItem(
             .fillMaxWidth()
             .clip(natterShape(20.dp))
             .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 10.dp, vertical = 8.dp),
+            .padding(horizontal = 8.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(14.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
         Surface(
-            modifier = Modifier.size(52.dp),
+            modifier = Modifier.size(44.dp),
             shape = CircleShape,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 0.09f else 0.04f),
+            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)),
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(
                     icon,
                     contentDescription = null,
                     tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
-                    modifier = Modifier.size(25.dp),
+                    modifier = Modifier.size(22.dp),
                 )
             }
         }
         Text(
             label,
             color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
-            style = MaterialTheme.typography.titleMedium,
+            style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.Medium,
         )
     }
@@ -1620,16 +1622,19 @@ private fun FloatingChatControls(
             DropdownMenu(
                 expanded = actionsExpanded,
                 onDismissRequest = { onActionsExpandedChange(false) },
-                modifier = Modifier.widthIn(min = 280.dp, max = 320.dp),
+                modifier = Modifier
+                    .widthIn(min = 256.dp, max = 288.dp)
+                    .clip(natterShape(22.dp))
+                    .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline), natterShape(22.dp)),
                 shape = natterShape(24.dp),
                 containerColor = MaterialTheme.colorScheme.surfaceVariant,
                 tonalElevation = 2.dp,
             ) {
                 Text(
                     chatTitle.ifBlank { "Chat options" },
-                    modifier = Modifier.fillMaxWidth().padding(start = 18.dp, end = 18.dp, top = 18.dp, bottom = 10.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 7.dp),
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.titleMedium,
+                    style = MaterialTheme.typography.titleSmall,
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
@@ -2951,12 +2956,15 @@ private fun Composer(
                         DropdownMenu(
                             expanded = attachmentsExpanded,
                             onDismissRequest = { attachmentsExpanded = false },
-                            modifier = Modifier.widthIn(min = 260.dp, max = 300.dp).padding(vertical = 6.dp),
-                            shape = natterShape(26.dp),
+                            modifier = Modifier
+                                .widthIn(min = 236.dp, max = 272.dp)
+                                .clip(natterShape(22.dp))
+                                .border(BorderStroke(1.dp, Outline), natterShape(22.dp)),
+                            shape = natterShape(22.dp),
                             containerColor = MaterialTheme.colorScheme.surfaceVariant,
                             tonalElevation = 2.dp,
                         ) {
-                            Column(Modifier.fillMaxWidth().padding(8.dp)) {
+                            Column(Modifier.fillMaxWidth().padding(6.dp)) {
                                 AttachmentMenuItem("Camera", Icons.Default.PhotoCamera, attachmentSlotsAvailable > 0) {
                                     attachmentsExpanded = false
                                     onAddCamera()
