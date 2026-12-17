@@ -32,6 +32,7 @@ data class ChatTurn(
     val imagePaths: List<String> = emptyList(),
     val toolCalls: List<BackendToolCall> = emptyList(),
     val toolCallId: String? = null,
+    val toolName: String? = null,
 )
 data class ContextUsage(val promptTokens: Int, val contextLength: Int)
 data class ThinkingOption(val value: String, val label: String)
@@ -100,7 +101,8 @@ class OllamaBackend(
             val messages = JSONArray().apply {
                 turns.forEach { turn ->
                     val message = JSONObject().put("role", turn.role).put("content", turn.content)
-                    turn.toolCallId?.let { message.put("tool_name", it) }
+                    turn.toolName?.let { message.put("tool_name", it) }
+                    turn.toolCallId?.let { message.put("tool_call_id", it) }
                     if (turn.toolCalls.isNotEmpty()) message.put("tool_calls", JSONArray().apply {
                         turn.toolCalls.forEach { call -> put(JSONObject().put("function", JSONObject().put("name", call.name).put("arguments", JSONObject(call.arguments)))) }
                     })

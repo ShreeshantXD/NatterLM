@@ -86,6 +86,7 @@ class OpenAiCompatibleBackend(
                     }
                 }
                 val message = JSONObject().put("role", turn.role).put("content", content)
+                turn.toolName?.let { message.put("name", it) }
                 turn.toolCallId?.let { message.put("tool_call_id", it) }
                 if (turn.toolCalls.isNotEmpty()) message.put("tool_calls", JSONArray().apply {
                     turn.toolCalls.forEach { call ->
