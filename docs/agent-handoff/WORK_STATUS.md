@@ -4,7 +4,9 @@ Active work branch: `codex/on-device-search-agent` (branched from `03dcc2f`). Th
 
 Baseline check: `./gradlew assembleDebug --console=plain` succeeded before changes.
 
-Current checkpoints pushed: `dc9f116` shared tool runtime foundation; `70c74d0` best-effort DuckDuckGo provider. The current uncommitted phase adds backend tool-call payloads to Ollama and OpenAI-compatible chat and assembles fragmented OpenAI tool-call arguments by index. It compiles, but tool calling is not yet looped through `ReplyViewModel`, surfaced in normal chat, or connected to Agent UI. Do not describe search or agent features as available until end-to-end wired and verified.
+Current pushed checkpoints: `dc9f116` shared tool runtime foundation; `70c74d0` best-effort DuckDuckGo provider; `7b7847a` streamed tool-call request/parsing support; `fc6175c` system prompt and bounded tool loop. The loop is not connected to `ReplyViewModel`, nor is the runtime exposed to normal chat or an Agent panel. Search-provider and loop classes are infrastructure only, not usable app features.
+
+Current uncommitted work: `ChatStore.kt` now has optional source metadata on messages with backward-compatible decoding. `MainActivity.kt` has a partial opt-in search toggle and search-before-answer dispatch in progress. This UI pass has not been compiled yet and lacks the first-use disclosure dialog and rendered source chips. Review/fix it before committing. The APK most recently installed on the phone was built before these changes.
 
 Search research: DuckDuckGo's live HTML response was inspected; current selectors include `.result`, `a.result__a`, and `.result__snippet`. A challenge response is treated as a failure and never bypassed. DuckDuckGo terms say use must be authorized and may be suspended, but do not clearly resolve automated HTML-search use; keep this provider marked best-effort and revisit legal/provider suitability before broad release. A local shallow OpenCode clone was attempted in the OS temp directory but stalled before checkout; no OpenCode source has been copied into the app.
 
@@ -23,7 +25,7 @@ The APK was installed on the connected device at the last code checkpoint. Do no
 
 ## Known pending work
 
-1. **On-device search + Kotlin agent (active task):** implement in the user-provided phases. Search is opt-in, off by default, and its query leaves the phone. Incognito must never persist or reuse query/source/page cache. Add SSRF-safe page retrieval only after validating resolved addresses and redirect hops. Agent mode stays disabled unless explicitly enabled; no shell/command tool. Persist sources and agent sessions compatibly and test older chat records.
+1. **On-device search + Kotlin agent (active task):** continue through end-to-end integration. Search is opt-in, off by default, and its query leaves the phone. Incognito must never persist or reuse query/source/page cache. Add SSRF-safe page retrieval only after validating resolved addresses and redirect hops. Agent mode stays disabled unless explicitly enabled; no shell/command tool. Persist sources and agent sessions compatibly and test older chat records.
 
 2. **Mono icon assets:** User chose the recommended option to use the actual `witalihirsch/Mono-icon-theme` artwork with GPL-3.0 notices. The repository is a GNOME/Linux icon theme, so select scalable symbolic SVGs that map well to Android controls, convert only those assets to Android-compatible resources, preserve attribution/license notices, and explicitly note unavailable icon mappings. A temporary checkout is under ignored `work/Mono-icon-theme`; verify it exists before relying on it. No converted app icons have been committed yet.
 3. **Auto-scroll feel:** Latest user asked to chase the newest reply line. Current code uses a 45 ms follow loop and `animateScrollToItem`; re-evaluate carefully if the user reports visible snapping. Manual touch/scroll must continue to cancel following.

@@ -55,7 +55,11 @@ Check source before relying on this list; it summarizes behavior, not a test rep
 
 ## Planned product areas (not implemented unless source confirms)
 
-- Agent mode that can be enabled/disabled per chat, with controlled tool calling and permission handling.
+- **Active feature work on `codex/on-device-search-agent` (incomplete):** optional web search in normal chat and a separate native Kotlin coding/task agent panel. See the user-provided phase specification in the task conversation and `WORK_STATUS.md`; do not treat the feature as shipped until all phases are wired, tested, and documented.
+- Web search requirements: off by default; disclose that queries leave the phone; app-controlled search-then-answer first, then model-directed search; SSRF-safe page reading only after verified DNS/redirect checks; no CAPTCHA bypass; provider failures/cooldowns visible; 15-minute in-memory cache bypassed entirely in incognito; persist sources only on regular chats; treat web content as untrusted.
+- Agent requirements: explicitly enabled and separate from ordinary chat; native Kotlin only, no shell or process execution; user-selected SAF workspace and persisted tree permission; tools share runtime with normal chat; default read-only operations may run, mutations ask first with a diff; bounded loop/context/output, undo, stale-write protection, cancellation and background support; Agent sessions stored separately. Agent mode remains off unless enabled.
+- The branch currently has tool/search infrastructure and an unconnected loop. There is no user-visible functioning search or agent workflow yet.
+- Agent mode with controlled tool calling and permissions (implementation requirements above).
 - GitHub integration as an early plugin/tool integration.
 - Projects, library, customization, plugins, memory, personality, contacts/email/calendar, and scheduled tasks.
 - Lite mode with minimal context overhead; more context controls and memory generation/management.

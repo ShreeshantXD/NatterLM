@@ -16,6 +16,8 @@ data class ChatAttachment(
     val textContent: String? = null,
 )
 
+data class ChatSource(val title: String, val url: String)
+
 data class ChatMessage(
     val role: String,
     val content: String,
@@ -26,6 +28,7 @@ data class ChatMessage(
     val errorDetails: String? = null,
     val thinkingContent: String? = null,
     val attachments: List<ChatAttachment> = emptyList(),
+    val sources: List<ChatSource> = emptyList(),
 )
 
 data class LocalConversation(
@@ -183,6 +186,9 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                     .put("error", message.error)
                     .put("errorDetails", message.errorDetails)
                     .put("thinkingContent", message.thinkingContent?.take(32_000))
+                    .put("sources", JSONArray().apply {
+                        message.sources.take(12).forEach { source -> put(JSONObject().put("title", source.title.take(240)).put("url", source.url.take(2_000))) }
+                    })
                     .put("attachments", JSONArray().apply {
                         message.attachments.forEach { attachment ->
                             put(
@@ -230,6 +236,15 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                             error = migratedFailure?.message ?: savedError,
                             errorDetails = if (item.isNull("errorDetails")) migratedFailure?.details else item.optString("errorDetails").takeIf { it.isNotBlank() },
                             thinkingContent = if (item.isNull("thinkingContent")) null else item.optString("thinkingContent").takeIf { it.isNotBlank() },
+                            sources = item.optJSONArray("sources")?.let { sources ->
+                                buildList {
+                                    for (sourceIndex in 0 until sources.length()) {
+                                        val source = sources.optJSONObject(sourceIndex) ?: continue
+                                        val url = source.optString("url")
+                                        if (url.startsWith("https://") || url.startsWith("http://")) add(ChatSource(source.optString("title").take(240), url.take(2_000)))
+                                    }
+                                }
+                            }.orEmpty(),
                             attachments = item.optJSONArray("attachments")?.let { attachments ->
                                 buildList {
                                     for (attachmentIndex in 0 until attachments.length()) {

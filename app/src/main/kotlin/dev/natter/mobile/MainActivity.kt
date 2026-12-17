@@ -88,6 +88,7 @@ import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Edit
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
@@ -159,6 +160,9 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
+import dev.natter.mobile.search.DuckDuckGoHtmlSearchProvider
+import dev.natter.mobile.search.SearchResponse
+import dev.natter.mobile.search.SearchUnavailableException
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.window.Dialog
@@ -369,6 +373,7 @@ private fun NatterScreen(
     }
     val preferences = remember { context.getSharedPreferences("natter", android.content.Context.MODE_PRIVATE) }
     val apiProviderStore = remember { ApiProviderStore(context) }
+    val webSearchProvider = remember { DuckDuckGoHtmlSearchProvider() }
     val chatStore = remember { ChatStore(context) }
     val scope = rememberCoroutineScope()
     val messages = remember { mutableStateListOf<ChatMessage>() }
@@ -401,6 +406,10 @@ private fun NatterScreen(
     var memories by remember { mutableStateOf(emptyList<LocalMemory>()) }
     var useMemories by remember { mutableStateOf(preferences.getBoolean("use_memories", true)) }
     var incognitoChat by remember { mutableStateOf(false) }
+    var webSearchEnabled by rememberSaveable { mutableStateOf(preferences.getBoolean("web_search_enabled", false)) }
+    var searchInProgress by remember { mutableStateOf(false) }
+    var searchDisclosureVisible by remember { mutableStateOf(false) }
+    var searchDisclosureAccepted by remember { mutableStateOf(preferences.getBoolean("web_search_disclosure_accepted", false)) }
     var models by remember { mutableStateOf(emptyList<String>()) }
     var thinkingEffort by rememberSaveable { mutableStateOf<String?>(null) }
     var thinkingControls by remember { mutableStateOf(ThinkingControls()) }
@@ -1171,10 +1180,24 @@ private fun NatterScreen(
         if (endpoint.isBlank()) discover() else connectTo(null, rediscoverOllamaOnFailure = true)
     }
 
-    fun sendMessage() {
+    fun sendMessage(searchResponse: SearchResponse? = null) {
         val typedPrompt = messageText.trim()
         val attachments = pendingAttachments.toList()
         if ((typedPrompt.isEmpty() && attachments.isEmpty()) || !connected || selectedModel.isBlank() || generating || compacting) return
+        if (webSearchEnabled && searchResponse == null && typedPrompt.isNotBlank()) {
+            if (!searchDisclosureAccepted) { searchDisclosureVisible = true; return }
+            searchInProgress = true
+            scope.launch {
+                val result = runCatching { webSearchProvider.search(typedPrompt, incognito = incognitoChat) }
+                searchInProgress = false
+                result.onSuccess { sendMessage(it) }.onFailure { failure ->
+                    if (failure is kotlinx.coroutines.CancellationException) throw failure
+                    error = failure.message ?: "Web search failed."
+                    sendMessage(SearchResponse(typedPrompt, emptyList()))
+                }
+            }
+            return
+        }
         val otherChatReply = replyViewModel.reply.value?.takeIf { it.active && it.chatId != conversationId }
         if (otherChatReply != null) {
             android.widget.Toast.makeText(context, "A reply is still running in another chat. Wait for it to finish or open that chat to stop it.", android.widget.Toast.LENGTH_LONG).show()
@@ -1196,7 +1219,8 @@ private fun NatterScreen(
         followLatest = true
         jumpButtonVisible = false
         messages.add(ChatMessage("user", prompt, attachments = attachments))
-        val assistant = ChatMessage("assistant", "", model = selectedModel, status = MessageStatus.WAITING)
+        val savedSources = searchResponse?.results.orEmpty().map { ChatSource(it.title, it.url) }
+        val assistant = ChatMessage("assistant", "", model = selectedModel, status = MessageStatus.WAITING, sources = savedSources)
         messages.add(assistant)
         contextUsage = null
         messageText = ""
@@ -1214,11 +1238,11 @@ private fun NatterScreen(
                     compacting = false
                 }
                 if (conversationId != chatId || messages.none { it.id == assistant.id }) return@launch
-                val turns = messagesForModel(messages.dropLast(1)).map(ChatMessage::toChatTurn)
+                val turns = messagesForModel(messages.dropLast(1)).map(ChatMessage::toChatTurn) + searchTurns(searchResponse)
                 startReply(chatId, assistant.id, selectedModel, turns)
             }
         } else {
-            val turns = messagesForModel(messages.dropLast(1)).map(ChatMessage::toChatTurn)
+            val turns = messagesForModel(messages.dropLast(1)).map(ChatMessage::toChatTurn) + searchTurns(searchResponse)
             startReply(chatId, assistant.id, selectedModel, turns)
         }
     }
@@ -1434,6 +1458,15 @@ private fun NatterScreen(
                         attachments = pendingAttachments,
                         importingAttachments = importingAttachments,
                         generating = generating,
+                        webSearchEnabled = webSearchEnabled,
+                        searchInProgress = searchInProgress,
+                        onToggleWebSearch = { enabled ->
+                            if (enabled && !searchDisclosureAccepted) searchDisclosureVisible = true
+                            else {
+                                webSearchEnabled = enabled
+                                preferences.edit().putBoolean("web_search_enabled", enabled).apply()
+                            }
+                        },
                         modelAvailable = selectedModel.isNotBlank(),
                         connected = connected,
                         model = selectedModel,
@@ -1509,7 +1542,7 @@ private fun NatterScreen(
                         onConnectionNeeded = {
                             if (activeProviderId.isBlank()) showSettings = true else showModelPicker = true
                         },
-                        onSend = ::sendMessage,
+                        onSend = { sendMessage() },
                         onStop = ::stopGeneration,
                     )
                 }
@@ -3089,6 +3122,9 @@ private fun Composer(
     attachments: List<ChatAttachment>,
     importingAttachments: Boolean,
     generating: Boolean,
+    webSearchEnabled: Boolean,
+    searchInProgress: Boolean,
+    onToggleWebSearch: (Boolean) -> Unit,
     modelAvailable: Boolean,
     connected: Boolean,
     model: String,
@@ -3260,6 +3296,14 @@ private fun Composer(
                                 }
                             }
                         }
+                    }
+                    IconButton(
+                        onClick = { onToggleWebSearch(!webSearchEnabled) },
+                        enabled = !generating && !searchInProgress,
+                        modifier = Modifier.size(40.dp),
+                    ) {
+                        if (searchInProgress) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp)
+                        else Icon(Icons.Default.Public, contentDescription = if (webSearchEnabled) "Web search on" else "Turn on web search", tint = if (webSearchEnabled) Mint else Muted)
                     }
                     Surface(
                         modifier = Modifier
