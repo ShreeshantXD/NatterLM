@@ -126,8 +126,19 @@ class ToolCallingLoop(
                 val fingerprint = sha256("${call.name}\n${call.arguments}")
                 val attempts = (repeated[fingerprint] ?: 0) + 1
                 repeated[fingerprint] = attempts
+                val target = describeToolTarget(call)
                 if (attempts >= 3) {
-                    onToolActivity(ToolActivity(call.name, "Paused repeated tool call", true))
+                    onToolActivity(
+                        ToolActivity(
+                            callId = call.id,
+                            toolName = call.name,
+                            target = target,
+                            status = "Paused repeated ${call.name}",
+                            note = "Stopped after 3 identical calls",
+                            finished = true,
+                            isError = true,
+                        ),
+                    )
                     turns += ChatTurn(
                         "tool",
                         "This exact tool call repeated three times. Stop retrying and answer with what you have or ask the user.",
@@ -136,13 +147,31 @@ class ToolCallingLoop(
                     )
                     continue
                 }
-                onToolActivity(ToolActivity(call.name, describeRunningTool(call), false))
+                onToolActivity(
+                    ToolActivity(
+                        callId = call.id,
+                        toolName = call.name,
+                        target = target,
+                        status = describeRunningTool(call),
+                        finished = false,
+                    ),
+                )
                 val result = try {
                     runtime.execute(context, ToolCall(call.id, call.name, call.arguments))
                 } catch (cancelled: CancellationException) {
                     throw cancelled
                 }
-                onToolActivity(ToolActivity(call.name, if (result.isError) "Needs attention" else "Complete", true))
+                onToolActivity(
+                    ToolActivity(
+                        callId = call.id,
+                        toolName = call.name,
+                        target = target,
+                        status = "${call.name} ${if (result.isError) "failed" else "done"}",
+                        note = summarizeToolResult(call.name, result.output, result.isError),
+                        finished = true,
+                        isError = result.isError,
+                    ),
+                )
                 turns += ChatTurn("tool", result.output, toolCallId = result.callId, toolName = result.name)
             }
         }
@@ -151,18 +180,43 @@ class ToolCallingLoop(
         return ToolLoopResult(usage, turns, maxSteps)
     }
 
+    private fun describeToolTarget(call: BackendToolCall): String {
+        val args = runCatching { JSONObject(call.arguments) }.getOrNull() ?: return ""
+        return when (call.name) {
+            "web_search" -> args.optString("query").takeIf { !args.isNull("query") }?.trim()?.take(140).orEmpty()
+            "web_fetch" -> args.optString("url").takeIf { !args.isNull("url") }?.trim()?.take(240).orEmpty()
+            else -> call.arguments.take(120)
+        }
+    }
+
+    private fun summarizeToolResult(toolName: String, output: String, isError: Boolean): String {
+        val clean = output.trim()
+        if (isError) return clean.lineSequence().firstOrNull().orEmpty().take(160)
+        return when (toolName) {
+            "web_search" -> {
+                val count = Regex("""^\d+\.\s+""", RegexOption.MULTILINE).findAll(clean).count()
+                if (count > 0) "$count results" else "Search complete"
+            }
+            "web_fetch" -> {
+                val title = clean.lineSequence().firstOrNull { it.startsWith("Title:") }?.removePrefix("Title:")?.trim().orEmpty()
+                if (title.isNotBlank()) title.take(120) else "Page read"
+            }
+            else -> "Done"
+        }
+    }
+
     private fun describeRunningTool(call: BackendToolCall): String {
         val args = runCatching { JSONObject(call.arguments) }.getOrNull()
         return when (call.name) {
             "web_search" -> {
-                val query = args?.optString("query")?.trim().orEmpty()
-                if (query.isNotBlank()) "Searching: \"${query.take(48)}\"" else "Searching the web..."
+                val query = args?.optString("query")?.takeIf { !args.isNull("query") }?.trim().orEmpty()
+                if (query.isNotBlank()) "web_search · \"${query.take(40)}\"" else "web_search · Searching..."
             }
             "web_fetch" -> {
-                val host = args?.optString("url")?.let { runCatching { URI(it).host }.getOrNull() }.orEmpty()
-                if (host.isNotBlank()) "Reading $host..." else "Reading web page..."
+                val host = args?.optString("url")?.takeIf { !args.isNull("url") }?.let { runCatching { URI(it).host }.getOrNull() }.orEmpty()
+                if (host.isNotBlank()) "web_fetch · $host" else "web_fetch · Reading..."
             }
-            else -> "Running ${call.name}..."
+            else -> "${call.name} · Running..."
         }
     }
 
@@ -187,4 +241,12 @@ class ToolCallingLoop(
     }
 }
 
-data class ToolActivity(val toolName: String, val status: String, val finished: Boolean)
+data class ToolActivity(
+    val callId: String = "",
+    val toolName: String,
+    val target: String = "",
+    val status: String,
+    val note: String = "",
+    val finished: Boolean,
+    val isError: Boolean = false,
+)

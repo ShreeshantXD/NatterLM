@@ -125,7 +125,7 @@ class OpenAiCompatibleBackend(
             .post(payload.toString().toRequestBody(JSON_MEDIA_TYPE))
             .build()
         val call = client.newCall(request)
-        val toolFragments = sortedMapOf<Int, ToolFragment>()
+        val toolFragments = sortedMapOf<Int, OpenAiToolFragment>()
         call.enqueue(object : Callback {
             override fun onFailure(call: Call, e: IOException) { close(e) }
             override fun onResponse(call: Call, response: Response) {
@@ -146,34 +146,15 @@ class OpenAiCompatibleBackend(
                                 }
                                 close(); return
                             }
-                            val json = runCatching { JSONObject(data) }.getOrNull() ?: continue
-                            json.optJSONObject("error")?.optString("message")?.takeIf { it.isNotBlank() }?.let {
+                            val parsed = parseOpenAiSseDataLine(data, toolFragments) ?: continue
+                            parsed.error?.let {
                                 close(IOException(it))
                                 return
                             }
-                            val delta = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta")
-                            val deltas = delta?.optJSONArray("tool_calls")
-                            if (deltas != null) {
-                                for (index in 0 until deltas.length()) {
-                                    val item = deltas.optJSONObject(index) ?: continue
-                                    val fragment = toolFragments.getOrPut(item.optInt("index")) { ToolFragment() }
-                                    item.optString("id").takeIf(String::isNotBlank)?.let { fragment.id = it }
-                                    item.optJSONObject("function")?.let { function ->
-                                        function.optString("name").takeIf(String::isNotBlank)?.let(fragment.name::append)
-                                        function.optString("arguments").takeIf(String::isNotBlank)?.let(fragment.arguments::append)
-                                    }
-                                }
-                            }
-                            val token = delta?.optString("content")?.takeIf { it.isNotEmpty() }
-                            val thinking = delta?.let { deltaObject ->
-                                sequenceOf("reasoning_content", "thinking", "reasoning")
-                                    .map { field -> deltaObject.optString(field) }
-                                    .firstOrNull(String::isNotEmpty)
-                            }
-                            if (thinking != null && trySend(ApiStreamEvent(thinking = thinking)).isFailure) {
+                            if (parsed.thinking != null && trySend(ApiStreamEvent(thinking = parsed.thinking)).isFailure) {
                                 call.cancel(); return
                             }
-                            if (token != null && trySend(ApiStreamEvent(token)).isFailure) {
+                            if (parsed.token != null && trySend(ApiStreamEvent(parsed.token)).isFailure) {
                                 call.cancel(); return
                             }
                         }
@@ -194,16 +175,49 @@ class OpenAiCompatibleBackend(
         val toolCalls: List<BackendToolCall> = emptyList(),
     )
 
-    private data class ToolFragment(
-        var id: String = "",
-        val name: StringBuilder = StringBuilder(),
-        val arguments: StringBuilder = StringBuilder(),
-    ) {
-        fun toCall() = BackendToolCall(id.ifBlank { "tool-call" }, name.toString(), arguments.toString().ifBlank { "{}" })
-    }
-
     private companion object { val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType() }
 }
+
+internal fun parseOpenAiSseDataLine(data: String, toolFragments: MutableMap<Int, OpenAiToolFragment>): OpenAiParsedDelta? {
+    val json = runCatching { JSONObject(data) }.getOrNull() ?: return null
+    val error = json.optJSONObject("error")?.optNonNullString("message")?.takeIf { it.isNotBlank() }
+    if (error != null) return OpenAiParsedDelta(error = error)
+    val delta = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta") ?: return OpenAiParsedDelta()
+    val deltas = delta.optJSONArray("tool_calls")
+    if (deltas != null) {
+        for (index in 0 until deltas.length()) {
+            val item = deltas.optJSONObject(index) ?: continue
+            val fragment = toolFragments.getOrPut(item.optInt("index")) { OpenAiToolFragment() }
+            item.optNonNullString("id")?.takeIf(String::isNotBlank)?.let { fragment.id = it }
+            item.optJSONObject("function")?.let { function ->
+                function.optNonNullString("name")?.takeIf(String::isNotBlank)?.let(fragment.name::append)
+                function.optNonNullString("arguments")?.takeIf(String::isNotEmpty)?.let(fragment.arguments::append)
+            }
+        }
+    }
+    val token = delta.optNonNullString("content")?.takeIf { it.isNotEmpty() }
+    val thinking = sequenceOf("reasoning_content", "thinking", "reasoning")
+        .mapNotNull { field -> delta.optNonNullString(field) }
+        .firstOrNull(String::isNotEmpty)
+    return OpenAiParsedDelta(token = token, thinking = thinking)
+}
+
+internal data class OpenAiParsedDelta(
+    val token: String? = null,
+    val thinking: String? = null,
+    val error: String? = null,
+)
+
+internal data class OpenAiToolFragment(
+    var id: String = "",
+    val name: StringBuilder = StringBuilder(),
+    val arguments: StringBuilder = StringBuilder(),
+) {
+    fun toCall() = BackendToolCall(id.ifBlank { "tool-call" }, name.toString(), arguments.toString().ifBlank { "{}" })
+}
+
+private fun JSONObject.optNonNullString(key: String): String? =
+    if (isNull(key)) null else optString(key)
 
 private fun normalizeOpenAiEndpoint(raw: String): String {
     val uri = runCatching { URI(raw.trim().trimEnd('/')) }.getOrElse {

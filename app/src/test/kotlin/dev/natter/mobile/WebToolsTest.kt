@@ -1,5 +1,6 @@
 package dev.natter.mobile
 
+import dev.natter.mobile.agent.ToolActivity
 import dev.natter.mobile.agent.ToolCallingLoop
 import dev.natter.mobile.agent.ToolsNotSupportedException
 import dev.natter.mobile.agent.buildChatSystemPrompt
@@ -133,7 +134,8 @@ class WebToolsTest {
         }
 
         val streamed = StringBuilder()
-        val result = ToolCallingLoop(backend, runtime, defaultSystemPrompt = null).run(
+        val activities = mutableListOf<ToolActivity>()
+        val result = ToolCallingLoop(backend, runtime, defaultSystemPrompt = null, onToolActivity = { activities += it }).run(
             model = "test-model",
             inputTurns = listOf(ChatTurn("user", "Latest Kotlin version?")),
             context = ToolContext("chat-1", incognito = true),
@@ -143,6 +145,32 @@ class WebToolsTest {
         assertEquals(2, result.steps)
         assertEquals("Kotlin 2.2 is released.", streamed.toString())
         assertEquals(listOf("Kotlin Release" to "https://kotlinlang.org"), seenSources)
+        assertEquals(2, activities.size)
+        assertEquals("web_search", activities[0].toolName)
+        assertEquals("kotlin 2.2", activities[0].target)
+        assertFalse(activities[0].finished)
+        assertTrue(activities[1].finished)
+        assertEquals("1 results", activities[1].note)
+    }
+
+    @Test
+    fun openAiSseParserIgnoresJsonNullContentAndReasoningDuringToolDeltas() {
+        val fragments = sortedMapOf<Int, OpenAiToolFragment>()
+        val line1 = """{"choices":[{"delta":{"content":null,"reasoning_content":null,"tool_calls":[{"index":0,"id":"call_1","function":{"name":"web_search","arguments":"{\"query\":"}}]}}]}"""
+        val line2 = """{"choices":[{"delta":{"content":null,"tool_calls":[{"index":0,"function":{"arguments":"\"kotlin\"}"}}]}}]}"""
+
+        val parsed1 = parseOpenAiSseDataLine(line1, fragments)
+        val parsed2 = parseOpenAiSseDataLine(line2, fragments)
+
+        assertNotNull(parsed1)
+        assertNotNull(parsed2)
+        assertNull(parsed1!!.token)
+        assertNull(parsed1.thinking)
+        assertNull(parsed2!!.token)
+        val call = fragments[0]!!.toCall()
+        assertEquals("call_1", call.id)
+        assertEquals("web_search", call.name)
+        assertEquals("""{"query":"kotlin"}""", call.arguments)
     }
 
     @Test

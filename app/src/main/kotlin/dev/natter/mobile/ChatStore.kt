@@ -18,6 +18,18 @@ data class ChatAttachment(
 
 data class ChatSource(val title: String, val url: String)
 
+enum class ActivityStepKind { THINKING, TOOL }
+enum class ActivityStepStatus { RUNNING, DONE, ERROR }
+
+data class ChatActivityStep(
+    val id: String = java.util.UUID.randomUUID().toString(),
+    val kind: ActivityStepKind,
+    val title: String,
+    val detail: String = "",
+    val note: String = "",
+    val status: ActivityStepStatus = ActivityStepStatus.DONE,
+)
+
 data class ChatMessage(
     val role: String,
     val content: String,
@@ -27,6 +39,7 @@ data class ChatMessage(
     val error: String? = null,
     val errorDetails: String? = null,
     val thinkingContent: String? = null,
+    val activitySteps: List<ChatActivityStep> = emptyList(),
     val attachments: List<ChatAttachment> = emptyList(),
     val sources: List<ChatSource> = emptyList(),
 )
@@ -186,6 +199,19 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                     .put("error", message.error)
                     .put("errorDetails", message.errorDetails)
                     .put("thinkingContent", message.thinkingContent?.take(32_000))
+                    .put("activitySteps", JSONArray().apply {
+                        message.activitySteps.take(40).forEach { step ->
+                            put(
+                                JSONObject()
+                                    .put("id", step.id)
+                                    .put("kind", step.kind.name)
+                                    .put("title", step.title.take(120))
+                                    .put("detail", step.detail.take(16_000))
+                                    .put("note", step.note.take(400))
+                                    .put("status", step.status.name),
+                            )
+                        }
+                    })
                     .put("sources", JSONArray().apply {
                         message.sources.take(12).forEach { source -> put(JSONObject().put("title", source.title.take(240)).put("url", source.url.take(2_000))) }
                     })
@@ -236,6 +262,27 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                             error = migratedFailure?.message ?: savedError,
                             errorDetails = if (item.isNull("errorDetails")) migratedFailure?.details else item.optString("errorDetails").takeIf { it.isNotBlank() },
                             thinkingContent = if (item.isNull("thinkingContent")) null else item.optString("thinkingContent").takeIf { it.isNotBlank() },
+                            activitySteps = item.optJSONArray("activitySteps")?.let { steps ->
+                                buildList {
+                                    for (stepIndex in 0 until steps.length()) {
+                                        val step = steps.optJSONObject(stepIndex) ?: continue
+                                        val kind = runCatching { ActivityStepKind.valueOf(step.optString("kind")) }.getOrNull() ?: continue
+                                        val parsedStatus = runCatching { ActivityStepStatus.valueOf(step.optString("status")) }
+                                            .getOrDefault(ActivityStepStatus.DONE)
+                                        val resolvedStatus = if (parsedStatus == ActivityStepStatus.RUNNING) ActivityStepStatus.DONE else parsedStatus
+                                        add(
+                                            ChatActivityStep(
+                                                id = step.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
+                                                kind = kind,
+                                                title = step.optString("title").take(120),
+                                                detail = step.optString("detail").take(16_000),
+                                                note = step.optString("note").take(400),
+                                                status = resolvedStatus,
+                                            ),
+                                        )
+                                    }
+                                }
+                            }.orEmpty(),
                             sources = item.optJSONArray("sources")?.let { sources ->
                                 buildList {
                                     for (sourceIndex in 0 until sources.length()) {

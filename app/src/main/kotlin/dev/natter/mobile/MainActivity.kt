@@ -808,6 +808,7 @@ private fun NatterScreen(
                 it.copy(
                     content = reply.content,
                     thinkingContent = reply.thinkingContent.takeIf(String::isNotBlank),
+                    activitySteps = reply.activitySteps,
                     model = reply.model,
                     status = reply.status,
                     error = reply.error,
@@ -829,6 +830,7 @@ private fun NatterScreen(
             if (message.id != reply.messageId) message else message.copy(
                 content = reply.content,
                 thinkingContent = reply.thinkingContent.takeIf(String::isNotBlank),
+                activitySteps = reply.activitySteps,
                 model = reply.model,
                 status = reply.status,
                 error = reply.error,
@@ -951,6 +953,7 @@ private fun NatterScreen(
                 withModel.copy(
                     content = liveReply.content,
                     thinkingContent = liveReply.thinkingContent.takeIf(String::isNotBlank),
+                    activitySteps = liveReply.activitySteps,
                     model = liveReply.model,
                     status = liveReply.status,
                     error = liveReply.error,
@@ -1283,7 +1286,7 @@ private fun NatterScreen(
         if (model.isBlank()) return
         messages.drop(index + 1).flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
         while (messages.lastIndex > index) messages.removeAt(messages.lastIndex)
-        val assistant = messages[index].copy(content = "", thinkingContent = null, status = MessageStatus.WAITING, error = null, errorDetails = null, model = model, sources = emptyList())
+        val assistant = messages[index].copy(content = "", thinkingContent = null, activitySteps = emptyList(), status = MessageStatus.WAITING, error = null, errorDetails = null, model = model, sources = emptyList())
         messages[index] = assistant
         contextUsage = null
         conversationUpdatedAt = System.currentTimeMillis()
@@ -2185,11 +2188,32 @@ private fun MessageBubble(
     var thinkingLabelWidth by remember(message.id) { mutableStateOf(120f) }
     var thinkingStartedAt by remember(message.id) { mutableStateOf<Long?>(null) }
     var thinkingElapsedSeconds by remember(message.id) { mutableStateOf(0L) }
-    val thinkingInProgress =
-        (message.status == MessageStatus.WAITING || message.status == MessageStatus.STREAMING) &&
-            message.content.isBlank() && !message.thinkingContent.isNullOrBlank()
-    LaunchedEffect(message.status, thinkingInProgress) {
-        if (thinkingInProgress) {
+    val effectiveSteps = remember(message.activitySteps, message.thinkingContent, message.status, message.content) {
+        if (message.activitySteps.isNotEmpty()) {
+            message.activitySteps
+        } else if (!message.thinkingContent.isNullOrBlank()) {
+            val activeFallback = (message.status == MessageStatus.WAITING || message.status == MessageStatus.STREAMING) && message.content.isBlank()
+            listOf(
+                ChatActivityStep(
+                    id = "fallback-thinking-${message.id}",
+                    kind = ActivityStepKind.THINKING,
+                    title = "Thinking",
+                    detail = message.thinkingContent,
+                    status = if (activeFallback) ActivityStepStatus.RUNNING else ActivityStepStatus.DONE,
+                ),
+            )
+        } else {
+            emptyList()
+        }
+    }
+    val isLiveMessage = message.status == MessageStatus.WAITING || message.status == MessageStatus.STREAMING
+    val activityInProgress = isLiveMessage && (
+        effectiveSteps.any { it.status == ActivityStepStatus.RUNNING } ||
+            !toolStatus.isNullOrBlank() ||
+            (message.content.isBlank() && effectiveSteps.isEmpty())
+        )
+    LaunchedEffect(isLiveMessage, activityInProgress) {
+        if (activityInProgress) {
             if (thinkingStartedAt == null) thinkingStartedAt = System.currentTimeMillis()
             val startedAt = thinkingStartedAt ?: System.currentTimeMillis()
             while (true) {
@@ -2214,9 +2238,7 @@ private fun MessageBubble(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if ((message.status == MessageStatus.WAITING || message.status == MessageStatus.STREAMING) &&
-                    message.content.isBlank() && message.thinkingContent.isNullOrBlank()
-                ) {
+                if (activityInProgress && effectiveSteps.isEmpty()) {
                     val shimmerStart = shimmerProgress * 240f - 120f
                     val shimmerHighlight = Color.White
                     val waitingBrush = Brush.linearGradient(
@@ -2257,9 +2279,10 @@ private fun MessageBubble(
                             modifier = Modifier.padding(bottom = if (message.content.isNotBlank()) 8.dp else 0.dp),
                         )
                     }
-                    message.thinkingContent?.takeIf(String::isNotBlank)?.let { thinking ->
-                        LaunchedEffect(thinking, thinkingInProgress) {
-                            if (thinkingInProgress) thinkingScrollState.animateScrollTo(thinkingScrollState.maxValue)
+                    if (!isUser && effectiveSteps.isNotEmpty()) {
+                        val toolCount = effectiveSteps.count { it.kind == ActivityStepKind.TOOL }
+                        LaunchedEffect(effectiveSteps.size, effectiveSteps.lastOrNull()?.detail, activityInProgress) {
+                            if (activityInProgress) thinkingScrollState.animateScrollTo(thinkingScrollState.maxValue)
                         }
                         Surface(
                             modifier = Modifier.fillMaxWidth().padding(bottom = if (message.content.isNotBlank()) 10.dp else 0.dp),
@@ -2268,10 +2291,13 @@ private fun MessageBubble(
                         ) {
                             Column {
                                 Row(
-                                    modifier = Modifier.fillMaxWidth().clickable(enabled = !thinkingInProgress) { thinkingExpanded = !thinkingExpanded }.padding(horizontal = 2.dp, vertical = 6.dp),
+                                    modifier = Modifier
+                                        .fillMaxWidth()
+                                        .clickable(enabled = !activityInProgress) { thinkingExpanded = !thinkingExpanded }
+                                        .padding(horizontal = 2.dp, vertical = 6.dp),
                                     verticalAlignment = Alignment.CenterVertically,
                                 ) {
-                                    ThinkingStatusIndicator(message.status, thinkingInProgress)
+                                    ThinkingStatusIndicator(message.status, activityInProgress)
                                     Spacer(Modifier.width(8.dp))
                                     val shimmerSpread = (thinkingLabelWidth * 0.35f).coerceAtLeast(34f)
                                     val shimmerStart = shimmerProgress * (thinkingLabelWidth + shimmerSpread * 2f) - shimmerSpread
@@ -2287,43 +2313,45 @@ private fun MessageBubble(
                                         start = Offset(shimmerStart, 0f),
                                         end = Offset(shimmerStart + shimmerSpread, 0f),
                                     )
+                                    val headerLabel = when {
+                                        !toolStatus.isNullOrBlank() -> toolStatus
+                                        activityInProgress -> "Thinking..."
+                                        else -> formatCompletedActivityHeader(thinkingElapsedSeconds, toolCount)
+                                    }
                                     Text(
-                                        when {
-                                            !toolStatus.isNullOrBlank() -> toolStatus
-                                            thinkingInProgress -> "Thinking..."
-                                            thinkingElapsedSeconds > 0 -> "Worked for ${thinkingElapsedSeconds}s"
-                                            else -> "Thinking..."
-                                        },
+                                        headerLabel,
                                         modifier = Modifier.weight(1f),
                                         onTextLayout = { layout ->
                                             val measuredWidth = layout.size.width.toFloat()
                                             if (measuredWidth > 0f && measuredWidth != thinkingLabelWidth) thinkingLabelWidth = measuredWidth
                                         },
-                                        color = if (thinkingInProgress) Color.Unspecified else Muted,
-                                        style = MaterialTheme.typography.labelLarge.copy(brush = if (thinkingInProgress) shimmerBrush else null),
+                                        color = if (activityInProgress) Color.Unspecified else Muted,
+                                        style = MaterialTheme.typography.labelLarge.copy(brush = if (activityInProgress) shimmerBrush else null),
                                         fontWeight = FontWeight.Medium,
+                                        maxLines = 1,
+                                        overflow = TextOverflow.Ellipsis,
                                     )
-                                    if (!thinkingInProgress) {
+                                    if (!activityInProgress) {
                                         Icon(
                                             if (thinkingExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                            contentDescription = if (thinkingExpanded) "Collapse thinking details" else "Expand thinking details",
+                                            contentDescription = if (thinkingExpanded) "Collapse activity details" else "Expand activity details",
                                             tint = Muted,
                                             modifier = Modifier.size(18.dp),
                                         )
                                     }
                                 }
-                                AnimatedVisibility(visible = thinkingInProgress || thinkingExpanded, enter = fadeIn(tween(140)), exit = fadeOut(tween(120))) {
-                                    SelectionContainer {
-                                        Text(
-                                            thinking,
-                                            modifier = Modifier
-                                                .fillMaxWidth()
-                                                .heightIn(max = if (thinkingInProgress) 84.dp else 220.dp)
-                                                .verticalScroll(thinkingScrollState)
-                                                .padding(start = 27.dp, end = 12.dp, bottom = 8.dp),
-                                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                            style = MaterialTheme.typography.bodySmall,
-                                        )
+                                AnimatedVisibility(visible = activityInProgress || thinkingExpanded, enter = fadeIn(tween(140)), exit = fadeOut(tween(120))) {
+                                    Column(
+                                        modifier = Modifier
+                                            .fillMaxWidth()
+                                            .heightIn(max = if (activityInProgress) 210.dp else 320.dp)
+                                            .verticalScroll(thinkingScrollState)
+                                            .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 8.dp),
+                                        verticalArrangement = Arrangement.spacedBy(8.dp),
+                                    ) {
+                                        effectiveSteps.forEach { step ->
+                                            ActivityStepItem(step = step)
+                                        }
                                     }
                                 }
                             }
@@ -3130,6 +3158,132 @@ private fun AppearanceSheet(
             }
             PreferenceOptions("Message spacing", preferences.spacing, listOf("Compact", "Comfortable")) {
                 onChange(preferences.copy(spacing = it))
+            }
+        }
+    }
+}
+
+private fun formatCompletedActivityHeader(elapsedSeconds: Long, toolCount: Int): String {
+    val toolPart = when (toolCount) {
+        0 -> ""
+        1 -> "1 tool"
+        else -> "$toolCount tools"
+    }
+    return when {
+        elapsedSeconds > 0 && toolPart.isNotEmpty() -> "Worked for ${elapsedSeconds}s · $toolPart"
+        elapsedSeconds > 0 -> "Worked for ${elapsedSeconds}s"
+        toolPart.isNotEmpty() -> "Used $toolPart"
+        else -> "Thinking"
+    }
+}
+
+@Composable
+private fun ActivityStepItem(step: ChatActivityStep) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val primary = MaterialTheme.colorScheme.primary
+    val errorColor = MaterialTheme.colorScheme.error
+    val outline = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)
+
+    if (step.kind == ActivityStepKind.THINKING) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 6.dp, end = 4.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(if (step.status == ActivityStepStatus.RUNNING) primary else muted.copy(alpha = 0.6f)),
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    if (step.status == ActivityStepStatus.RUNNING) "Thinking" else "Thought",
+                    color = muted,
+                    style = MaterialTheme.typography.labelSmall,
+                    fontWeight = FontWeight.Medium,
+                )
+            }
+            if (step.detail.isNotBlank()) {
+                SelectionContainer {
+                    Text(
+                        step.detail.trim(),
+                        modifier = Modifier.padding(start = 14.dp, top = 3.dp),
+                        color = muted,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            }
+        }
+    } else {
+        Surface(
+            modifier = Modifier.fillMaxWidth(),
+            shape = natterShape(10.dp),
+            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
+            border = BorderStroke(1.dp, if (step.status == ActivityStepStatus.ERROR) errorColor.copy(alpha = 0.45f) else outline),
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 10.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.Top,
+            ) {
+                Box(
+                    modifier = Modifier.padding(top = 2.dp).size(15.dp),
+                    contentAlignment = Alignment.Center,
+                ) {
+                    when (step.status) {
+                        ActivityStepStatus.RUNNING -> CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.8.dp, color = primary)
+                        ActivityStepStatus.DONE -> Icon(Icons.Default.Check, contentDescription = null, tint = primary, modifier = Modifier.size(14.dp))
+                        ActivityStepStatus.ERROR -> Icon(Icons.Default.Close, contentDescription = null, tint = errorColor, modifier = Modifier.size(14.dp))
+                    }
+                }
+                Spacer(Modifier.width(8.dp))
+                Column(Modifier.weight(1f)) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp),
+                    ) {
+                        Text(
+                            step.title,
+                            color = MaterialTheme.colorScheme.onSurface,
+                            style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace),
+                            fontWeight = FontWeight.SemiBold,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                        val statusBadge = when (step.status) {
+                            ActivityStepStatus.RUNNING -> "Running"
+                            ActivityStepStatus.DONE -> "Done"
+                            ActivityStepStatus.ERROR -> "Failed"
+                        }
+                        Text(
+                            statusBadge,
+                            color = if (step.status == ActivityStepStatus.ERROR) errorColor else muted,
+                            style = MaterialTheme.typography.labelSmall,
+                        )
+                    }
+                    if (step.detail.isNotBlank()) {
+                        Text(
+                            step.detail,
+                            modifier = Modifier.padding(top = 2.dp),
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (step.note.isNotBlank()) {
+                        Text(
+                            step.note,
+                            modifier = Modifier.padding(top = 2.dp),
+                            color = if (step.status == ActivityStepStatus.ERROR) errorColor else muted,
+                            style = MaterialTheme.typography.labelSmall,
+                            maxLines = 2,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
             }
         }
     }

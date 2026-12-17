@@ -223,22 +223,27 @@ class OllamaBackend(
                             val line = source.readUtf8Line() ?: break
                             if (line.isBlank()) continue
                             val event = JSONObject(line)
-                            val serverError = event.optString("error")
-                            if (serverError.isNotBlank()) {
+                            val serverError = event.optNonNullString("error")
+                            if (serverError != null && serverError.isNotBlank()) {
                                 close(IOException(serverError))
                                 return
                             }
 
-                            val token = event.optJSONObject("message")?.optString("content").orEmpty()
-                            val toolCalls = event.optJSONObject("message")?.optJSONArray("tool_calls")?.let { calls ->
+                            val messageObj = event.optJSONObject("message")
+                            val token = messageObj?.optNonNullString("content").orEmpty()
+                            val toolCalls = messageObj?.optJSONArray("tool_calls")?.let { calls ->
                                 buildList {
                                     for (index in 0 until calls.length()) {
-                                        val function = calls.optJSONObject(index)?.optJSONObject("function") ?: continue
+                                        val callObj = calls.optJSONObject(index) ?: continue
+                                        val function = callObj.optJSONObject("function") ?: continue
                                         val args = function.opt("arguments")
+                                        val callId = callObj.optNonNullString("id")?.takeIf(String::isNotBlank) ?: "ollama-$index"
+                                        val callName = function.optNonNullString("name").orEmpty()
+                                        if (callName.isBlank()) continue
                                         add(BackendToolCall(
-                                            id = calls.optJSONObject(index)?.optString("id").orEmpty().ifBlank { "ollama-$index" },
-                                            name = function.optString("name"),
-                                            arguments = if (args is JSONObject) args.toString() else args?.toString() ?: "{}",
+                                            id = callId,
+                                            name = callName,
+                                            arguments = if (args is JSONObject) args.toString() else args?.takeIf { it != JSONObject.NULL }?.toString() ?: "{}",
                                         ))
                                     }
                                 }
@@ -246,7 +251,7 @@ class OllamaBackend(
                             if (toolCalls.isNotEmpty() && trySend(ChatStreamEvent(toolCalls = toolCalls)).isFailure) {
                                 call.cancel(); return
                             }
-                            val thinking = event.optJSONObject("message")?.optString("thinking")?.takeIf(String::isNotEmpty)
+                            val thinking = messageObj?.optNonNullString("thinking")?.takeIf(String::isNotEmpty)
                             if (thinking != null && trySend(ChatStreamEvent(thinking = thinking)).isFailure) {
                                 call.cancel()
                                 return
@@ -358,6 +363,9 @@ internal class OllamaHttpException(
 ) : java.io.IOException("Ollama returned HTTP $statusCode${if (response.isBlank()) "" else ": ${response.take(4_000)}"}") {
     val responseBody: String = response.take(4_000)
 }
+
+private fun JSONObject.optNonNullString(key: String): String? =
+    if (isNull(key)) null else optString(key)
 
 private data class ChatStreamEvent(
     val token: String? = null,

@@ -4,13 +4,12 @@ Active work branch: `codex/on-device-search-agent` (branched from `03dcc2f`). Th
 
 Baseline check: `./gradlew assembleDebug --console=plain` succeeded before changes.
 
-Current pushed checkpoints: `dc9f116` shared tool runtime foundation; `70c74d0` best-effort DuckDuckGo provider; `7b7847a` streamed tool-call request/parsing support; `fc6175c` system prompt and bounded tool loop.
+Current pushed checkpoints: `dc9f116` shared tool runtime foundation; `70c74d0` best-effort DuckDuckGo provider; `7b7847a` streamed tool-call request/parsing support; `fc6175c` system prompt and bounded tool loop; `5fe615a` web_search + SSRF-safe web_fetch + system prompt UI.
 
 Current uncommitted work:
-- Added SSRF-safe `SafeWebFetcher` and `WebFetchTool` (`search/WebFetch.kt`) with private/reserved IP blocking, DNS pinning, manual redirect validation (max 5 hops), 1 MB download cap, challenge detection without CAPTCHA bypass, and 15-minute in-memory cache skipped in incognito.
-- Updated `ToolCallingLoop.kt` for live token streaming, `buildChatSystemPrompt` (date/time + smart `web_search`/`web_fetch` guidance + custom user instructions; omitted when web access is off and custom prompt is blank), and `ToolsNotSupportedException` detection.
-- Wired `ReplyViewModel.kt` and `MainActivity.kt` for normal-chat model-directed `web_search` + `web_fetch`, automatic search-then-answer fallback when a model/provider does not support tool calling, first-use web disclosure dialog, live tool status, clickable source chips, and `SystemPromptSheet` editor.
-- Added `WebToolsTest.kt` unit tests. Separate Agent mode/SAF workspace screen remains unimplemented.
+- Fixed JSON `null` stringification (`nullnullnull...`) during OpenAI/Ollama tool-call streaming (`OpenAiCompatibleBackend.kt`, `OllamaClient.kt`).
+- Added structured `ChatActivityStep` timeline (`THINKING` and `TOOL` rows with tool name, target, status, and result summary) in `ChatStore.kt`, `ToolCallingLoop.kt`, `ReplyViewModel.kt`, and `MainActivity.kt`.
+- Separate Agent mode/SAF workspace screen remains unimplemented.
 
 Search research: DuckDuckGo's live HTML response was inspected; current selectors include `.result`, `a.result__a`, and `.result__snippet`. A challenge response is treated as a failure and never bypassed. DuckDuckGo terms say use must be authorized and may be suspended, but do not clearly resolve automated HTML-search use; keep this provider marked best-effort and revisit legal/provider suitability before broad release. A local shallow OpenCode clone was attempted in the OS temp directory but stalled before checkout; no OpenCode source has been copied into the app.
 

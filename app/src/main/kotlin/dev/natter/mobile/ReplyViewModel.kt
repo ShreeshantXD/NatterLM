@@ -2,6 +2,7 @@ package dev.natter.mobile
 
 import android.content.Context
 import androidx.lifecycle.ViewModel
+import dev.natter.mobile.agent.ToolActivity
 import dev.natter.mobile.agent.ToolCallingLoop
 import dev.natter.mobile.agent.ToolsNotSupportedException
 import dev.natter.mobile.search.SearchProvider
@@ -31,6 +32,7 @@ data class ReplyProgress(
     val model: String,
     val content: String = "",
     val thinkingContent: String = "",
+    val activitySteps: List<ChatActivityStep> = emptyList(),
     val status: MessageStatus = MessageStatus.WAITING,
     val active: Boolean = true,
     val error: String? = null,
@@ -87,6 +89,7 @@ class ReplyViewModel : ViewModel() {
                     if (current?.requestId == id && current.active) {
                         current.copy(
                             thinkingContent = appendThinkingContent(current.thinkingContent, part),
+                            activitySteps = appendThinkingStep(current.activitySteps, part),
                             status = MessageStatus.STREAMING,
                         )
                     } else current
@@ -100,6 +103,7 @@ class ReplyViewModel : ViewModel() {
                     if (current?.requestId == id && current.active) {
                         current.copy(
                             content = current.content + chunk,
+                            activitySteps = finishRunningThinkingSteps(current.activitySteps),
                             status = MessageStatus.STREAMING,
                             toolStatus = null,
                         )
@@ -130,6 +134,19 @@ class ReplyViewModel : ViewModel() {
                 }
             }
 
+            fun recordToolActivity(activity: ToolActivity) {
+                if (!activity.finished) thinkingStream.flush()
+                mutableReply.update { current ->
+                    if (current?.requestId == id && current.active) {
+                        current.copy(
+                            activitySteps = applyToolActivity(current.activitySteps, activity),
+                            toolStatus = if (activity.finished) null else activity.status,
+                            status = MessageStatus.STREAMING,
+                        )
+                    } else current
+                }
+            }
+
             suspend fun onTokenReceived(token: String) {
                 receivedCharacters += token.length
                 contentStream.append(token)
@@ -150,13 +167,7 @@ class ReplyViewModel : ViewModel() {
                         backend = backend,
                         runtime = runtime,
                         defaultSystemPrompt = null,
-                        onToolActivity = { activity ->
-                            mutableReply.update { current ->
-                                if (current?.requestId == id && current.active) {
-                                    current.copy(toolStatus = if (activity.finished) null else activity.status)
-                                } else current
-                            }
-                        },
+                        onToolActivity = ::recordToolActivity,
                     )
                     try {
                         loop.run(
@@ -173,11 +184,7 @@ class ReplyViewModel : ViewModel() {
                             searchProvider = searchProvider,
                             query = fallbackSearchQuery,
                             incognito = incognito,
-                            onStatus = { status ->
-                                mutableReply.update { current ->
-                                    if (current?.requestId == id && current.active) current.copy(toolStatus = status) else current
-                                }
-                            },
+                            onToolActivity = ::recordToolActivity,
                             onSource = ::recordSource,
                         )
                         backend.streamChat(
@@ -201,7 +208,13 @@ class ReplyViewModel : ViewModel() {
                 contentStream.flush()
                 mutableReply.update { current ->
                     if (current?.requestId == id && current.active) {
-                        current.copy(status = MessageStatus.COMPLETE, active = false, contextUsage = usage, toolStatus = null)
+                        current.copy(
+                            status = MessageStatus.COMPLETE,
+                            active = false,
+                            activitySteps = finishAllSteps(current.activitySteps),
+                            contextUsage = usage,
+                            toolStatus = null,
+                        )
                     } else current
                 }
                 if (mutableReply.value?.requestId == id) finishNotification(succeeded = true)
@@ -218,6 +231,7 @@ class ReplyViewModel : ViewModel() {
                         current.copy(
                             status = MessageStatus.FAILED,
                             active = false,
+                            activitySteps = finishAllSteps(current.activitySteps, markRunningAsError = true),
                             error = failure.message,
                             errorDetails = failure.details,
                             toolStatus = null,
@@ -234,25 +248,53 @@ class ReplyViewModel : ViewModel() {
         searchProvider: SearchProvider?,
         query: String?,
         incognito: Boolean,
-        onStatus: (String?) -> Unit,
+        onToolActivity: (ToolActivity) -> Unit,
         onSource: (String, String) -> Unit,
     ): List<ChatTurn> {
         val cleanQuery = query?.trim().orEmpty()
         if (searchProvider == null || cleanQuery.isBlank()) return turns
-        onStatus("Searching the web...")
+        val callId = "fallback-search"
+        onToolActivity(
+            ToolActivity(
+                callId = callId,
+                toolName = "web_search",
+                target = cleanQuery.take(140),
+                status = "web_search · \"${cleanQuery.take(40)}\"",
+                finished = false,
+            ),
+        )
         val response = try {
             searchProvider.search(cleanQuery, incognito = incognito)
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            onStatus(null)
+            onToolActivity(
+                ToolActivity(
+                    callId = callId,
+                    toolName = "web_search",
+                    target = cleanQuery.take(140),
+                    status = "web_search failed",
+                    note = failure.message ?: "unavailable",
+                    finished = true,
+                    isError = true,
+                ),
+            )
             return turns + ChatTurn(
                 role = "system",
                 content = "Live web search failed (${failure.message ?: "unavailable"}). Answer using your own knowledge if possible and clearly mention that live web search was unavailable.",
             )
         }
         response.results.forEach { result -> onSource(result.title, result.url) }
-        onStatus(null)
+        onToolActivity(
+            ToolActivity(
+                callId = callId,
+                toolName = "web_search",
+                target = cleanQuery.take(140),
+                status = "web_search done",
+                note = "${response.results.size} results",
+                finished = true,
+            ),
+        )
         val searchTurn = buildSearchContextTurn(response) ?: return turns
         return turns + searchTurn
     }
@@ -263,7 +305,13 @@ class ReplyViewModel : ViewModel() {
         thinkingSmoother?.flush()
         contentSmoother?.flush()
         requestId += 1
-        mutableReply.value = current.copy(status = MessageStatus.STOPPED, active = false, error = null, toolStatus = null)
+        mutableReply.value = current.copy(
+            status = MessageStatus.STOPPED,
+            active = false,
+            activitySteps = finishAllSteps(current.activitySteps),
+            error = null,
+            toolStatus = null,
+        )
         requestJob?.cancel()
         requestJob = null
         notificationContext?.let { appContext -> runCatching { ReplyNotifications.cancel(appContext) } }
@@ -302,6 +350,79 @@ class ReplyViewModel : ViewModel() {
         else runCatching { ReplyNotifications.cancel(appContext) }
         notificationShown = false
     }
+}
+
+private fun appendThinkingStep(steps: List<ChatActivityStep>, part: String): List<ChatActivityStep> {
+    if (part.isEmpty()) return steps
+    val last = steps.lastOrNull()
+    if (last != null && last.kind == ActivityStepKind.THINKING && last.status == ActivityStepStatus.RUNNING) {
+        val updated = last.copy(detail = appendThinkingContent(last.detail, part, limit = 16_000))
+        return steps.dropLast(1) + updated
+    }
+    return steps + ChatActivityStep(
+        kind = ActivityStepKind.THINKING,
+        title = "Thinking",
+        detail = part.takeLast(16_000),
+        status = ActivityStepStatus.RUNNING,
+    )
+}
+
+private fun finishRunningThinkingSteps(steps: List<ChatActivityStep>): List<ChatActivityStep> =
+    if (steps.none { it.kind == ActivityStepKind.THINKING && it.status == ActivityStepStatus.RUNNING }) {
+        steps
+    } else {
+        steps.map { step ->
+            if (step.kind == ActivityStepKind.THINKING && step.status == ActivityStepStatus.RUNNING) {
+                step.copy(status = ActivityStepStatus.DONE)
+            } else {
+                step
+            }
+        }
+    }
+
+private fun finishAllSteps(steps: List<ChatActivityStep>, markRunningAsError: Boolean = false): List<ChatActivityStep> =
+    if (steps.none { it.status == ActivityStepStatus.RUNNING }) {
+        steps
+    } else {
+        steps.map { step ->
+            if (step.status == ActivityStepStatus.RUNNING) {
+                step.copy(status = if (markRunningAsError) ActivityStepStatus.ERROR else ActivityStepStatus.DONE)
+            } else {
+                step
+            }
+        }
+    }
+
+private fun applyToolActivity(steps: List<ChatActivityStep>, activity: ToolActivity): List<ChatActivityStep> {
+    val settled = finishRunningThinkingSteps(steps)
+    val stepId = activity.callId.takeIf { it.isNotBlank() }?.let { "tool:$it" }
+    val nextStatus = when {
+        !activity.finished -> ActivityStepStatus.RUNNING
+        activity.isError -> ActivityStepStatus.ERROR
+        else -> ActivityStepStatus.DONE
+    }
+    val existingIndex = if (stepId != null) {
+        settled.indexOfLast { it.id == stepId }
+    } else {
+        settled.indexOfLast { it.kind == ActivityStepKind.TOOL && it.title == activity.toolName && it.status == ActivityStepStatus.RUNNING }
+    }
+    if (existingIndex >= 0) {
+        val current = settled[existingIndex]
+        val updated = current.copy(
+            detail = activity.target.ifBlank { current.detail },
+            note = activity.note.ifBlank { current.note },
+            status = nextStatus,
+        )
+        return settled.toMutableList().apply { this[existingIndex] = updated }
+    }
+    return settled + ChatActivityStep(
+        id = stepId ?: java.util.UUID.randomUUID().toString(),
+        kind = ActivityStepKind.TOOL,
+        title = activity.toolName,
+        detail = activity.target,
+        note = activity.note,
+        status = nextStatus,
+    )
 }
 
 internal fun buildSearchContextTurn(response: SearchResponse): ChatTurn? {
@@ -362,9 +483,9 @@ private class SmoothStream(
     }
 }
 
-private fun appendThinkingContent(current: String, part: String): String {
+private fun appendThinkingContent(current: String, part: String, limit: Int = 32_000): String {
     val combined = current + part
-    return if (combined.length <= 32_000) combined else combined.takeLast(32_000)
+    return if (combined.length <= limit) combined else combined.takeLast(limit)
 }
 
 internal data class GenerationFailureMessage(val message: String, val details: String?)
