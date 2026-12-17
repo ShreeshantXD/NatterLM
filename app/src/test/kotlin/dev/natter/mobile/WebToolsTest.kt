@@ -1,0 +1,191 @@
+package dev.natter.mobile
+
+import dev.natter.mobile.agent.ToolCallingLoop
+import dev.natter.mobile.agent.ToolsNotSupportedException
+import dev.natter.mobile.agent.buildChatSystemPrompt
+import dev.natter.mobile.search.SafeWebFetcher
+import dev.natter.mobile.search.SearchProvider
+import dev.natter.mobile.search.SearchResponse
+import dev.natter.mobile.search.SearchResult
+import dev.natter.mobile.search.WebFetchException
+import dev.natter.mobile.search.WebSearchTool
+import dev.natter.mobile.tools.ToolContext
+import dev.natter.mobile.tools.ToolInputRepair
+import dev.natter.mobile.tools.ToolRuntime
+import kotlinx.coroutines.runBlocking
+import org.json.JSONArray
+import org.json.JSONObject
+import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertNotNull
+import org.junit.Assert.assertNull
+import org.junit.Assert.assertTrue
+import org.junit.Assert.fail
+import org.junit.Test
+import java.net.InetAddress
+import java.time.ZoneId
+import java.time.ZonedDateTime
+
+class WebToolsTest {
+
+    @Test
+    fun ssrfBlocksPrivateLoopbackMetadataAndInvalidSchemes() {
+        val blockedAddresses = listOf(
+            "127.0.0.1",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "0.0.0.0",
+            "::1",
+            "fc00::1",
+            "fe80::1",
+        )
+        blockedAddresses.forEach { ip ->
+            assertFalse("Expected $ip to be blocked", SafeWebFetcher.isPublicAddress(InetAddress.getByName(ip)))
+        }
+        val ipv4MappedLoopback = InetAddress.getByAddress(
+            byteArrayOf(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, -1, -1, 127, 0, 0, 1),
+        )
+        assertFalse("Expected ::ffff:127.0.0.1 to be blocked", SafeWebFetcher.isPublicAddress(ipv4MappedLoopback))
+
+        listOf("1.1.1.1", "93.184.216.34", "2606:4700:4700::1111").forEach { ip ->
+            assertTrue("Expected $ip to be public", SafeWebFetcher.isPublicAddress(InetAddress.getByName(ip)))
+        }
+
+        listOf("file:///etc/passwd", "ftp://example.com", "http://localhost:8080", "http://ollama.local", "https://user:pass@example.com").forEach { url ->
+            try {
+                SafeWebFetcher.validatePublicHttpUri(url)
+                fail("Expected $url to be rejected")
+            } catch (_: WebFetchException) {
+            }
+        }
+    }
+
+    @Test
+    fun safeWebFetcherRejectsPrivateDnsResolutionBeforeConnect() = runBlocking {
+        val fetcher = SafeWebFetcher(
+            resolveDns = { listOf(InetAddress.getByAddress(byteArrayOf(169.toByte(), 254.toByte(), 169.toByte(), 254.toByte()))) },
+        )
+        try {
+            fetcher.fetch("https://example.com/latest")
+            fail("Expected private DNS resolution to be blocked")
+        } catch (expected: WebFetchException) {
+            assertTrue(expected.message.orEmpty().contains("non-public", ignoreCase = true))
+        }
+    }
+
+    @Test
+    fun systemPromptRespectsLightweightDefaultAndCustomOverrides() {
+        assertNull(buildChatSystemPrompt(webToolsEnabled = false, customSystemPrompt = "   "))
+
+        val fixedNow = ZonedDateTime.of(2026, 12, 18, 0, 30, 0, 0, ZoneId.of("UTC"))
+        val webOnly = buildChatSystemPrompt(webToolsEnabled = true, now = fixedNow)
+        assertNotNull(webOnly)
+        assertTrue(webOnly!!.contains("2026-12-18 00:30 UTC"))
+        assertTrue(webOnly.contains("web_search"))
+        assertTrue(webOnly.contains("web_fetch"))
+
+        val combined = buildChatSystemPrompt(
+            webToolsEnabled = true,
+            customSystemPrompt = "Answer in bullet points.",
+            webToolsGuidanceOverride = "Only search for 2026 release notes.",
+            now = fixedNow,
+        )!!
+        assertTrue(combined.contains("Only search for 2026 release notes."))
+        assertTrue(combined.contains("User instructions:\nAnswer in bullet points."))
+    }
+
+    @Test
+    fun toolCallingLoopExecutesSearchToolAndStreamsFinalReply() = runBlocking {
+        val seenSources = mutableListOf<Pair<String, String>>()
+        val fakeProvider = object : SearchProvider {
+            override val name = "DuckDuckGo"
+            override suspend fun search(query: String, incognito: Boolean): SearchResponse {
+                assertTrue(incognito)
+                return SearchResponse(query, listOf(SearchResult("Kotlin Release", "https://kotlinlang.org", "Kotlin 2.2 notes")))
+            }
+        }
+        val runtime = ToolRuntime(listOf(WebSearchTool(fakeProvider) { title, url -> seenSources += title to url }))
+        var step = 0
+        val backend = object : InferenceBackend {
+            override suspend fun listModels() = listOf("test-model")
+            override suspend fun streamChat(
+                model: String,
+                turns: List<ChatTurn>,
+                thinkingEffort: String?,
+                onThinking: suspend (String) -> Unit,
+                toolDefinitions: JSONArray,
+                onToolCall: suspend (BackendToolCall) -> Unit,
+                onToken: suspend (String) -> Unit,
+            ): ContextUsage? {
+                step++
+                if (step == 1) {
+                    onToolCall(BackendToolCall("call-1", "web_search", """{"query":"kotlin 2.2"}"""))
+                } else {
+                    assertTrue(turns.any { it.role == "tool" && it.content.contains("Kotlin 2.2 notes") })
+                    onToken("Kotlin 2.2 ")
+                    onToken("is released.")
+                }
+                return null
+            }
+        }
+
+        val streamed = StringBuilder()
+        val result = ToolCallingLoop(backend, runtime, defaultSystemPrompt = null).run(
+            model = "test-model",
+            inputTurns = listOf(ChatTurn("user", "Latest Kotlin version?")),
+            context = ToolContext("chat-1", incognito = true),
+            onToken = { streamed.append(it) },
+        )
+
+        assertEquals(2, result.steps)
+        assertEquals("Kotlin 2.2 is released.", streamed.toString())
+        assertEquals(listOf("Kotlin Release" to "https://kotlinlang.org"), seenSources)
+    }
+
+    @Test
+    fun toolCallingLoopThrowsToolsNotSupportedForNonToolModels() = runBlocking {
+        val fakeProvider = object : SearchProvider {
+            override val name = "DuckDuckGo"
+            override suspend fun search(query: String, incognito: Boolean) = SearchResponse(query, emptyList())
+        }
+        val runtime = ToolRuntime(listOf(WebSearchTool(fakeProvider)))
+        val backend = object : InferenceBackend {
+            override suspend fun listModels() = listOf("gemma2")
+            override suspend fun streamChat(
+                model: String,
+                turns: List<ChatTurn>,
+                thinkingEffort: String?,
+                onThinking: suspend (String) -> Unit,
+                toolDefinitions: JSONArray,
+                onToolCall: suspend (BackendToolCall) -> Unit,
+                onToken: suspend (String) -> Unit,
+            ): ContextUsage? {
+                throw OllamaHttpException(400, """{"error":"registry.ollama.ai/library/gemma2:latest does not support tools"}""")
+            }
+        }
+
+        try {
+            ToolCallingLoop(backend, runtime).run(
+                model = "gemma2",
+                inputTurns = listOf(ChatTurn("user", "Latest news?")),
+                context = ToolContext("chat-2"),
+                onToken = {},
+            )
+            fail("Expected ToolsNotSupportedException")
+        } catch (_: ToolsNotSupportedException) {
+        }
+    }
+
+    @Test
+    fun toolInputRepairValidatesRequiredFields() {
+        val schema = JSONObject()
+            .put("type", "object")
+            .put("properties", JSONObject().put("query", JSONObject().put("type", "string")))
+            .put("required", JSONArray().put("query"))
+        val repaired = ToolInputRepair.parse("```json\n{\"query\": 2026}\n```", schema)
+        assertEquals("2026", repaired.getString("query"))
+    }
+}

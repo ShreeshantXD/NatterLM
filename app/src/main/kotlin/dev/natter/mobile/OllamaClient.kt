@@ -104,7 +104,10 @@ class OllamaBackend(
                     turn.toolName?.let { message.put("tool_name", it) }
                     turn.toolCallId?.let { message.put("tool_call_id", it) }
                     if (turn.toolCalls.isNotEmpty()) message.put("tool_calls", JSONArray().apply {
-                        turn.toolCalls.forEach { call -> put(JSONObject().put("function", JSONObject().put("name", call.name).put("arguments", JSONObject(call.arguments)))) }
+                        turn.toolCalls.forEach { call ->
+                            val argsJson = runCatching { JSONObject(call.arguments) }.getOrElse { JSONObject() }
+                            put(JSONObject().put("function", JSONObject().put("name", call.name).put("arguments", argsJson)))
+                        }
                     })
                     if (turn.imagePaths.isNotEmpty()) {
                         message.put("images", JSONArray().apply {
