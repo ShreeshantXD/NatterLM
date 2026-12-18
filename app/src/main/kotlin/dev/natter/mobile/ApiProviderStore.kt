@@ -61,7 +61,7 @@ class ApiProviderStore(context: Context) {
         return profile
     }
 
-    fun apiKey(id: String): String? = loadRows().optJSONObjectForId(id)?.let { decrypt(it.optString("secret")) }
+    fun apiKey(id: String): String? = loadRows().optJSONObjectForId(id)?.let { AndroidKeystoreCipher.decrypt(KEY_ALIAS, it.optString("secret")) }
 
     fun delete(id: String) {
         val rows = JSONArray()
@@ -76,41 +76,7 @@ class ApiProviderStore(context: Context) {
 
     private fun loadRows(): JSONArray = runCatching { JSONArray(preferences.getString(PROVIDERS_KEY, "[]")) }.getOrNull() ?: JSONArray()
 
-    private fun encrypt(value: String): String {
-        if (value.isEmpty()) return ""
-        val cipher = Cipher.getInstance(TRANSFORMATION)
-        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey())
-        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
-        return Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(encrypted, Base64.NO_WRAP)
-    }
-
-    private fun decrypt(value: String): String? {
-        if (value.isBlank()) return ""
-        return runCatching {
-            val parts = value.split(':', limit = 2)
-            require(parts.size == 2)
-            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
-            val encrypted = Base64.decode(parts[1], Base64.NO_WRAP)
-            val cipher = Cipher.getInstance(TRANSFORMATION)
-            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(), GCMParameterSpec(128, iv))
-            String(cipher.doFinal(encrypted), Charsets.UTF_8)
-        }.getOrNull()
-    }
-
-    private fun getOrCreateKey(): SecretKey {
-        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
-        (keyStore.getKey(KEY_ALIAS, null) as? SecretKey)?.let { return it }
-        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
-            init(
-                KeyGenParameterSpec.Builder(KEY_ALIAS, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
-                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
-                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
-                    .setRandomizedEncryptionRequired(true)
-                    .build(),
-            )
-            generateKey()
-        }
-    }
+    private fun encrypt(value: String): String = AndroidKeystoreCipher.encrypt(KEY_ALIAS, value)
 
     private fun JSONArray.optJSONObjectForId(id: String): JSONObject? {
         for (index in 0 until length()) {
@@ -123,6 +89,65 @@ class ApiProviderStore(context: Context) {
     private companion object {
         const val PROVIDERS_KEY = "providers"
         const val KEY_ALIAS = "natter.api.provider.credentials.v1"
-        const val TRANSFORMATION = "AES/GCM/NoPadding"
+    }
+}
+
+/** Shared Android Keystore AES-GCM cipher and encrypted token store for providers and plugins. */
+internal object AndroidKeystoreCipher {
+    private const val TRANSFORMATION = "AES/GCM/NoPadding"
+
+    fun encrypt(alias: String, value: String): String {
+        if (value.isEmpty()) return ""
+        val cipher = Cipher.getInstance(TRANSFORMATION)
+        cipher.init(Cipher.ENCRYPT_MODE, getOrCreateKey(alias))
+        val encrypted = cipher.doFinal(value.toByteArray(Charsets.UTF_8))
+        return Base64.encodeToString(cipher.iv, Base64.NO_WRAP) + ":" + Base64.encodeToString(encrypted, Base64.NO_WRAP)
+    }
+
+    fun decrypt(alias: String, value: String): String? {
+        if (value.isBlank()) return ""
+        return runCatching {
+            val parts = value.split(':', limit = 2)
+            require(parts.size == 2)
+            val iv = Base64.decode(parts[0], Base64.NO_WRAP)
+            val encrypted = Base64.decode(parts[1], Base64.NO_WRAP)
+            val cipher = Cipher.getInstance(TRANSFORMATION)
+            cipher.init(Cipher.DECRYPT_MODE, getOrCreateKey(alias), GCMParameterSpec(128, iv))
+            String(cipher.doFinal(encrypted), Charsets.UTF_8)
+        }.getOrNull()
+    }
+
+    private fun getOrCreateKey(alias: String): SecretKey {
+        val keyStore = KeyStore.getInstance("AndroidKeyStore").apply { load(null) }
+        (keyStore.getKey(alias, null) as? SecretKey)?.let { return it }
+        return KeyGenerator.getInstance(KeyProperties.KEY_ALGORITHM_AES, "AndroidKeyStore").run {
+            init(
+                KeyGenParameterSpec.Builder(alias, KeyProperties.PURPOSE_ENCRYPT or KeyProperties.PURPOSE_DECRYPT)
+                    .setBlockModes(KeyProperties.BLOCK_MODE_GCM)
+                    .setEncryptionPaddings(KeyProperties.ENCRYPTION_PADDING_NONE)
+                    .setRandomizedEncryptionRequired(true)
+                    .build(),
+            )
+            generateKey()
+        }
+    }
+}
+
+class SecureTokenStore(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("natter_plugin_secrets", Context.MODE_PRIVATE)
+
+    fun saveToken(key: String, token: String) {
+        val clean = token.trim()
+        if (clean.isEmpty()) prefs.edit().remove(key).apply()
+        else prefs.edit().putString(key, AndroidKeystoreCipher.encrypt(KEY_ALIAS, clean)).apply()
+    }
+
+    fun getToken(key: String): String =
+        prefs.getString(key, null)?.let { AndroidKeystoreCipher.decrypt(KEY_ALIAS, it) }.orEmpty()
+
+    fun hasToken(key: String): Boolean = !prefs.getString(key, null).isNullOrBlank()
+
+    private companion object {
+        const val KEY_ALIAS = "natter.plugin.secrets.v1"
     }
 }

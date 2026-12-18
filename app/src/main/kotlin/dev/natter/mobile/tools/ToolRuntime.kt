@@ -18,11 +18,21 @@ data class ToolContext(
     val incognito: Boolean = false,
 )
 
+data class ToolApprovalRequest(
+    val toolName: String,
+    val title: String,
+    val summary: String,
+    val diffPreview: String? = null,
+)
+
 interface Tool {
     val name: String
     val description: String
     val inputSchema: JSONObject
     val permission: ToolPermission
+
+    fun describeApproval(context: ToolContext, arguments: JSONObject): ToolApprovalRequest =
+        ToolApprovalRequest(name, "Approve $name?", arguments.toString().take(240))
 
     suspend fun execute(context: ToolContext, arguments: JSONObject): String
 }
@@ -30,7 +40,7 @@ interface Tool {
 /** Shared registry/dispatch boundary for normal chat and the agent. */
 class ToolRuntime(
     tools: Collection<Tool>,
-    private val authorize: suspend (Tool, JSONObject) -> Boolean = { tool, _ -> tool.permission == ToolPermission.ALLOW },
+    private val authorize: suspend (Tool, ToolContext, JSONObject) -> Boolean = { tool, _, _ -> tool.permission == ToolPermission.ALLOW },
     private val outputBudget: ToolOutputBudget = ToolOutputBudget(),
 ) {
     private val toolsByName = tools.associateBy(Tool::name)
@@ -53,7 +63,17 @@ class ToolRuntime(
             ?: return ToolResult(call.id, call.name, "Unknown tool '${call.name}'. Available tools: ${toolsByName.keys.sorted().joinToString()}", true)
         val arguments = runCatching { ToolInputRepair.parse(call.arguments, tool.inputSchema) }
             .getOrElse { return ToolResult(call.id, call.name, "Invalid arguments: ${it.message ?: "expected a JSON object matching the tool schema"}", true) }
-        if (!authorize(tool, arguments)) return ToolResult(call.id, call.name, "Permission denied. Ask the user before retrying this action.", true)
+        if (tool.permission == ToolPermission.DENY) {
+            return ToolResult(call.id, call.name, "Tool '${tool.name}' is disabled.", true)
+        }
+        val approved = try {
+            authorize(tool, context, arguments)
+        } catch (cancelled: kotlinx.coroutines.CancellationException) {
+            throw cancelled
+        } catch (failure: Exception) {
+            return ToolResult(call.id, call.name, "Cannot prepare '${tool.name}': ${failure.message ?: failure.javaClass.simpleName}", true)
+        }
+        if (!approved) return ToolResult(call.id, call.name, "Permission denied by user. Do not retry this mutation without explicit instructions.", true)
         return try {
             val raw = withContext(Dispatchers.IO) { tool.execute(context, arguments) }
             ToolResult(call.id, call.name, outputBudget.limit(raw, context.modelContextTokens))

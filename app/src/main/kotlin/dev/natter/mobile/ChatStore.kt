@@ -54,9 +54,45 @@ data class LocalConversation(
     val contextLength: Int? = null,
     val compactedSummary: String? = null,
     val compactedThroughMessageId: String? = null,
+    val projectId: String? = null,
+    val isAgentSession: Boolean = false,
+    val workspaceUri: String? = null,
 )
 
 data class LocalMemory(val id: Long, val content: String, val createdAt: Long)
+
+data class LocalProject(
+    val id: String,
+    val name: String,
+    val description: String = "",
+    val instructions: String = "",
+    val workspaceUri: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+)
+
+data class TokenUsageEntry(
+    val id: Long = 0,
+    val chatId: String,
+    val model: String,
+    val promptTokens: Int,
+    val outputChars: Int,
+    val createdAt: Long,
+)
+
+data class ScheduledTaskRecord(
+    val id: String,
+    val title: String,
+    val prompt: String,
+    val model: String,
+    val intervalMinutes: Int,
+    val useWebSearch: Boolean = false,
+    val enabled: Boolean = true,
+    val nextRunAt: Long,
+    val lastRunAt: Long? = null,
+    val lastStatus: String? = null,
+    val lastOutput: String? = null,
+    val createdAt: Long = System.currentTimeMillis(),
+)
 
 class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, null, DATABASE_VERSION) {
     private val appContext = context.applicationContext
@@ -71,7 +107,10 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                 prompt_tokens INTEGER,
                 context_length INTEGER,
                 compacted_summary TEXT,
-                compacted_through_message_id TEXT
+                compacted_through_message_id TEXT,
+                project_id TEXT,
+                is_agent_session INTEGER NOT NULL DEFAULT 0,
+                workspace_uri TEXT
             )""".trimIndent(),
         )
         database.execSQL(
@@ -81,6 +120,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                 created_at INTEGER NOT NULL
             )""".trimIndent(),
         )
+        createV4Tables(database)
     }
 
     override fun onUpgrade(database: SQLiteDatabase, oldVersion: Int, newVersion: Int) {
@@ -97,6 +137,186 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
             database.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN compacted_summary TEXT")
             database.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN compacted_through_message_id TEXT")
         }
+        if (oldVersion < 4) {
+            database.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN project_id TEXT")
+            database.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN is_agent_session INTEGER NOT NULL DEFAULT 0")
+            database.execSQL("ALTER TABLE $TABLE_NAME ADD COLUMN workspace_uri TEXT")
+            createV4Tables(database)
+        }
+    }
+
+    private fun createV4Tables(database: SQLiteDatabase) {
+        database.execSQL(
+            """CREATE TABLE IF NOT EXISTS projects (
+                id TEXT PRIMARY KEY NOT NULL,
+                name TEXT NOT NULL,
+                description TEXT NOT NULL DEFAULT '',
+                instructions TEXT NOT NULL DEFAULT '',
+                workspace_uri TEXT,
+                created_at INTEGER NOT NULL
+            )""".trimIndent(),
+        )
+        database.execSQL(
+            """CREATE TABLE IF NOT EXISTS token_usage_log (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                chat_id TEXT NOT NULL,
+                model TEXT NOT NULL,
+                prompt_tokens INTEGER NOT NULL,
+                output_chars INTEGER NOT NULL,
+                created_at INTEGER NOT NULL
+            )""".trimIndent(),
+        )
+        database.execSQL(
+            """CREATE TABLE IF NOT EXISTS scheduled_tasks (
+                id TEXT PRIMARY KEY NOT NULL,
+                title TEXT NOT NULL,
+                prompt TEXT NOT NULL,
+                model TEXT NOT NULL,
+                interval_minutes INTEGER NOT NULL,
+                use_web_search INTEGER NOT NULL DEFAULT 0,
+                enabled INTEGER NOT NULL DEFAULT 1,
+                next_run_at INTEGER NOT NULL,
+                last_run_at INTEGER,
+                last_status TEXT,
+                last_output TEXT,
+                created_at INTEGER NOT NULL
+            )""".trimIndent(),
+        )
+    }
+
+    fun loadProjects(): List<LocalProject> {
+        val list = mutableListOf<LocalProject>()
+        readableDatabase.query(
+            "projects",
+            arrayOf("id", "name", "description", "instructions", "workspace_uri", "created_at"),
+            null,
+            null,
+            null,
+            null,
+            "created_at DESC",
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                list += LocalProject(
+                    id = cursor.getString(0),
+                    name = cursor.getString(1),
+                    description = cursor.getString(2),
+                    instructions = cursor.getString(3),
+                    workspaceUri = cursor.getString(4),
+                    createdAt = cursor.getLong(5),
+                )
+            }
+        }
+        return list
+    }
+
+    fun saveProject(project: LocalProject) {
+        val values = ContentValues().apply {
+            put("id", project.id)
+            put("name", project.name.trim().take(80))
+            put("description", project.description.trim().take(240))
+            put("instructions", project.instructions.trim().take(4_000))
+            putNullable("workspace_uri", project.workspaceUri)
+            put("created_at", project.createdAt)
+        }
+        writableDatabase.insertWithOnConflict("projects", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun deleteProject(projectId: String) {
+        writableDatabase.update(TABLE_NAME, ContentValues().apply { putNull("project_id") }, "project_id = ?", arrayOf(projectId))
+        writableDatabase.delete("projects", "id = ?", arrayOf(projectId))
+    }
+
+    fun recordTokenUsage(chatId: String, model: String, promptTokens: Int, outputChars: Int, timestamp: Long = System.currentTimeMillis()) {
+        val values = ContentValues().apply {
+            put("chat_id", chatId)
+            put("model", model.take(120))
+            put("prompt_tokens", promptTokens.coerceAtLeast(0))
+            put("output_chars", outputChars.coerceAtLeast(0))
+            put("created_at", timestamp)
+        }
+        writableDatabase.insert("token_usage_log", null, values)
+    }
+
+    fun loadTokenUsageSince(sinceMillis: Long): List<TokenUsageEntry> {
+        val rows = mutableListOf<TokenUsageEntry>()
+        readableDatabase.query(
+            "token_usage_log",
+            arrayOf("id", "chat_id", "model", "prompt_tokens", "output_chars", "created_at"),
+            "created_at >= ?",
+            arrayOf(sinceMillis.toString()),
+            null,
+            null,
+            "created_at DESC",
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                rows += TokenUsageEntry(
+                    id = cursor.getLong(0),
+                    chatId = cursor.getString(1),
+                    model = cursor.getString(2),
+                    promptTokens = cursor.getInt(3),
+                    outputChars = cursor.getInt(4),
+                    createdAt = cursor.getLong(5),
+                )
+            }
+        }
+        return rows
+    }
+
+    fun clearTokenUsage() {
+        writableDatabase.delete("token_usage_log", null, null)
+    }
+
+    fun loadScheduledTasks(): List<ScheduledTaskRecord> {
+        val tasks = mutableListOf<ScheduledTaskRecord>()
+        readableDatabase.query(
+            "scheduled_tasks",
+            arrayOf("id", "title", "prompt", "model", "interval_minutes", "use_web_search", "enabled", "next_run_at", "last_run_at", "last_status", "last_output", "created_at"),
+            null,
+            null,
+            null,
+            null,
+            "created_at DESC",
+        ).use { cursor ->
+            while (cursor.moveToNext()) {
+                tasks += ScheduledTaskRecord(
+                    id = cursor.getString(0),
+                    title = cursor.getString(1),
+                    prompt = cursor.getString(2),
+                    model = cursor.getString(3),
+                    intervalMinutes = cursor.getInt(4),
+                    useWebSearch = cursor.getInt(5) != 0,
+                    enabled = cursor.getInt(6) != 0,
+                    nextRunAt = cursor.getLong(7),
+                    lastRunAt = if (cursor.isNull(8)) null else cursor.getLong(8),
+                    lastStatus = cursor.getString(9),
+                    lastOutput = cursor.getString(10),
+                    createdAt = cursor.getLong(11),
+                )
+            }
+        }
+        return tasks
+    }
+
+    fun saveScheduledTask(task: ScheduledTaskRecord) {
+        val values = ContentValues().apply {
+            put("id", task.id)
+            put("title", task.title.trim().take(100))
+            put("prompt", task.prompt.trim().take(4_000))
+            put("model", task.model.trim().take(120))
+            put("interval_minutes", task.intervalMinutes.coerceAtLeast(15))
+            put("use_web_search", if (task.useWebSearch) 1 else 0)
+            put("enabled", if (task.enabled) 1 else 0)
+            put("next_run_at", task.nextRunAt)
+            if (task.lastRunAt == null) putNull("last_run_at") else put("last_run_at", task.lastRunAt)
+            putNullable("last_status", task.lastStatus?.take(120))
+            putNullable("last_output", task.lastOutput?.take(16_000))
+            put("created_at", task.createdAt)
+        }
+        writableDatabase.insertWithOnConflict("scheduled_tasks", null, values, SQLiteDatabase.CONFLICT_REPLACE)
+    }
+
+    fun deleteScheduledTask(taskId: String) {
+        writableDatabase.delete("scheduled_tasks", "id = ?", arrayOf(taskId))
     }
 
     fun loadMemories(): List<LocalMemory> {
@@ -128,7 +348,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
         val chats = mutableListOf<LocalConversation>()
         readableDatabase.query(
             TABLE_NAME,
-            arrayOf("id", "title", "model", "updated_at", "messages_json", "prompt_tokens", "context_length", "compacted_summary", "compacted_through_message_id"),
+            arrayOf("id", "title", "model", "updated_at", "messages_json", "prompt_tokens", "context_length", "compacted_summary", "compacted_through_message_id", "project_id", "is_agent_session", "workspace_uri"),
             null,
             null,
             null,
@@ -146,6 +366,9 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                     contextLength = cursor.takeIntOrNull(6),
                     compactedSummary = cursor.getString(7),
                     compactedThroughMessageId = cursor.getString(8),
+                    projectId = cursor.getString(9),
+                    isAgentSession = cursor.getInt(10) != 0,
+                    workspaceUri = cursor.getString(11),
                 )
             }
         }
@@ -163,6 +386,9 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
             putNullable("context_length", conversation.contextLength)
             putNullable("compacted_summary", conversation.compactedSummary)
             putNullable("compacted_through_message_id", conversation.compactedThroughMessageId)
+            putNullable("project_id", conversation.projectId)
+            put("is_agent_session", if (conversation.isAgentSession) 1 else 0)
+            putNullable("workspace_uri", conversation.workspaceUri)
         }
         writableDatabase.insertWithOnConflict(TABLE_NAME, null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
@@ -327,7 +553,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
 
     private companion object {
         const val DATABASE_NAME = "natter_chats.db"
-        const val DATABASE_VERSION = 3
+        const val DATABASE_VERSION = 4
         const val TABLE_NAME = "conversations"
     }
 }

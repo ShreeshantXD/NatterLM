@@ -10,9 +10,13 @@ import dev.natter.mobile.search.SearchResponse
 import dev.natter.mobile.search.WebFetchTool
 import dev.natter.mobile.search.WebFetcher
 import dev.natter.mobile.search.WebSearchTool
+import dev.natter.mobile.tools.Tool
+import dev.natter.mobile.tools.ToolApprovalRequest
 import dev.natter.mobile.tools.ToolContext
+import dev.natter.mobile.tools.ToolPermission
 import dev.natter.mobile.tools.ToolRuntime
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -22,6 +26,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import org.json.JSONObject
 import java.text.BreakIterator
 import java.util.Locale
@@ -43,9 +48,18 @@ data class ReplyProgress(
     internal val requestId: Long = 0,
 )
 
+data class PendingToolApproval(
+    val chatId: String,
+    val request: ToolApprovalRequest,
+    internal val deferred: CompletableDeferred<Boolean>,
+)
+
 class ReplyViewModel : ViewModel() {
     private val mutableReply = MutableStateFlow<ReplyProgress?>(null)
     val reply: StateFlow<ReplyProgress?> = mutableReply
+
+    private val mutablePendingApproval = MutableStateFlow<PendingToolApproval?>(null)
+    val pendingApproval: StateFlow<PendingToolApproval?> = mutablePendingApproval
 
     private var requestId = 0L
     private var requestJob: Job? = null
@@ -58,6 +72,12 @@ class ReplyViewModel : ViewModel() {
     // Keep the stream alive if the Activity is finished while the foreground service is active.
     private val replyScope = CoroutineScope(SupervisorJob() + Dispatchers.Main.immediate)
 
+    fun resolveToolApproval(approved: Boolean) {
+        val current = mutablePendingApproval.value ?: return
+        mutablePendingApproval.value = null
+        current.deferred.complete(approved)
+    }
+
     fun start(
         context: Context,
         backend: InferenceBackend,
@@ -68,11 +88,15 @@ class ReplyViewModel : ViewModel() {
         turns: List<ChatTurn>,
         searchProvider: SearchProvider? = null,
         webFetcher: WebFetcher? = null,
+        extraTools: List<Tool> = emptyList(),
         incognito: Boolean = false,
         fallbackSearchQuery: String? = null,
+        summarizedErrorsEnabled: Boolean = true,
     ) {
         contentSmoother?.flush()
         thinkingSmoother?.flush()
+        mutablePendingApproval.value?.deferred?.complete(false)
+        mutablePendingApproval.value = null
         requestJob?.cancel()
         val appContext = context.applicationContext
         notificationContext = appContext
@@ -160,13 +184,37 @@ class ReplyViewModel : ViewModel() {
                 val tools = buildList {
                     searchProvider?.let { add(WebSearchTool(it, ::recordSource)) }
                     webFetcher?.let { add(WebFetchTool(it, ::recordSource)) }
+                    addAll(extraTools)
                 }
                 val usage = if (tools.isNotEmpty()) {
-                    val runtime = ToolRuntime(tools)
+                    val runtime = ToolRuntime(
+                        tools = tools,
+                        authorize = { tool, toolContext, arguments ->
+                            when (tool.permission) {
+                                ToolPermission.ALLOW -> true
+                                ToolPermission.DENY -> false
+                                ToolPermission.ASK -> {
+                                    val approvalReq = withContext(Dispatchers.IO) {
+                                        tool.describeApproval(toolContext, arguments)
+                                    }
+                                    val decision = CompletableDeferred<Boolean>()
+                                    mutablePendingApproval.value = PendingToolApproval(chatId, approvalReq, decision)
+                                    try {
+                                        decision.await()
+                                    } finally {
+                                        if (mutablePendingApproval.value?.deferred === decision) {
+                                            mutablePendingApproval.value = null
+                                        }
+                                    }
+                                }
+                            }
+                        },
+                    )
                     val loop = ToolCallingLoop(
                         backend = backend,
                         runtime = runtime,
                         defaultSystemPrompt = null,
+                        maxSteps = if (extraTools.isNotEmpty()) 16 else 8,
                         onToolActivity = ::recordToolActivity,
                     )
                     try {
@@ -227,7 +275,7 @@ class ReplyViewModel : ViewModel() {
                 contentStream.flush()
                 mutableReply.update { current ->
                     if (current?.requestId == id && current.active) {
-                        val failure = formatGenerationFailure(exception, model)
+                        val failure = formatGenerationFailure(exception, model, summarizedErrorsEnabled)
                         current.copy(
                             status = MessageStatus.FAILED,
                             active = false,
@@ -304,6 +352,8 @@ class ReplyViewModel : ViewModel() {
         if (!current.active) return
         thinkingSmoother?.flush()
         contentSmoother?.flush()
+        mutablePendingApproval.value?.deferred?.complete(false)
+        mutablePendingApproval.value = null
         requestId += 1
         mutableReply.value = current.copy(
             status = MessageStatus.STOPPED,
@@ -488,41 +538,15 @@ private fun appendThinkingContent(current: String, part: String, limit: Int = 32
     return if (combined.length <= limit) combined else combined.takeLast(limit)
 }
 
-internal data class GenerationFailureMessage(val message: String, val details: String?)
+internal fun formatOllamaHttpFailure(
+    statusCode: Int,
+    responseBody: String,
+    model: String,
+    summarizedEnabled: Boolean = true,
+): GenerationFailureMessage = ErrorSummarizer.formatOllamaHttp(statusCode, responseBody, model, summarizedEnabled)
 
-internal fun formatOllamaHttpFailure(statusCode: Int, responseBody: String, model: String): GenerationFailureMessage {
-    val raw = responseBody.take(4_000)
-    val normalized = raw.lowercase()
-    val memoryFailure = listOf(
-        "out-of-memory",
-        "out of memory",
-        "unable to allocate",
-        "failed to allocate",
-        "cuda_host buffer",
-        "allocation failed",
-    ).any(normalized::contains)
-    val bodyMessage = runCatching { JSONObject(raw).optString("error") }.getOrNull()?.takeIf(String::isNotBlank)
-    val friendly = when {
-        memoryFailure -> "Ollama couldn't load $model because the laptop ran out of available memory. Try a smaller model or quantization, or reduce the model's context size on the laptop, then retry."
-        else -> bodyMessage?.takeIf { it.length <= 180 }
-            ?.let { "Ollama couldn't complete the request: $it" }
-            ?: "Ollama returned HTTP $statusCode. Open server details for more information."
-    }
-    return GenerationFailureMessage(friendly, "HTTP $statusCode\n$raw".take(4_100))
-}
-
-private fun formatGenerationFailure(exception: Exception, model: String): GenerationFailureMessage {
-    (exception as? OllamaHttpException)?.let {
-        return formatOllamaHttpFailure(it.statusCode, it.responseBody, model)
-    }
-    val details = exception.message?.take(4_000)
-    val normalized = details.orEmpty().lowercase()
-    val memoryFailure = listOf("out-of-memory", "out of memory", "unable to allocate", "failed to allocate", "cuda_host buffer", "allocation failed")
-        .any(normalized::contains)
-    val message = if (memoryFailure) {
-        "Ollama couldn't load $model because the laptop ran out of available memory. Try a smaller model or quantization, or reduce the model's context size on the laptop, then retry."
-    } else {
-        exception.message?.take(240) ?: "The model couldn't complete this reply. Retry, or open server details."
-    }
-    return GenerationFailureMessage(message, details)
-}
+private fun formatGenerationFailure(
+    exception: Exception,
+    model: String,
+    summarizedEnabled: Boolean = true,
+): GenerationFailureMessage = ErrorSummarizer.summarize(exception, model, summarizedEnabled)

@@ -82,14 +82,20 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.BookmarkBorder
+import androidx.compose.material.icons.filled.Bolt
+import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
+import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.material.icons.filled.Schedule
 import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Settings
@@ -161,9 +167,30 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
 import dev.natter.mobile.agent.DEFAULT_WEB_TOOLS_PROMPT
+import dev.natter.mobile.agent.SafWorkspace
+import dev.natter.mobile.agent.WorkspaceEditTool
+import dev.natter.mobile.agent.WorkspaceGrepTool
+import dev.natter.mobile.agent.WorkspaceListTool
+import dev.natter.mobile.agent.WorkspaceReadTool
+import dev.natter.mobile.agent.WorkspaceSessionState
+import dev.natter.mobile.agent.WorkspaceWriteTool
 import dev.natter.mobile.agent.buildChatSystemPrompt
+import dev.natter.mobile.integrations.CalendarCreateEventTool
+import dev.natter.mobile.integrations.CalendarUpcomingTool
+import dev.natter.mobile.integrations.ContactsSearchTool
+import dev.natter.mobile.integrations.DEVICE_TOOLS_GUIDE
+import dev.natter.mobile.integrations.EmailComposeTool
+import dev.natter.mobile.plugins.GITHUB_TOOLS_GUIDE
+import dev.natter.mobile.plugins.GitHubApiClient
+import dev.natter.mobile.plugins.GitHubCommentIssueTool
+import dev.natter.mobile.plugins.GitHubCreateIssueTool
+import dev.natter.mobile.plugins.GitHubListIssuesTool
+import dev.natter.mobile.plugins.GitHubListReposTool
+import dev.natter.mobile.plugins.GitHubReadFileTool
 import dev.natter.mobile.search.DuckDuckGoHtmlSearchProvider
 import dev.natter.mobile.search.SafeWebFetcher
+import dev.natter.mobile.tasks.ScheduledTaskRunner
+import dev.natter.mobile.tasks.ScheduledTaskScheduler
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.window.Dialog
@@ -373,15 +400,26 @@ private fun NatterScreen(
         }
     }
     val preferences = remember { context.getSharedPreferences("natter", android.content.Context.MODE_PRIVATE) }
+    val featureSettingsStore = remember { FeatureSettingsStore(context) }
+    val secureTokenStore = remember { SecureTokenStore(context) }
     val apiProviderStore = remember { ApiProviderStore(context) }
     val webSearchProvider = remember { DuckDuckGoHtmlSearchProvider() }
     val webFetcher = remember { SafeWebFetcher() }
+    val safWorkspace = remember { SafWorkspace(context) }
+    val gitHubApi = remember { GitHubApiClient(tokenProvider = { secureTokenStore.getToken("github_pat") }) }
     val chatStore = remember { ChatStore(context) }
     val scope = rememberCoroutineScope()
     val messages = remember { mutableStateListOf<ChatMessage>() }
     val listState = rememberLazyListState()
     val drawerState = rememberDrawerState(DrawerValue.Closed)
     val retainedReply by replyViewModel.reply.collectAsState()
+    val pendingToolApproval by replyViewModel.pendingApproval.collectAsState()
+    var featureSettings by remember { mutableStateOf(featureSettingsStore.load()) }
+    fun updateFeatureSettings(updated: NatterFeatureSettings) {
+        featureSettings = updated
+        featureSettingsStore.save(updated)
+        ScheduledTaskScheduler.sync(context)
+    }
     var followLatest by remember { mutableStateOf(true) }
     var jumpButtonVisible by remember { mutableStateOf(false) }
     var jumpButtonTimer by remember { mutableStateOf(0) }
@@ -399,8 +437,21 @@ private fun NatterScreen(
     var showAppearance by remember { mutableStateOf(false) }
     var showMemories by remember { mutableStateOf(false) }
     var showSystemPrompt by remember { mutableStateOf(false) }
-    var customSystemPrompt by rememberSaveable { mutableStateOf(preferences.getString("custom_system_prompt", "") ?: "") }
-    var webToolsPromptOverride by rememberSaveable { mutableStateOf(preferences.getString("web_tools_prompt_override", "") ?: "") }
+    var showProjects by remember { mutableStateOf(false) }
+    var showLibrary by remember { mutableStateOf(false) }
+    var showCustomise by remember { mutableStateOf(false) }
+    var showPlugins by remember { mutableStateOf(false) }
+    var showScheduledTasks by remember { mutableStateOf(false) }
+    var projects by remember { mutableStateOf(emptyList<LocalProject>()) }
+    var scheduledTasks by remember { mutableStateOf(emptyList<ScheduledTaskRecord>()) }
+    var tokenUsageEntries by remember { mutableStateOf(emptyList<TokenUsageEntry>()) }
+    var generatingMemories by remember { mutableStateOf(false) }
+    var githubStatus by remember { mutableStateOf<String?>(null) }
+    var githubTesting by remember { mutableStateOf(false) }
+    var runningTaskId by remember { mutableStateOf<String?>(null) }
+    var folderPickCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
+    var customSystemPrompt by rememberSaveable { mutableStateOf(featureSettings.customSystemPrompt) }
+    var webToolsPromptOverride by rememberSaveable { mutableStateOf(featureSettings.webToolsPromptOverride) }
     var chatActionMenu by remember { mutableStateOf(false) }
     var contextUsage by remember { mutableStateOf<ContextUsage?>(null) }
     var contextDetailsVisible by remember { mutableStateOf(false) }
@@ -477,6 +528,45 @@ private fun NatterScreen(
         } else {
             discardCameraCapture(context, path)
         }
+    }
+
+    val contactsPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        android.widget.Toast.makeText(
+            context,
+            if (granted) "Contacts access granted" else "Contacts permission denied",
+            android.widget.Toast.LENGTH_SHORT,
+        ).show()
+    }
+    val calendarPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
+        android.widget.Toast.makeText(
+            context,
+            if (granted) "Calendar access granted" else "Calendar permission denied",
+            android.widget.Toast.LENGTH_SHORT,
+        ).show()
+    }
+    val workspaceTreeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
+        val callback = folderPickCallback
+        folderPickCallback = null
+        if (uri != null) {
+            runCatching {
+                context.contentResolver.takePersistableUriPermission(
+                    uri,
+                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
+                )
+            }
+            val uriString = uri.toString()
+            if (callback != null) {
+                callback(uriString)
+            } else {
+                updateFeatureSettings(featureSettings.copy(agentWorkspaceUri = uriString, agentModeEnabled = true))
+                android.widget.Toast.makeText(context, "Workspace folder linked for Coding Agent", android.widget.Toast.LENGTH_SHORT).show()
+            }
+        }
+    }
+    val workspaceSession = remember(featureSettings.agentWorkspaceUri, featureSettings.activeProjectId, projects) {
+        val activeProject = projects.firstOrNull { it.id == featureSettings.activeProjectId }
+        val effectiveUri = activeProject?.workspaceUri ?: featureSettings.agentWorkspaceUri
+        effectiveUri?.let { raw -> runCatching { WorkspaceSessionState(android.net.Uri.parse(raw), safWorkspace) }.getOrNull() }
     }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -687,6 +777,9 @@ private fun NatterScreen(
             contextLength = contextUsage?.contextLength,
             compactedSummary = compactedSummary,
             compactedThroughMessageId = compactedThroughMessageId,
+            projectId = featureSettings.activeProjectId,
+            isAgentSession = featureSettings.agentModeEnabled && !featureSettings.liteMode,
+            workspaceUri = workspaceSession?.workspaceUri?.toString(),
         )
         scope.launch(Dispatchers.IO) { chatStore.save(snapshot) }
     }
@@ -823,6 +916,19 @@ private fun NatterScreen(
         }
     }
 
+    LaunchedEffect(retainedReply?.requestId, retainedReply?.active) {
+        val reply = retainedReply?.takeIf { !it.active && it.status == MessageStatus.COMPLETE } ?: return@LaunchedEffect
+        if (incognitoChat || !featureSettings.tokenHeatmapEnabled) return@LaunchedEffect
+        val loggedPromptTokens = reply.contextUsage?.promptTokens ?: 0
+        val loggedChars = reply.content.length + reply.thinkingContent.length
+        if (loggedPromptTokens > 0 || loggedChars > 0) {
+            withContext(Dispatchers.IO) {
+                chatStore.recordTokenUsage(reply.chatId, reply.model, loggedPromptTokens, loggedChars)
+                tokenUsageEntries = chatStore.loadTokenUsageSince(System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000)
+            }
+        }
+    }
+
     LaunchedEffect(retainedReply?.requestId, retainedReply?.active, conversationId) {
         val reply = retainedReply?.takeIf { !it.active && it.chatId != conversationId } ?: return@LaunchedEffect
         val saved = withContext(Dispatchers.IO) { chatStore.loadAll().firstOrNull { it.id == reply.chatId } } ?: return@LaunchedEffect
@@ -856,12 +962,51 @@ private fun NatterScreen(
         }
         generating = true
         error = null
+        val isLite = featureSettings.liteMode
+        val activeProject = projects.firstOrNull { it.id == featureSettings.activeProjectId }
+        val useWeb = !isLite && webSearchEnabled
+        val useAgent = !isLite && featureSettings.agentModeEnabled && workspaceSession != null
+        val useGitHub = !isLite && featureSettings.pluginsEnabled && featureSettings.githubPluginEnabled
+        val useDevice = !isLite && featureSettings.deviceIntegrationsEnabled
+
+        val extraTools = buildList {
+            if (useAgent && workspaceSession != null) {
+                add(WorkspaceListTool(safWorkspace, workspaceSession))
+                add(WorkspaceReadTool(safWorkspace, workspaceSession))
+                add(WorkspaceGrepTool(safWorkspace, workspaceSession))
+                add(WorkspaceWriteTool(safWorkspace, workspaceSession))
+                add(WorkspaceEditTool(safWorkspace, workspaceSession))
+            }
+            if (useGitHub) {
+                add(GitHubListReposTool(gitHubApi))
+                add(GitHubReadFileTool(gitHubApi))
+                add(GitHubListIssuesTool(gitHubApi))
+                add(GitHubCreateIssueTool(gitHubApi))
+                add(GitHubCommentIssueTool(gitHubApi))
+            }
+            if (useDevice) {
+                add(ContactsSearchTool(context))
+                add(CalendarUpcomingTool(context))
+                add(EmailComposeTool(context))
+                add(CalendarCreateEventTool(context))
+            }
+        }
+        val extraGuides = buildList {
+            if (useGitHub) add(GITHUB_TOOLS_GUIDE)
+            if (useDevice) add(DEVICE_TOOLS_GUIDE)
+        }
+        val personalityPrompt = if (featureSettings.personalityEnabled) featureSettings.personalityPreset.prompt else ""
         val baseSystemPrompt = buildChatSystemPrompt(
-            webToolsEnabled = webSearchEnabled,
+            webToolsEnabled = useWeb,
             customSystemPrompt = customSystemPrompt,
             webToolsGuidanceOverride = webToolsPromptOverride,
+            liteMode = isLite,
+            agentMode = useAgent,
+            personalityPrompt = personalityPrompt,
+            projectInstructions = activeProject?.instructions.orEmpty(),
+            extraToolGuides = extraGuides,
         )
-        val memoryContext = if (useMemories && !incognitoChat) memories.take(20).map { it.content }.fold(mutableListOf<String>()) { kept, content ->
+        val memoryContext = if (!isLite && useMemories && !incognitoChat) memories.take(20).map { it.content }.fold(mutableListOf<String>()) { kept, content ->
             val currentLength = kept.sumOf { it.length }
             if (currentLength + content.length <= 3_000) kept.add(content)
             kept
@@ -873,7 +1018,7 @@ private fun NatterScreen(
                     memoryContext.joinToString("\n") { "- $it" },
             ),
         ) + turns
-        val withConversationSummary = compactedSummary?.takeIf { it.isNotBlank() }?.let { summary ->
+        val withConversationSummary = compactedSummary?.takeIf { !isLite && it.isNotBlank() }?.let { summary ->
             listOf(
                 ChatTurn(
                     "system",
@@ -900,11 +1045,58 @@ private fun NatterScreen(
             model = model,
             thinkingEffort = effort,
             turns = finalTurns,
-            searchProvider = if (webSearchEnabled) webSearchProvider else null,
-            webFetcher = if (webSearchEnabled) webFetcher else null,
+            searchProvider = if (useWeb) webSearchProvider else null,
+            webFetcher = if (useWeb) webFetcher else null,
+            extraTools = extraTools,
             incognito = incognitoChat,
-            fallbackSearchQuery = if (webSearchEnabled) webSearchUserQuery else null,
+            fallbackSearchQuery = if (useWeb) webSearchUserQuery else null,
+            summarizedErrorsEnabled = featureSettings.summarizedErrorsEnabled,
         )
+    }
+
+    fun generateMemoriesFromCurrentChat() {
+        val engine = backend
+        if (engine == null || selectedModel.isBlank() || generatingMemories || incognitoChat || messages.none { it.role == "user" }) {
+            android.widget.Toast.makeText(context, "Open a saved chat with a connected model first.", android.widget.Toast.LENGTH_SHORT).show()
+            return
+        }
+        generatingMemories = true
+        scope.launch {
+            try {
+                val transcript = messages.takeLast(14).joinToString("\n") { msg ->
+                    "${msg.role}: ${msg.content.take(800)}"
+                }
+                val extractTurns = listOf(
+                    ChatTurn(
+                        "system",
+                        "Extract up to 4 concise, durable user facts or preferences from this chat (one short sentence per line, starting with '- '). Skip temporary questions or assistant phrasing. If none exist, reply NONE.",
+                    ),
+                    ChatTurn("user", transcript),
+                )
+                val out = StringBuilder()
+                engine.streamChat(model = selectedModel, turns = extractTurns, onToken = { out.append(it) })
+                val candidates = out.toString().lines()
+                    .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
+                    .filter { it.length in 6..240 && !it.equals("NONE", ignoreCase = true) }
+                    .take(4)
+                var addedCount = 0
+                withContext(Dispatchers.IO) {
+                    candidates.forEach { fact ->
+                        if (chatStore.addMemory(fact) != null) addedCount++
+                    }
+                }
+                memories = withContext(Dispatchers.IO) { chatStore.loadMemories() }
+                android.widget.Toast.makeText(
+                    context,
+                    if (addedCount > 0) "Saved $addedCount new memories" else "No new durable memories found",
+                    android.widget.Toast.LENGTH_SHORT,
+                ).show()
+            } catch (failure: Exception) {
+                android.widget.Toast.makeText(context, failure.message ?: "Could not extract memories.", android.widget.Toast.LENGTH_LONG).show()
+            } finally {
+                generatingMemories = false
+            }
+        }
     }
 
     fun startNewChat(incognito: Boolean = false) {
@@ -1007,6 +1199,11 @@ private fun NatterScreen(
     LaunchedEffect(Unit) {
         conversations = withContext(Dispatchers.IO) { chatStore.loadAll() }
         memories = withContext(Dispatchers.IO) { chatStore.loadMemories() }
+        projects = withContext(Dispatchers.IO) { chatStore.loadProjects() }
+        scheduledTasks = withContext(Dispatchers.IO) { chatStore.loadScheduledTasks() }
+        tokenUsageEntries = withContext(Dispatchers.IO) {
+            chatStore.loadTokenUsageSince(System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000)
+        }
         val savedConversation = if (restoreConversationOnLaunch) {
             conversations.firstOrNull { it.id == conversationId }
         } else {
@@ -1015,7 +1212,7 @@ private fun NatterScreen(
         savedConversation?.let(::openChat)
     }
 
-    LaunchedEffect(conversationId, conversationTitle, conversationUpdatedAt, selectedModel, messages.toList(), contextUsage, compactedSummary, compactedThroughMessageId, incognitoChat) {
+    LaunchedEffect(conversationId, conversationTitle, conversationUpdatedAt, selectedModel, messages.toList(), contextUsage, compactedSummary, compactedThroughMessageId, incognitoChat, featureSettings.activeProjectId, featureSettings.agentModeEnabled) {
         if (incognitoChat) return@LaunchedEffect
         val id = conversationId ?: return@LaunchedEffect
         if (messages.none { it.role == "user" }) return@LaunchedEffect
@@ -1030,6 +1227,9 @@ private fun NatterScreen(
             contextLength = contextUsage?.contextLength,
             compactedSummary = compactedSummary,
             compactedThroughMessageId = compactedThroughMessageId,
+            projectId = featureSettings.activeProjectId,
+            isAgentSession = featureSettings.agentModeEnabled && !featureSettings.liteMode,
+            workspaceUri = workspaceSession?.workspaceUri?.toString(),
         )
         withContext(Dispatchers.IO) { chatStore.save(conversation) }
         conversations = (conversations.filterNot { it.id == id } + conversation).sortedByDescending { it.updatedAt }

@@ -216,4 +216,32 @@ class WebToolsTest {
         val repaired = ToolInputRepair.parse("```json\n{\"query\": 2026}\n```", schema)
         assertEquals("2026", repaired.getString("query"))
     }
+
+    @Test
+    fun liteModeStripsSystemPromptAndErrorSummarizerFormatsFailures() {
+        val stripped = buildChatSystemPrompt(
+            webToolsEnabled = true,
+            customSystemPrompt = "Be verbose",
+            liteMode = true,
+            agentMode = true,
+            personalityPrompt = "Speak like a pirate",
+            projectInstructions = "Use Kotlin",
+        )
+        assertNull(stripped)
+
+        val oom = ErrorSummarizer.summarize(
+            OllamaHttpException(500, """{"error":"unable to allocate CUDA_Host buffer"}"""),
+            model = "qwen2.5:14b",
+            summarizedEnabled = true,
+        )
+        assertTrue(oom.message.contains("out of memory", ignoreCase = true))
+        assertTrue(oom.details.orEmpty().contains("HTTP 500"))
+
+        val raw = ErrorSummarizer.summarize(
+            OllamaHttpException(500, """{"error":"unable to allocate CUDA_Host buffer"}"""),
+            model = "qwen2.5:14b",
+            summarizedEnabled = false,
+        )
+        assertEquals("unable to allocate CUDA_Host buffer", raw.message)
+    }
 }
