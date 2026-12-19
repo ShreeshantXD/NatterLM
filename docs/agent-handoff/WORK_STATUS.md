@@ -1,17 +1,19 @@
 # Work status
 
-Active work branch: `codex/on-device-search-agent` (branched from `03dcc2f`). This branch is reserved for the on-device search and Kotlin agent task; do not merge it to `main` without an explicit request.
+Active work branch: `feat/on-device-opencode` (based on `bc4ed7e`). This branch adds an embedded on-device OpenCode v2.3.2 runtime and a native Code agent screen. Do not merge it to `main` without an explicit request.
 
 Baseline check: `./gradlew assembleDebug --console=plain` succeeded before changes.
 
-Current pushed checkpoints: `dc9f116` shared tool runtime foundation; `70c74d0` best-effort DuckDuckGo provider; `7b7847a` streamed tool-call request/parsing support; `fc6175c` system prompt and bounded tool loop; `5fe615a` web_search + SSRF-safe web_fetch + system prompt UI.
+Current pushed checkpoints on earlier branches: `dc9f116` shared tool runtime foundation; `70c74d0` best-effort DuckDuckGo provider; `7b7847a` streamed tool-call request/parsing support; `fc6175c` system prompt and bounded tool loop; `5fe615a` web_search + SSRF-safe web_fetch + system prompt UI; `bc4ed7e` agent plugins suite checkpoint.
 
-Current uncommitted work:
-- Fixed JSON `null` stringification (`nullnullnull...`) during OpenAI/Ollama tool-call streaming (`OpenAiCompatibleBackend.kt`, `OllamaClient.kt`).
-- Added structured `ChatActivityStep` timeline (`THINKING` and `TOOL` rows with tool name, target, status, and result summary) in `ChatStore.kt`, `ToolCallingLoop.kt`, `ReplyViewModel.kt`, and `MainActivity.kt`.
-- Separate Agent mode/SAF workspace screen remains unimplemented.
+Current work on `feat/on-device-opencode` (see `docs/OPENCODE_EMBEDDED.md`):
+- Added the OpenCode v2.3.2 arm64 binary and bundled git/rg/bun runtime as gitignored jniLibs/assets, fetched via `scripts/fetch-opencode-runtime.ps1` with pinned SHA256 hashes.
+- Added `OpencodeRuntime`, `OpencodeRuntimeService` (foreground service), `OpencodeClient` (REST + SSE), and `CodeActivity` (Compose Code screen), reachable from the drawer entry "Code agent · beta".
+- Verified on a Realme P3 (Android 16 / API 36): runtime starts inside the app sandbox, sessions persist in an on-device SQLite DB, prompts run end-to-end with the default `opencode/big-pickle` free model, tool calls (write/shell) execute in the app workspace, streaming SSE updates the UI, session auto-scroll follows the newest output, and `permission.asked` cards allow/deny shell commands. Tested Stop/Start and activity recreation.
+- Earlier uncommitted work from the prior branch is included in `bc4ed7e`.
+- Follow-up implemented offline while the phone was disconnected (needs on-device verification): auto-start runtime driven by UI lifecycle; NatterCode system prompt asset wired into `agents.build.system`; model picker sheet + `/api/model` + `POST /api/session/{id}/model`; runtime-generated `providers` config for Ollama + `ApiProviderStore` API profiles (same models as Natter chat, plus OpenCode free models); SAF project system for `Documents/NatterLM` with per-project mirror + two-way sync (`NatterProjects.kt`, `androidx.documentfile`); idle watchdog in the foreground service that keeps runtime alive while `/api/session/active` is non-empty and stops it ~60 s after UI closes when idle. `assembleDebug` passes. Release readiness is tracked in `docs/RELEASE_CHECKLIST.md` (Play AAB currently ~175 MiB unsigned; `librg.so` is 4 KB-only and needs a 16 KB build; keystore/permissions/legal decisions pending).
 
-Search research: DuckDuckGo's live HTML response was inspected; current selectors include `.result`, `a.result__a`, and `.result__snippet`. A challenge response is treated as a failure and never bypassed. DuckDuckGo terms say use must be authorized and may be suspended, but do not clearly resolve automated HTML-search use; keep this provider marked best-effort and revisit legal/provider suitability before broad release. A local shallow OpenCode clone was attempted in the OS temp directory but stalled before checkout; no OpenCode source has been copied into the app.
+Search research: DuckDuckGo's live HTML response was inspected; current selectors include `.result`, `a.result__a`, and `.result__snippet`. A challenge response is treated as a failure and never bypassed. DuckDuckGo terms say use must be authorized and may be suspended, but do not clearly resolve automated HTML-search use; keep this provider marked best-effort and revisit legal/provider suitability before broad release.
 
 ## Recent completed checkpoints
 
@@ -34,7 +36,8 @@ The APK was installed on the connected device at the last code checkpoint. Do no
 3. **Auto-scroll feel:** Latest user asked to chase the newest reply line. Current code uses a 45 ms follow loop and `animateScrollToItem`; re-evaluate carefully if the user reports visible snapping. Manual touch/scroll must continue to cancel following.
 4. **Future laptop pairing:** Safer phone pairing with firewall restricted to the phone is reserved future work. Current same-Wi-Fi setup is not paired-device firewall isolation.
 5. **Long-term product plan:** Projects/library, personal data integrations, scheduled tasks, local on-device inference, memory management, and cross-platform clients remain roadmap items.
+6. **Embedded OpenCode follow-ups:** Verify on-device the offline work: generated `providers` (Ollama + `natter-*` API profiles) in `/api/model` and model switching; `agents.build.system` NatterCode prompt; SAF `Documents/NatterLM` project picker/sync + project switch restart; background idle watchdog; composer/model picker layout. Then: main-chat-style modal drawer/sidebar, landscape/tablet layout (CodeActivity is portrait-locked), session selection persistence, polish tool/result rendering (diffs, file viewer, syntax highlighting), reasoning/thinking-effort controls in Code, sync back agent deletions / conflict handling, and stale `running` tool parts after runtime kill. Runtime binaries are not in git, so run `scripts/fetch-opencode-runtime.ps1` before building on a fresh checkout.
 
 ## Next-step guidance
 
-Before changing the current chat animation, observe how `SmoothStream.shouldDelay` depends on app visibility and visible chat ID, and how `startAutoScrollIfNeeded` is cancelled by user input. Do not add a second status indicator or put reply state in the composer. For the icon pass, inventory all icon call sites first and preserve fallbacks for missing Mono glyphs (for example, bulb-like thinking and some close/visibility actions may not have direct matches).
+Before changing the current chat animation, observe how `SmoothStream.shouldDelay` depends on app visibility and visible chat ID, and how `startAutoScrollIfNeeded` is cancelled by user input. Do not add a second status indicator or put reply state in the composer. For the icon pass, inventory all icon call sites first and preserve fallbacks for missing Mono glyphs (for example, bulb-like thinking and some close/visibility actions may not have direct matches). For the embedded OpenCode SSE client, note that v2.3.2 sends only `data: {json}` frames with the event type at `data.type` (no `event:` line); prefer `payload.optString("type")` over the SSE event name default.

@@ -221,7 +221,7 @@ private fun NatterUiPreferences.textScale(): Float = when (textSize) {
     else -> 1f
 }
 
-private fun natterColorScheme(isDark: Boolean, themeName: String) = if (isDark) {
+internal fun natterColorScheme(isDark: Boolean, themeName: String) = if (isDark) {
     val defaultTheme = themeName == "Default"
     darkColorScheme(
         primary = XBlue,
@@ -264,7 +264,7 @@ private fun natterShape(radius: androidx.compose.ui.unit.Dp): Shape {
 private fun natterMotionDuration(durationMillis: Int): Int =
     durationMillis.coerceAtMost(180)
 
-private fun natterShapes() =
+internal fun natterShapes() =
     Shapes(small = RoundedCornerShape(6.dp), medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(14.dp))
 
 class MainActivity : ComponentActivity() {
@@ -1557,6 +1557,10 @@ private fun NatterScreen(
                     onAppearance = { scope.launch { drawerState.close() }; showAppearance = true },
                     onMemories = { scope.launch { drawerState.close() }; showMemories = true },
                     onTemporaryChat = { startNewChat(incognito = true); scope.launch { drawerState.close() } },
+                    onCodeAgent = {
+                        scope.launch { drawerState.close() }
+                        context.startActivity(android.content.Intent(context, dev.natter.mobile.opencode.CodeActivity::class.java))
+                    },
                     onConnectionSettings = {
                         scope.launch { drawerState.close() }
                         if (activeProviderId.isNotBlank()) showModelPicker = true else showSettings = true
@@ -3110,6 +3114,7 @@ private fun ChatDrawer(
     onAppearance: () -> Unit,
     onMemories: () -> Unit,
     onTemporaryChat: () -> Unit,
+    onCodeAgent: () -> Unit,
     onConnectionSettings: () -> Unit,
     onDisconnect: () -> Unit,
 ) {
@@ -3153,6 +3158,18 @@ private fun ChatDrawer(
             selected = false,
             onClick = onTemporaryChat,
             icon = { Icon(Icons.Default.VisibilityOff, contentDescription = null) },
+            shape = natterShape(16.dp),
+            colors = androidx.compose.material3.NavigationDrawerItemDefaults.colors(
+                unselectedContainerColor = Color.Transparent,
+                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            ),
+        )
+        NavigationDrawerItem(
+            label = { Text("Code agent · beta", style = MaterialTheme.typography.bodyMedium) },
+            selected = false,
+            onClick = onCodeAgent,
+            icon = { Icon(Icons.Default.Code, contentDescription = null) },
             shape = natterShape(16.dp),
             colors = androidx.compose.material3.NavigationDrawerItemDefaults.colors(
                 unselectedContainerColor = Color.Transparent,

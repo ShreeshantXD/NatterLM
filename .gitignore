@@ -6,3 +6,5 @@ local.properties
 *.iml
 outputs/
 work/
+app/src/main/jniLibs/
+app/src/main/assets/git-runtime.zip
