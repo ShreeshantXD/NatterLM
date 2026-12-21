@@ -37,7 +37,11 @@ internal object OpencodeConfig {
 
         val store = ApiProviderStore(context)
         val profiles = runCatching { store.load() }.getOrDefault(emptyList())
-        for (profile in profiles) {
+        val validProfiles = profiles.filter { normalizeEndpoint(it.endpoint) != null }
+        val activeProviderKeys = validProfiles.map { "natter-${it.id}" }.toSet()
+        val staleProviderKeys = providers.keys().asSequence().filter { it.startsWith("natter-") && it !in activeProviderKeys }.toList()
+        staleProviderKeys.forEach { providers.remove(it) }
+        for (profile in validProfiles) {
             val baseUrl = normalizeEndpoint(profile.endpoint) ?: continue
             val id = "natter-${profile.id}"
             val provider = providers.optJSONObject(id) ?: JSONObject().also { providers.put(id, it) }
@@ -53,7 +57,7 @@ internal object OpencodeConfig {
         file.writeText(root.toString(2) + "\n")
     }
 
-    private fun normalizeEndpoint(raw: String): String? {
+    internal fun normalizeEndpoint(raw: String): String? {
         val uri = runCatching { URI(raw.trim().trimEnd('/')) }.getOrNull() ?: return null
         val host = uri.host?.removePrefix("[")?.removeSuffix("]")?.lowercase() ?: return null
         val scheme = uri.scheme?.lowercase() ?: return null

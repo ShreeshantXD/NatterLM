@@ -64,9 +64,12 @@ import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Tune
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
@@ -100,17 +103,20 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.ImeAction
+import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.natter.mobile.ActivityStepItem
 import dev.natter.mobile.ActivityStepKind
 import dev.natter.mobile.ActivityStepStatus
+import dev.natter.mobile.ApiProviderProfile
 import dev.natter.mobile.ChatActivityStep
 import dev.natter.mobile.MarkdownMessage
 import dev.natter.mobile.MessageStatus
 import dev.natter.mobile.NatterMenuDivider
 import dev.natter.mobile.NatterMenuItem
+import dev.natter.mobile.ThinkingControls
 import dev.natter.mobile.ThinkingStatusIndicator
 import dev.natter.mobile.formatCompletedActivityHeader
 import dev.natter.mobile.natterMotionDuration
@@ -150,12 +156,6 @@ internal fun runtimeStatusLabel(state: OpencodeRuntimeState): String = when (sta
     OpencodeRuntimePhase.STARTING -> "Starting embedded server…"
     OpencodeRuntimePhase.RUNNING -> "Running on-device" + state.version.takeIf { it.isNotBlank() }?.let { " · v$it" }.orEmpty()
     OpencodeRuntimePhase.ERROR -> "Runtime error"
-}
-
-internal fun providerTitle(providerID: String, providerNames: Map<String, String>): String = when (providerID) {
-    "opencode" -> "OPENCODE · FREE MODELS"
-    "ollama" -> "OLLAMA · NATTER CHAT SERVER"
-    else -> (providerNames[providerID] ?: providerID.removePrefix("natter-")).uppercase()
 }
 
 private fun normalizedToolName(name: String): String = name.trim().lowercase()
@@ -1471,70 +1471,190 @@ internal fun AgentSettingsSheet(
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 internal fun CodeModelPickerSheet(
-    models: List<OpencodeModel>,
-    selectedModelKey: String,
-    providerNames: Map<String, String>,
+    models: List<String>,
+    selectedModel: String,
     refreshing: Boolean,
     canRefresh: Boolean,
-    error: String,
     onRefresh: () -> Unit,
-    onSelect: (OpencodeModel) -> Unit,
+    onSelect: (String) -> Unit,
+    apiProviders: List<ApiProviderProfile>,
+    activeProviderId: String,
+    connected: Boolean,
+    providerError: String?,
+    providersEnabled: Boolean,
+    onSelectProvider: (String) -> Unit,
+    onAddProvider: () -> Unit,
+    onDeleteProvider: (ApiProviderProfile) -> Unit,
+    thinkingControls: ThinkingControls,
+    thinkingControlsLoading: Boolean,
+    thinkingEffort: String?,
+    onThinkingEffortChange: (String?) -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    var modelQuery by rememberSaveable { mutableStateOf("") }
+    var pendingDeletion by remember { mutableStateOf<ApiProviderProfile?>(null) }
+    var thinkingMenuExpanded by remember(activeProviderId, selectedModel) { mutableStateOf(false) }
+    var modelQuery by rememberSaveable(activeProviderId) { mutableStateOf("") }
     val filteredModels = remember(models, modelQuery) {
         val query = modelQuery.trim()
-        if (query.isEmpty()) models else models.filter {
-            it.displayName().contains(query, ignoreCase = true) ||
-                it.id.contains(query, ignoreCase = true) ||
-                it.providerID.contains(query, ignoreCase = true)
-        }
+        if (query.isEmpty()) models else models.filter { it.contains(query, ignoreCase = true) }
     }
     ModalBottomSheet(
         onDismissRequest = onDismiss,
-        containerColor = colors.surface,
+        containerColor = MaterialTheme.colorScheme.surface,
         dragHandle = null,
     ) {
         Column(
-            Modifier
-                .fillMaxWidth()
-                .verticalScroll(rememberScrollState())
-                .padding(horizontal = 18.dp)
-                .padding(top = 12.dp, bottom = 20.dp),
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp).padding(top = 12.dp, bottom = 20.dp),
         ) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text("Choose a model", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text("Choose a model for this session", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "Choose a model, or switch source below",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
                 IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close model picker") }
             }
             Row(verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
-                    Text("MODELS", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                    Text("OpenCode, Ollama and API providers", color = colors.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
+                    Text(
+                        "MODELS",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        fontWeight = FontWeight.SemiBold,
+                    )
+                    Text(
+                        when (activeProviderId) {
+                            "opencode" -> "From OpenCode free models"
+                            "" -> "From your laptop"
+                            else -> "From the selected provider"
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                    )
                 }
                 IconButton(onClick = onRefresh, enabled = canRefresh) {
                     if (refreshing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
                     else Icon(Icons.Default.Refresh, contentDescription = "Refresh models")
                 }
             }
-            if (error.isNotBlank()) {
+            if (providerError != null) {
                 Surface(
                     modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
                     shape = natterShape(12.dp),
-                    color = colors.error.copy(alpha = 0.09f),
-                    border = BorderStroke(1.dp, colors.error.copy(alpha = 0.24f)),
+                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.09f),
+                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.24f)),
                 ) {
-                    Text(error, color = colors.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
+                    Text(
+                        providerError,
+                        color = MaterialTheme.colorScheme.error,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.padding(12.dp),
+                    )
                 }
             }
-            HorizontalDivider(color = colors.outline.copy(alpha = 0.65f), modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                modifier = Modifier.padding(top = 8.dp, bottom = 12.dp),
+            )
+            Column(Modifier.fillMaxWidth()) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Column(Modifier.weight(1f)) {
+                        Text(
+                            "THINKING EFFORT",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.labelSmall,
+                            fontWeight = FontWeight.SemiBold,
+                        )
+                        Text(
+                            "Use the selected model's supported controls",
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            style = MaterialTheme.typography.bodySmall,
+                        )
+                    }
+                    if (thinkingControlsLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
+                }
+                Spacer(Modifier.height(7.dp))
+                if (thinkingControls.supported) {
+                    Box {
+                        Surface(
+                            modifier = Modifier.fillMaxWidth().clickable { thinkingMenuExpanded = true },
+                            shape = natterShape(13.dp),
+                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f),
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.58f)),
+                        ) {
+                            Row(
+                                Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Text(
+                                    thinkingEffort?.let { selected -> thinkingControls.options.firstOrNull { it.value == selected }?.label }
+                                        ?: thinkingControls.defaultLabel,
+                                    modifier = Modifier.weight(1f),
+                                    style = MaterialTheme.typography.bodyMedium,
+                                )
+                                Icon(
+                                    Icons.Default.ExpandMore,
+                                    contentDescription = "Choose thinking effort",
+                                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                )
+                            }
+                        }
+                        DropdownMenu(expanded = thinkingMenuExpanded, onDismissRequest = { thinkingMenuExpanded = false }) {
+                            DropdownMenuItem(
+                                text = { Text(thinkingControls.defaultLabel) },
+                                onClick = { onThinkingEffortChange(null); thinkingMenuExpanded = false },
+                                trailingIcon = if (thinkingEffort == null) ({ Icon(Icons.Default.Check, contentDescription = "Selected") }) else null,
+                            )
+                            thinkingControls.options.forEach { option ->
+                                DropdownMenuItem(
+                                    text = { Text(option.label) },
+                                    onClick = { onThinkingEffortChange(option.value); thinkingMenuExpanded = false },
+                                    trailingIcon = if (thinkingEffort == option.value) ({ Icon(Icons.Default.Check, contentDescription = "Selected") }) else null,
+                                )
+                            }
+                        }
+                    }
+                    Text(
+                        if (activeProviderId.isBlank()) {
+                            "Choices come from Ollama's model metadata. The model default is used unless you choose a level."
+                        } else {
+                            "The chosen level is sent as reasoning_effort. Provider and model support can vary; Default omits this field."
+                        },
+                        modifier = Modifier.padding(top = 6.dp),
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                } else {
+                    Text(
+                        when {
+                            selectedModel.isBlank() -> "Choose a model to check its thinking controls."
+                            thinkingControlsLoading -> "Checking support for this model…"
+                            !connected -> "Connect to this provider to check the model's thinking controls."
+                            activeProviderId.isBlank() -> "This model does not advertise a thinking-effort control. It may still think automatically."
+                            else -> "This provider has reasoning_effort disabled. Enable it when adding the provider if its API supports the field."
+                        },
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.bodySmall,
+                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
+                    )
+                }
+            }
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                modifier = Modifier.padding(top = 10.dp, bottom = 7.dp),
+            )
             if (models.isEmpty()) {
                 Text(
-                    "No models are available yet. Connect Ollama or add an API provider in Natter, then tap refresh.",
-                    color = colors.onSurfaceVariant,
+                    when (activeProviderId) {
+                        "opencode" -> "OpenCode free models are not available yet. Tap refresh to try again."
+                        "" -> "Connect to Ollama, or add an API provider below to load its models."
+                        else -> "Choose this provider to fetch its model list."
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
                 )
@@ -1559,59 +1679,269 @@ internal fun CodeModelPickerSheet(
             if (models.isNotEmpty() && filteredModels.isEmpty() && modelQuery.isNotBlank()) {
                 Text(
                     "No models match “${modelQuery.trim()}”.",
-                    color = colors.onSurfaceVariant,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
                 )
             }
-            val grouped = filteredModels.groupBy { it.providerID }
-            val providerOrder = listOf("opencode", "ollama") + grouped.keys.filter { it != "opencode" && it != "ollama" }.sorted()
             LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 330.dp),
+                modifier = Modifier.fillMaxWidth().heightIn(max = 250.dp),
                 verticalArrangement = Arrangement.spacedBy(5.dp),
             ) {
-                providerOrder.forEach { providerID ->
-                    val providerModels = grouped[providerID] ?: return@forEach
-                    item(key = "provider-$providerID") {
-                        Text(
-                            providerTitle(providerID, providerNames),
-                            color = colors.onSurfaceVariant,
-                            style = MaterialTheme.typography.labelSmall,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier.padding(top = 8.dp, bottom = 2.dp),
-                        )
-                    }
-                    items(providerModels.sortedBy { it.displayName().lowercase() }, key = { it.key }) { model ->
-                        val selected = model.key == selectedModelKey
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().clip(natterShape(16.dp)).clickable { onSelect(model) },
-                            shape = natterShape(16.dp),
-                            color = if (selected) colors.primary.copy(alpha = 0.12f) else Color.Transparent,
-                            border = BorderStroke(1.dp, if (selected) colors.primary.copy(alpha = 0.32f) else Color.Transparent),
+                items(filteredModels, key = { it }) { item ->
+                    val selected = item == selectedModel
+                    Surface(
+                        modifier = Modifier.fillMaxWidth().clip(natterShape(16.dp)).clickable { onSelect(item) },
+                        shape = natterShape(16.dp),
+                        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
+                        border = BorderStroke(
+                            1.dp,
+                            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.32f) else Color.Transparent,
+                        ),
+                    ) {
+                        Row(
+                            Modifier.padding(horizontal = 14.dp, vertical = 13.dp),
+                            verticalAlignment = Alignment.CenterVertically,
                         ) {
-                            Row(Modifier.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(
-                                        model.displayName(),
-                                        style = MaterialTheme.typography.bodyLarge,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                    if (model.name != model.id) {
-                                        Text(
-                                            model.id,
-                                            color = colors.onSurfaceVariant,
-                                            style = MaterialTheme.typography.labelSmall,
-                                            maxLines = 1,
-                                            overflow = TextOverflow.Ellipsis,
-                                        )
-                                    }
-                                }
-                                if (selected) Icon(Icons.Default.Check, contentDescription = "Selected", tint = colors.primary)
-                            }
+                            Text(
+                                item,
+                                modifier = Modifier.weight(1f),
+                                style = MaterialTheme.typography.bodyLarge,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                            )
+                            if (selected) Icon(
+                                Icons.Default.Check,
+                                contentDescription = "Selected",
+                                tint = MaterialTheme.colorScheme.primary,
+                            )
                         }
                     }
                 }
+            }
+            HorizontalDivider(
+                color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f),
+                modifier = Modifier.padding(top = 12.dp, bottom = 8.dp),
+            )
+            Text(
+                "SOURCES",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.labelSmall,
+                fontWeight = FontWeight.SemiBold,
+                modifier = Modifier.padding(bottom = 6.dp),
+            )
+            CodeProviderChoiceRow(
+                name = "OpenCode free models",
+                details = "Runs on-device · no model host needed",
+                selected = activeProviderId == "opencode",
+                enabled = providersEnabled,
+                onClick = { onSelectProvider("opencode") },
+            )
+            CodeProviderChoiceRow(
+                name = "Ollama on laptop",
+                details = "Local network · no internet needed",
+                selected = activeProviderId.isBlank(),
+                enabled = providersEnabled,
+                onClick = { onSelectProvider("") },
+            )
+            apiProviders.forEach { provider ->
+                CodeProviderChoiceRow(
+                    name = provider.name,
+                    details = provider.endpoint,
+                    selected = provider.id == activeProviderId,
+                    enabled = providersEnabled,
+                    onClick = { onSelectProvider(provider.id) },
+                    onDelete = { pendingDeletion = provider },
+                )
+            }
+            TextButton(onClick = onAddProvider, modifier = Modifier.fillMaxWidth()) {
+                Icon(Icons.Default.Add, contentDescription = null)
+                Spacer(Modifier.width(7.dp))
+                Text("Add API provider")
+            }
+        }
+    }
+    pendingDeletion?.let { provider ->
+        AlertDialog(
+            onDismissRequest = { pendingDeletion = null },
+            title = { Text("Remove ${provider.name}?") },
+            text = { Text("This removes the saved endpoint and encrypted API key from this phone.") },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        onDeleteProvider(provider)
+                        pendingDeletion = null
+                    },
+                ) { Text("Remove", color = MaterialTheme.colorScheme.error) }
+            },
+            dismissButton = { TextButton(onClick = { pendingDeletion = null }) { Text("Cancel") } },
+        )
+    }
+}
+
+@Composable
+private fun CodeProviderChoiceRow(
+    name: String,
+    details: String,
+    selected: Boolean,
+    enabled: Boolean,
+    onClick: () -> Unit,
+    onDelete: (() -> Unit)? = null,
+) {
+    Surface(
+        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
+        shape = natterShape(14.dp),
+        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent,
+        border = BorderStroke(
+            1.dp,
+            if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f)
+            else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
+        ),
+    ) {
+        Row(verticalAlignment = Alignment.CenterVertically) {
+            Row(
+                modifier = Modifier.weight(1f).clickable(enabled = enabled, onClick = onClick)
+                    .padding(horizontal = 12.dp, vertical = 9.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Column(Modifier.weight(1f)) {
+                    Text(
+                        name,
+                        style = MaterialTheme.typography.bodyMedium,
+                        fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                    Text(
+                        details,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                    )
+                }
+                if (selected) Icon(
+                    Icons.Default.Check,
+                    contentDescription = "Active provider",
+                    tint = MaterialTheme.colorScheme.primary,
+                    modifier = Modifier.padding(start = 8.dp).size(18.dp),
+                )
+            }
+            if (onDelete != null) {
+                IconButton(onClick = onDelete, enabled = enabled, modifier = Modifier.size(40.dp)) {
+                    Icon(
+                        Icons.Default.Delete,
+                        contentDescription = "Remove $name",
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                        modifier = Modifier.size(18.dp),
+                    )
+                }
+            }
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CodeApiProviderSheet(
+    errorMessage: String?,
+    onDismiss: () -> Unit,
+    onSave: (name: String, endpoint: String, apiKey: String, supportsReasoningEffort: Boolean) -> Unit,
+) {
+    var name by rememberSaveable { mutableStateOf("") }
+    var endpoint by rememberSaveable { mutableStateOf("") }
+    var apiKey by remember { mutableStateOf("") }
+    var supportsReasoningEffort by rememberSaveable { mutableStateOf(false) }
+    val canSave = name.isNotBlank() && endpoint.isNotBlank()
+    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+        Column(
+            Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
+                .padding(horizontal = 20.dp).padding(bottom = 26.dp),
+        ) {
+            Text("Add API provider", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+            Text(
+                "Connect a service that supports the OpenAI-compatible /v1/models and /v1/chat/completions APIs.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 5.dp, bottom = 14.dp),
+            )
+            OutlinedTextField(
+                value = name,
+                onValueChange = { name = it.take(60) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("Provider name") },
+                placeholder = { Text("OpenAI, OpenRouter, LM Studio…") },
+                singleLine = true,
+                shape = natterShape(14.dp),
+            )
+            Spacer(Modifier.height(10.dp))
+            OutlinedTextField(
+                value = endpoint,
+                onValueChange = { endpoint = it.take(400) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("API base URL") },
+                placeholder = { Text("https://api.openai.com/v1") },
+                supportingText = { Text("Use the base URL, without /models or /chat/completions") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
+                shape = natterShape(14.dp),
+            )
+            Spacer(Modifier.height(4.dp))
+            OutlinedTextField(
+                value = apiKey,
+                onValueChange = { apiKey = it.take(500) },
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text("API key (optional for local servers)") },
+                singleLine = true,
+                visualTransformation = PasswordVisualTransformation(),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                shape = natterShape(14.dp),
+            )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Checkbox(
+                    checked = supportsReasoningEffort,
+                    onCheckedChange = { supportsReasoningEffort = it },
+                )
+                Column(Modifier.weight(1f)) {
+                    Text("Provider accepts reasoning_effort", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text(
+                        "Enable only if this API supports the OpenAI field. Default omits it.",
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        style = MaterialTheme.typography.labelSmall,
+                    )
+                }
+            }
+            Surface(
+                modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
+                shape = natterShape(12.dp),
+                color = MaterialTheme.colorScheme.surfaceVariant,
+                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
+            ) {
+                Text(
+                    "Messages and attached files are sent to this provider when you use it. Use a provider you trust. API keys are encrypted on this phone with Android Keystore.",
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(12.dp),
+                )
+            }
+            if (errorMessage != null) {
+                Text(
+                    errorMessage,
+                    color = MaterialTheme.colorScheme.error,
+                    style = MaterialTheme.typography.bodySmall,
+                    modifier = Modifier.padding(top = 10.dp),
+                )
+            }
+            Button(
+                onClick = { onSave(name, endpoint, apiKey, supportsReasoningEffort) },
+                enabled = canSave,
+                modifier = Modifier.fillMaxWidth().padding(top = 16.dp).height(50.dp),
+                shape = natterShape(16.dp),
+            ) {
+                Text("Save and load models")
             }
         }
     }
