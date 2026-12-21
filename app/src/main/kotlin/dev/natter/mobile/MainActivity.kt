@@ -256,12 +256,12 @@ internal fun natterColorScheme(isDark: Boolean, themeName: String) = if (isDark)
 }
 
 @Composable
-private fun natterShape(radius: androidx.compose.ui.unit.Dp): Shape {
+internal fun natterShape(radius: androidx.compose.ui.unit.Dp): Shape {
     return RoundedCornerShape(minOf(radius, 16.dp))
 }
 
 @Composable
-private fun natterMotionDuration(durationMillis: Int): Int =
+internal fun natterMotionDuration(durationMillis: Int): Int =
     durationMillis.coerceAtMost(180)
 
 internal fun natterShapes() =
@@ -1967,7 +1967,7 @@ private fun NatterScreen(
 }
 
 @Composable
-private fun NatterMenuItem(
+internal fun NatterMenuItem(
     label: String,
     icon: ImageVector,
     enabled: Boolean = true,
@@ -2040,7 +2040,7 @@ private fun AttachmentMenuItem(
 }
 
 @Composable
-private fun NatterMenuDivider() {
+internal fun NatterMenuDivider() {
     HorizontalDivider(
         color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
         modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
@@ -2048,7 +2048,7 @@ private fun NatterMenuDivider() {
 }
 
 @Composable
-private fun ThinkingStatusIndicator(status: MessageStatus, thinking: Boolean) {
+internal fun ThinkingStatusIndicator(status: MessageStatus, thinking: Boolean) {
     val active = thinking
     val primary = MaterialTheme.colorScheme.primary
     val transition = rememberInfiniteTransition(label = "thinking live dot")
@@ -2215,7 +2215,7 @@ private fun JumpToLatestButton(
 }
 
 @Composable
-private fun AssistantTypingDots(
+internal fun AssistantTypingDots(
     color: Color = MaterialTheme.colorScheme.primary,
     dotDiameter: androidx.compose.ui.unit.Dp = 4.dp,
     modifier: Modifier = Modifier.size(width = 25.dp, height = 16.dp),
@@ -2813,7 +2813,7 @@ private fun splitMarkdownTableRow(line: String): List<String> = line.trim().remo
     .map { it.trim().replace("\\|", "|") }
 
 @Composable
-private fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
+internal fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
     val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
     val Muted = MaterialTheme.colorScheme.onSurfaceVariant
     val Mint = MaterialTheme.colorScheme.primary
@@ -3380,7 +3380,7 @@ private fun AppearanceSheet(
     }
 }
 
-private fun formatCompletedActivityHeader(elapsedSeconds: Long, toolCount: Int): String {
+internal fun formatCompletedActivityHeader(elapsedSeconds: Long, toolCount: Int): String {
     val toolPart = when (toolCount) {
         0 -> ""
         1 -> "1 tool"
@@ -3395,7 +3395,7 @@ private fun formatCompletedActivityHeader(elapsedSeconds: Long, toolCount: Int):
 }
 
 @Composable
-private fun ActivityStepItem(step: ChatActivityStep) {
+internal fun ActivityStepItem(step: ChatActivityStep) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val primary = MaterialTheme.colorScheme.primary
     val errorColor = MaterialTheme.colorScheme.error

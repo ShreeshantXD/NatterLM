@@ -39,6 +39,11 @@ data class OpencodeModel(
     val name: String,
 )
 
+data class OpencodeCommand(
+    val name: String,
+    val description: String,
+)
+
 data class OpencodePermission(
     val id: String,
     val sessionId: String,
@@ -101,6 +106,27 @@ class OpencodeClient(baseUrl: String, password: String) {
                     ),
                 )
             }
+        }
+    }
+
+    suspend fun commands(): List<OpencodeCommand> = withContext(Dispatchers.IO) {
+        val array = getJson("/api/command").optJSONArray("data") ?: JSONArray()
+        buildList {
+            for (i in 0 until array.length()) {
+                val item = array.optJSONObject(i) ?: continue
+                val name = item.optString("name").trim().removePrefix("/")
+                if (name.isBlank()) continue
+                add(OpencodeCommand(name = name, description = item.optString("description")))
+            }
+        }
+    }
+
+    suspend fun runCommand(sessionId: String, name: String, text: String) {
+        withContext(Dispatchers.IO) {
+            postJson(
+                "/api/session/${enc(sessionId)}/command",
+                JSONObject().put("name", name).put("text", text),
+            )
         }
     }
 

@@ -7,75 +7,35 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
-import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
-import androidx.compose.foundation.clickable
-import androidx.compose.foundation.horizontalScroll
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
-import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.safeDrawing
-import androidx.compose.foundation.layout.size
-import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.foundation.rememberScrollState
-import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.foundation.text.KeyboardActions
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.verticalScroll
-import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.Send
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Build
-import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.ExpandLess
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Folder
-import androidx.compose.material.icons.filled.Menu
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
-import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.FilledIconButton
-import androidx.compose.material3.FilterChip
-import androidx.compose.material3.HorizontalDivider
-import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.OutlinedButton
-import androidx.compose.material3.RadioButton
 import androidx.compose.material3.Surface
-import androidx.compose.material3.rememberDrawerState
-import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
-import androidx.compose.material3.TextFieldDefaults
+import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -90,15 +50,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.text.font.FontFamily
-import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.ImeAction
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
@@ -107,6 +62,7 @@ import dev.natter.mobile.natterColorScheme
 import dev.natter.mobile.natterShapes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -158,7 +114,6 @@ class CodeActivity : ComponentActivity() {
     }
 }
 
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 private fun CodeScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -166,6 +121,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     val scope = rememberCoroutineScope()
     val colors = MaterialTheme.colorScheme
     val drawerState = rememberDrawerState(DrawerValue.Closed)
+    val listState = rememberLazyListState()
 
     var sessions by remember { mutableStateOf(emptyList<OpencodeSession>()) }
     var sessionId by rememberSaveable { mutableStateOf("") }
@@ -176,6 +132,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     var infoLine by remember { mutableStateOf("") }
     var agents by remember { mutableStateOf(emptyList<OpencodeAgent>()) }
     var selectedAgent by rememberSaveable { mutableStateOf("") }
+    var commands by remember { mutableStateOf(emptyList<OpencodeCommand>()) }
     var pendingPermissions by remember { mutableStateOf(emptyList<OpencodePermission>()) }
     var prompt by rememberSaveable { mutableStateOf("") }
     var showLog by remember { mutableStateOf(false) }
@@ -194,12 +151,22 @@ private fun CodeScreen(onBack: () -> Unit) {
     var bootstrapped by remember { mutableStateOf(false) }
     var uiActive by remember { mutableStateOf(true) }
     var treePickUri by remember { mutableStateOf<android.net.Uri?>(null) }
+    var showAgentSettings by remember { mutableStateOf(false) }
+    var showRuntimeSheet by remember { mutableStateOf(false) }
+    var menuExpanded by remember { mutableStateOf(false) }
+    var refreshingModels by remember { mutableStateOf(false) }
     val providerNames = remember {
         runCatching {
             ApiProviderStore(context).load().associate { "natter-${it.id}" to it.name }
         }.getOrDefault(emptyMap())
     }
     val selectedModel = models.firstOrNull { it.key == selectedModelKey }
+    val modeList = remember(agents) { opencodeModeAgents(agents) }
+    val selectedMode = modeList.firstOrNull { it.id == selectedAgent } ?: modeList.firstOrNull()
+    val allCommands = remember(commands) {
+        val local = listOf(OpencodeCommand("new", "Start a new session"))
+        local + commands.filter { cmd -> local.none { it.name.equals(cmd.name, ignoreCase = true) } }
+    }
 
     val activeSessionId by rememberUpdatedState(sessionId)
     val client = remember(runtime.baseUrl, runtime.password) {
@@ -273,6 +240,48 @@ private fun CodeScreen(onBack: () -> Unit) {
         if (showLog) logText = OpencodeRuntime.logTail(context)
     }
 
+    LaunchedEffect(listState) {
+        var prevFirstId: String? = null
+        var forceScroll = true
+        snapshotFlow {
+            val info = listState.layoutInfo
+            listOf(
+                info.totalItemsCount,
+                messages.size,
+                messages.firstOrNull()?.id,
+                messages.lastOrNull()?.id,
+                messages.lastOrNull()?.parts?.size ?: 0,
+                streamingText.length,
+                busy,
+                pendingPermissions.size,
+            )
+        }.collect {
+            val info = listState.layoutInfo
+            val total = info.totalItemsCount
+            if (total <= 0) return@collect
+            val firstId = messages.firstOrNull()?.id
+            if (firstId != prevFirstId) {
+                prevFirstId = firstId
+                forceScroll = true
+            }
+            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
+            val nearBottom = lastVisible >= total - 3
+            if (forceScroll || nearBottom) {
+                runCatching { listState.scrollToItem(total - 1) }
+                if (!listState.canScrollForward) forceScroll = false
+            }
+        }
+    }
+
+    LaunchedEffect(client) {
+        val c = client ?: return@LaunchedEffect
+        if (commands.isNotEmpty()) return@LaunchedEffect
+        delay(1_500)
+        if (commands.isEmpty()) {
+            commands = runCatching { c.commands() }.getOrDefault(emptyList())
+        }
+    }
+
     LaunchedEffect(client) {
         val c = client
         if (c == null) {
@@ -281,6 +290,7 @@ private fun CodeScreen(onBack: () -> Unit) {
             pendingPermissions = emptyList()
             infoLine = ""
             models = emptyList()
+            commands = emptyList()
             error = ""
             return@LaunchedEffect
         }
@@ -290,16 +300,20 @@ private fun CodeScreen(onBack: () -> Unit) {
         try {
             applyInfo(c.info())
             agents = runCatching { c.agents() }.getOrDefault(emptyList())
-            if (selectedAgent.isBlank() || agents.none { it.id == selectedAgent }) {
-                selectedAgent = agents.firstOrNull { it.mode != "subagent" }?.id
-                    ?: agents.firstOrNull()?.id.orEmpty()
-            }
+            commands = runCatching { c.commands() }.getOrDefault(emptyList())
             val loadedModels = runCatching { c.models() }.getOrDefault(emptyList())
                 .filter { it.isNatterUsable() }
             models = loadedModels
             sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(emptyList())
             if (sessionId.isBlank() && sessions.isNotEmpty()) {
                 sessionId = sessions.first().id
+            }
+            val validModes = opencodeModeAgents(agents).map { it.id }
+            val currentSessionAgent = sessions.firstOrNull { it.id == sessionId }?.agent
+            selectedAgent = when {
+                currentSessionAgent != null && currentSessionAgent in validModes -> currentSessionAgent
+                selectedAgent in validModes -> selectedAgent
+                else -> defaultModeAgentId(agents)
             }
             runCatching { c.defaultModel() }.getOrNull()?.takeIf { it.isNatterUsable() }?.let { fallback ->
                 if (models.none { it.key == fallback.key }) models = models + fallback
@@ -392,6 +406,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                 pendingPermissions = emptyList()
                 sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(sessions)
             } catch (t: Throwable) {
+                if (t is CancellationException) throw t
                 error = t.message ?: t.javaClass.simpleName
             }
         }
@@ -400,6 +415,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     fun selectSession(session: OpencodeSession) {
         val c = client ?: return
         sessionId = session.id
+        if (modeList.any { it.id == session.agent }) selectedAgent = session.agent
         session.model.toModelKey()?.takeIf { key -> models.any { it.key == key } }?.let { key ->
             selectedModelKey = key
         }
@@ -414,10 +430,76 @@ private fun CodeScreen(onBack: () -> Unit) {
         }
     }
 
+    fun pickAgent(agentId: String) {
+        showAgentSettings = false
+        if (agentId.isBlank() || agentId == selectedAgent) return
+        val previous = selectedAgent
+        selectedAgent = agentId
+        val c = client ?: return
+        val sid = sessionId
+        if (sid.isBlank()) return
+        scope.launch {
+            try {
+                c.setAgent(sid, agentId)
+                sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(sessions)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                selectedAgent = previous
+                error = t.message ?: "Could not switch mode"
+            }
+        }
+    }
+
+    fun insertCommand(command: OpencodeCommand) {
+        prompt = if (command.name.equals("new", true)) "/${command.name}" else "/${command.name} "
+        showAgentSettings = false
+    }
+
     fun sendPrompt() {
         val c = client ?: return
         val text = prompt.trim()
         if (text.isBlank() || busy) return
+        if (text.startsWith("/")) {
+            val slashName = text.removePrefix("/").substringBefore(" ").trim()
+            val slashArgs = text.removePrefix("/").let { body ->
+                if (body.contains(" ")) body.substringAfter(" ").trim() else ""
+            }
+            if (slashName.equals("new", true)) {
+                prompt = ""
+                createNewSession()
+                return
+            }
+            val serverCommand = commands.firstOrNull { it.name.equals(slashName, ignoreCase = true) }
+            if (serverCommand == null) {
+                error = "Unknown slash command /$slashName"
+                return
+            }
+            scope.launch {
+                error = ""
+                try {
+                    var id = sessionId
+                    if (id.isBlank()) {
+                        val created = c.createSession(agent = selectedAgent.ifBlank { null }, model = selectedModel)
+                        id = created.id
+                        sessionId = id
+                        pendingPermissions = emptyList()
+                        sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(sessions)
+                    } else {
+                        selectedModel?.let { runCatching { c.setModel(id, it) } }
+                    }
+                    prompt = ""
+                    busy = true
+                    streamingText = ""
+                    c.runCommand(id, serverCommand.name, slashArgs)
+                    messages = c.messages(id)
+                } catch (t: Throwable) {
+                    if (t is CancellationException) throw t
+                    busy = false
+                    error = t.message ?: t.javaClass.simpleName
+                }
+            }
+            return
+        }
         scope.launch {
             error = ""
             try {
@@ -437,6 +519,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                 c.prompt(id, text)
                 messages = c.messages(id)
             } catch (t: Throwable) {
+                if (t is CancellationException) throw t
                 busy = false
                 error = t.message ?: t.javaClass.simpleName
             }
@@ -454,6 +537,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                 pendingPermissions = c.permissions(sid)
                 if (sid == sessionId) messages = c.messages(sid)
             } catch (t: Throwable) {
+                if (t is CancellationException) throw t
                 error = t.message ?: t.javaClass.simpleName
             }
         }
@@ -466,8 +550,9 @@ private fun CodeScreen(onBack: () -> Unit) {
             runCatching {
                 applyInfo(c.info())
                 agents = c.agents()
-                if (selectedAgent.isBlank() || agents.none { it.id == selectedAgent }) {
-                    selectedAgent = agents.firstOrNull { it.mode != "subagent" }?.id ?: agents.firstOrNull()?.id.orEmpty()
+                commands = runCatching { c.commands() }.getOrDefault(commands)
+                if (selectedAgent.isBlank() || opencodeModeAgents(agents).none { it.id == selectedAgent }) {
+                    selectedAgent = defaultModeAgentId(agents)
                 }
                 models = c.models().filter { it.isNatterUsable() }
                 if (models.none { it.key == selectedModelKey }) {
@@ -480,6 +565,25 @@ private fun CodeScreen(onBack: () -> Unit) {
                 }
             }.onFailure { error = it.message ?: "Refresh failed" }
             logTick += 1
+        }
+    }
+
+    fun refreshModels() {
+        val c = client ?: return
+        scope.launch {
+            refreshingModels = true
+            try {
+                models = c.models().filter { it.isNatterUsable() }
+                commands = runCatching { c.commands() }.getOrDefault(commands)
+                if (models.none { it.key == selectedModelKey }) {
+                    selectedModelKey = models.firstOrNull { it.providerID == "opencode" }?.key ?: models.firstOrNull()?.key.orEmpty()
+                }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                error = t.message ?: "Refresh failed"
+            } finally {
+                refreshingModels = false
+            }
         }
     }
 
@@ -581,733 +685,283 @@ private fun CodeScreen(onBack: () -> Unit) {
         }
     }
 
+    val activeToolName = messages.lastOrNull { it.role == "assistant" }
+        ?.parts
+        ?.lastOrNull { it.isActiveTool() }
+        ?.name
+    val slashQuery = if (prompt.startsWith("/") && !prompt.contains(" ") && !prompt.contains("\n")) prompt.drop(1) else null
+    val slashSuggestions = remember(slashQuery, allCommands) {
+        if (slashQuery == null) emptyList()
+        else allCommands.filter { it.name.startsWith(slashQuery, ignoreCase = true) }
+    }
+
+    LaunchedEffect(client, slashQuery, showAgentSettings) {
+        val c = client ?: return@LaunchedEffect
+        if ((slashQuery != null || showAgentSettings) && commands.isEmpty()) {
+            commands = runCatching { c.commands() }.getOrDefault(commands)
+        }
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .verticalScroll(rememberScrollState())
-                        .padding(horizontal = 12.dp, vertical = 18.dp),
-                ) {
-                    Text(
-                        "NatterLM",
-                        style = MaterialTheme.typography.titleLarge,
-                        fontWeight = FontWeight.SemiBold,
-                        modifier = Modifier.padding(start = 12.dp),
-                    )
-                    Text(
-                        "Code agent",
-                        style = MaterialTheme.typography.labelMedium,
-                        color = colors.primary,
-                        modifier = Modifier.padding(start = 12.dp, top = 2.dp, bottom = 10.dp),
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("New session") },
-                        selected = false,
-                        icon = { Icon(Icons.Default.Add, contentDescription = null) },
-                        onClick = {
-                            scope.launch { drawerState.close() }
-                            if (!busy) createNewSession()
-                        },
-                        modifier = Modifier.padding(vertical = 2.dp),
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Projects") },
-                        selected = false,
-                        icon = { Icon(Icons.Default.Folder, contentDescription = null) },
-                        onClick = {
-                            if (projectSwitching || busy) return@NavigationDrawerItem
-                            scope.launch { drawerState.close() }
+            ModalDrawerSheet(
+                drawerContainerColor = colors.surface,
+                drawerContentColor = colors.onSurface,
+                drawerTonalElevation = 0.dp,
+            ) {
+                CodeDrawer(
+                    sessions = sessions,
+                    selectedId = sessionId,
+                    activeProject = activeProject,
+                    onClose = { scope.launch { drawerState.close() } },
+                    onNewSession = {
+                        scope.launch { drawerState.close() }
+                        if (!busy) createNewSession()
+                    },
+                    onOpenSession = { session ->
+                        selectSession(session)
+                        scope.launch { drawerState.close() }
+                    },
+                    onProjects = {
+                        scope.launch { drawerState.close() }
+                        if (!projectSwitching && !busy) {
                             showModelPicker = false
                             showProjects = true
-                        },
-                        modifier = Modifier.padding(vertical = 2.dp),
-                    )
-                    NavigationDrawerItem(
-                        label = { Text("Back to chat") },
-                        selected = false,
-                        icon = { Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null) },
-                        onClick = { onBack() },
-                        modifier = Modifier.padding(vertical = 2.dp),
-                    )
-                    HorizontalDivider(
-                        color = colors.outline.copy(alpha = 0.4f),
-                        modifier = Modifier.padding(vertical = 10.dp),
-                    )
-                    Text(
-                        "Recent sessions",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier.padding(start = 12.dp, bottom = 4.dp),
-                    )
-                    if (sessions.isEmpty()) {
-                        Text(
-                            "No sessions yet",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                            modifier = Modifier.padding(start = 12.dp, top = 4.dp),
-                        )
-                    }
-                    sessions.take(20).forEach { session ->
-                        NavigationDrawerItem(
-                            label = {
-                                Text(
-                                    session.title,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            },
-                            selected = session.id == sessionId,
-                            onClick = {
-                                selectSession(session)
-                                scope.launch { drawerState.close() }
-                            },
-                            modifier = Modifier.padding(vertical = 1.dp),
-                        )
-                    }
-                }
+                        }
+                    },
+                    onModels = {
+                        scope.launch { drawerState.close() }
+                        if (client != null) showModelPicker = true
+                    },
+                    onRuntime = {
+                        scope.launch { drawerState.close() }
+                        logTick += 1
+                        showRuntimeSheet = true
+                    },
+                    onBackToChat = onBack,
+                )
             }
         },
     ) {
-    Column(
-        modifier = Modifier
-            .fillMaxSize()
-            .windowInsetsPadding(WindowInsets.safeDrawing)
-            .imePadding(),
-    ) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 8.dp, vertical = 6.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            IconButton(onClick = { scope.launch { drawerState.open() } }) {
-                Icon(Icons.Default.Menu, contentDescription = "Open chat sidebar", tint = colors.onSurface)
-            }
-            Column(Modifier.weight(1f)) {
-                Text("NatterCode", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                Text(
-                    runtimeStatusLabel(runtime),
-                    style = MaterialTheme.typography.labelSmall,
-                    color = when (runtime.phase) {
-                        OpencodeRuntimePhase.RUNNING -> colors.primary
-                        OpencodeRuntimePhase.ERROR -> colors.error
-                        else -> colors.onSurfaceVariant
-                    },
-                )
-            }
-            when (runtime.phase) {
-                OpencodeRuntimePhase.RUNNING, OpencodeRuntimePhase.STARTING -> OutlinedButton(
-                    onClick = {
-                        stoppedByUser = true
-                        OpencodeRuntimeService.stop(context)
-                    },
-                ) {
-                    Icon(Icons.Default.Stop, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text(if (runtime.phase == OpencodeRuntimePhase.STARTING) "Cancel" else "Stop")
-                }
-                OpencodeRuntimePhase.ERROR -> Button(onClick = { OpencodeRuntimeService.start(context) }) {
-                    Icon(Icons.Default.PlayArrow, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(5.dp))
-                    Text("Retry")
-                }
-                OpencodeRuntimePhase.STOPPED -> if (stoppedByUser) {
-                    TextButton(onClick = {
-                        stoppedByUser = false
-                        OpencodeRuntimeService.start(context)
-                    }) {
-                        Text("Resume")
-                    }
-                } else {
-                    CircularProgressIndicator(modifier = Modifier.size(18.dp), strokeWidth = 2.dp)
-                }
-            }
-        }
-
-        StatusCard(
-            runtime = runtime,
-            infoLine = infoLine,
-            showLog = showLog,
-            logText = logText,
-            onToggleLog = { showLog = !showLog },
-            onRefreshLog = { logTick += 1 },
-            onRefreshInfo = { refreshAll() },
-        )
-
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            Surface(
-                modifier = Modifier
-                    .weight(1f)
-                    .height(40.dp)
-                    .clip(CircleShape)
-                    .clickable(enabled = !projectSwitching && !busy) {
-                        showProjects = true
-                        showModelPicker = false
-                    },
-                shape = CircleShape,
-                color = colors.surfaceVariant.copy(alpha = 0.6f),
-                border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.55f)),
-            ) {
-                Row(
-                    Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Icon(
-                        Icons.Default.Folder,
-                        contentDescription = "Project",
-                        tint = colors.onSurfaceVariant,
-                        modifier = Modifier.size(18.dp),
-                    )
-                    Spacer(Modifier.width(6.dp))
-                    Text(
-                        activeProject?.name ?: "Local workspace",
-                        modifier = Modifier.weight(1f),
-                        style = MaterialTheme.typography.labelLarge,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    if (projectSwitching) {
-                        CircularProgressIndicator(modifier = Modifier.size(16.dp), strokeWidth = 2.dp)
-                    } else {
-                        Icon(
-                            Icons.Default.ExpandMore,
-                            contentDescription = "Choose project",
-                            tint = colors.onSurfaceVariant,
-                            modifier = Modifier.size(18.dp),
-                        )
-                    }
-                }
-            }
-        }
-
-        if (error.isNotBlank()) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                shape = RoundedCornerShape(12.dp),
-                color = colors.error.copy(alpha = 0.10f),
-                border = BorderStroke(1.dp, colors.error.copy(alpha = 0.28f)),
-            ) {
-                Row(Modifier.padding(start = 12.dp, end = 2.dp, top = 4.dp, bottom = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Text(
-                        error,
-                        modifier = Modifier.weight(1f).padding(vertical = 6.dp),
-                        color = colors.error,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                    IconButton(onClick = { error = "" }, modifier = Modifier.size(34.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Dismiss error", tint = colors.error, modifier = Modifier.size(16.dp))
-                    }
-                }
-            }
-        }
-
-        if (runtime.phase != OpencodeRuntimePhase.RUNNING) {
-            Box(Modifier.weight(1f).fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
-                Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                    if (runtime.phase == OpencodeRuntimePhase.STARTING) {
-                        CircularProgressIndicator(modifier = Modifier.size(30.dp), strokeWidth = 3.dp)
-                        Text("Launching the embedded OpenCode server…", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                        Text(
-                            "First start extracts the bundled git runtime, which can take a few seconds.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    } else if (runtime.phase == OpencodeRuntimePhase.ERROR) {
-                        Text("The runtime did not start", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Review the error and log above, then tap Retry to try again.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    } else if (stoppedByUser) {
-                        Text("Agent stopped", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "Tap Resume to launch the on-device agent again.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    } else {
-                        Text("Starting the on-device agent…", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            "OpenCode v2 runs natively inside Natter — no Linux, no Termux, no remote server.",
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                }
-            }
-        } else {
-            if (agents.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                    verticalAlignment = Alignment.CenterVertically,
-                ) {
-                    Text("Agent", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                    agents.forEach { agent ->
-                        FilterChip(
-                            selected = selectedAgent == agent.id,
-                            onClick = { selectedAgent = agent.id },
-                            label = { Text(agent.name, style = MaterialTheme.typography.labelMedium) },
-                        )
-                    }
-                }
-            }
-
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(8.dp),
-            ) {
-                OutlinedButton(onClick = { createNewSession() }, enabled = client != null) {
-                    Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(17.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("New session")
-                }
-                val currentSession = sessions.firstOrNull { it.id == sessionId }
-                val sessionSummary = buildString {
-                    append(if (sessions.isEmpty()) "No saved sessions" else "${sessions.size} saved")
-                    currentSession?.model?.takeIf { it.isNotBlank() }?.let { append(" · $it") }
-                }
-                Text(
-                    sessionSummary,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                    modifier = Modifier.weight(1f),
-                )
-                TextButton(onClick = { refreshAll() }, enabled = client != null) {
-                    Icon(Icons.Default.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text("Refresh")
-                }
-            }
-
-            if (sessions.isNotEmpty()) {
-                Row(
-                    modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 2.dp),
-                    horizontalArrangement = Arrangement.spacedBy(8.dp),
-                ) {
-                    sessions.forEach { session ->
-                        FilterChip(
-                            selected = session.id == sessionId,
-                            onClick = { selectSession(session) },
-                            label = {
-                                Text(
-                                    session.title,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                    modifier = Modifier.widthIn(max = 190.dp),
-                                    style = MaterialTheme.typography.labelMedium,
-                                )
-                            },
-                        )
-                    }
-                }
-            }
-
-            val listState = rememberLazyListState()
-            LaunchedEffect(listState) {
-                var prevFirstId: String? = null
-                var forceScroll = true
-                snapshotFlow {
-                    val info = listState.layoutInfo
-                    listOf(
-                        info.totalItemsCount,
-                        info.visibleItemsInfo.lastOrNull()?.index ?: -1,
-                        messages.size,
-                        messages.firstOrNull()?.id,
-                        messages.lastOrNull()?.id,
-                        streamingText.length,
-                        busy,
-                        pendingPermissions.size,
-                    )
-                }.collect {
-                    val info = listState.layoutInfo
-                    val total = info.totalItemsCount
-                    if (total <= 0) return@collect
-                    val firstId = messages.firstOrNull()?.id
-                    if (firstId != prevFirstId) {
-                        prevFirstId = firstId
-                        forceScroll = true
-                    }
-                    val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-                    val nearBottom = lastVisible >= total - 3
-                    if (forceScroll || nearBottom) {
-                        runCatching { listState.scrollToItem(total - 1) }
-                        if (!listState.canScrollForward) forceScroll = false
-                    }
-                }
-            }
-
-            if (messages.isEmpty() && streamingText.isEmpty() && pendingPermissions.isEmpty() && !busy) {
-                Box(Modifier.weight(1f).fillMaxWidth().padding(28.dp), contentAlignment = Alignment.Center) {
-                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Text("Ready to code", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                        Text(
-                            if (sessionId.isBlank()) {
-                                "Describe a task below to start a new session. The agent can inspect files, run shell commands, and edit code in its workspace."
-                            } else {
-                                "Send a message to continue this session, or start a fresh one."
-                            },
-                            style = MaterialTheme.typography.bodySmall,
-                            color = colors.onSurfaceVariant,
-                        )
-                    }
-                }
-            } else {
-                LazyColumn(
-                    state = listState,
-                    modifier = Modifier.weight(1f).fillMaxWidth(),
-                    contentPadding = PaddingValues(12.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp),
-                ) {
-                    items(
-                        items = messages,
-                        key = { msg -> msg.id.ifBlank { "${msg.role}-${msg.created}-${msg.text.hashCode()}" } },
-                    ) { message ->
-                        MessageCard(message)
-                    }
-                    if (streamingText.isNotEmpty()) {
-                        item(key = "streaming") {
-                            Surface(
-                                modifier = Modifier.fillMaxWidth(),
-                                shape = RoundedCornerShape(16.dp),
-                                color = colors.surfaceVariant.copy(alpha = 0.55f),
-                                border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.7f)),
-                            ) {
-                                Text(
-                                    streamingText,
-                                    modifier = Modifier.padding(12.dp),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                            }
-                        }
-                    }
-                    if (busy && streamingText.isEmpty()) {
-                        item(key = "working") {
-                            Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.padding(vertical = 4.dp)) {
-                                CircularProgressIndicator(modifier = Modifier.size(15.dp), strokeWidth = 2.dp)
-                                Spacer(Modifier.width(8.dp))
-                                Text("Agent is working…", style = MaterialTheme.typography.labelMedium, color = colors.onSurfaceVariant)
-                            }
-                        }
-                    }
-                    items(items = pendingPermissions, key = { "permission-${it.id}" }) { permission ->
-                        PermissionCard(permission = permission, onReply = { decision -> replyPermission(permission, decision) })
-                    }
-                    item(key = "bottom-anchor") {
-                        Spacer(Modifier.heightIn(min = 1.dp))
-                    }
-                }
-            }
-
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(horizontal = 10.dp, vertical = 8.dp),
-                shape = RoundedCornerShape(22.dp),
-                color = colors.surface,
-                border = BorderStroke(1.dp, colors.outline),
-            ) {
-                Column(Modifier.padding(horizontal = 8.dp, vertical = 5.dp)) {
-                    TextField(
-                        value = prompt,
-                        onValueChange = { prompt = it },
-                        modifier = Modifier.fillMaxWidth(),
-                        placeholder = {
-                            Text(
-                                if (sessionId.isBlank()) "Describe a task to start a session" else "Message NatterCode…",
-                                style = MaterialTheme.typography.bodyLarge,
-                                color = colors.onSurfaceVariant,
-                            )
-                        },
-                        maxLines = 5,
-                        enabled = client != null && !busy,
-                        textStyle = MaterialTheme.typography.bodyLarge,
-                        keyboardOptions = KeyboardOptions(imeAction = ImeAction.Send),
-                        keyboardActions = KeyboardActions(onSend = { sendPrompt() }),
-                        colors = TextFieldDefaults.colors(
-                            focusedContainerColor = Color.Transparent,
-                            unfocusedContainerColor = Color.Transparent,
-                            disabledContainerColor = Color.Transparent,
-                            focusedIndicatorColor = Color.Transparent,
-                            unfocusedIndicatorColor = Color.Transparent,
-                            disabledIndicatorColor = Color.Transparent,
-                            cursorColor = colors.primary,
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .background(colors.background)
+                .background(
+                    Brush.verticalGradient(
+                        colorStops = arrayOf(
+                            0f to Color.Black.copy(alpha = 0.38f),
+                            0.42f to Color.Black.copy(alpha = 0.16f),
+                            1f to Color.Transparent,
                         ),
-                    )
-                    Row(
-                        modifier = Modifier.fillMaxWidth().heightIn(min = 46.dp).padding(top = 2.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(6.dp),
-                    ) {
-                        Surface(
+                        endY = with(androidx.compose.ui.platform.LocalDensity.current) { 240.dp.toPx() },
+                    ),
+                )
+                .windowInsetsPadding(WindowInsets.safeDrawing)
+                .imePadding(),
+        ) {
+            Column(Modifier.fillMaxSize()) {
+                if (runtime.phase == OpencodeRuntimePhase.RUNNING) {
+                    val hasConversationContent = messages.isNotEmpty() || streamingText.isNotEmpty() || pendingPermissions.isNotEmpty() || busy
+                    if (!hasConversationContent) {
+                        Box(
                             modifier = Modifier
                                 .weight(1f)
-                                .height(40.dp)
-                                .clip(CircleShape)
-                                .clickable(enabled = client != null) { showModelPicker = true },
-                            shape = CircleShape,
-                            color = colors.surfaceVariant.copy(alpha = 0.6f),
-                            border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.55f)),
+                                .fillMaxWidth()
+                                .padding(start = 28.dp, top = 62.dp, end = 28.dp, bottom = 28.dp),
+                            contentAlignment = Alignment.Center,
                         ) {
-                            Row(
-                                Modifier.fillMaxSize().padding(horizontal = 12.dp),
-                                verticalAlignment = Alignment.CenterVertically,
+                            Column(
+                                horizontalAlignment = Alignment.CenterHorizontally,
+                                verticalArrangement = Arrangement.spacedBy(8.dp),
                             ) {
                                 Text(
-                                    selectedModel?.displayName() ?: "Choose model",
-                                    modifier = Modifier.weight(1f),
-                                    color = if (selectedModel != null) colors.onSurface else colors.onSurfaceVariant,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
+                                    "What can I help you build?",
+                                    style = MaterialTheme.typography.titleMedium,
+                                    color = colors.onSurface.copy(alpha = 0.92f),
                                 )
-                                Icon(
-                                    Icons.Default.ExpandMore,
-                                    contentDescription = "Choose model",
-                                    tint = colors.onSurfaceVariant,
-                                    modifier = Modifier.size(18.dp),
+                                Text(
+                                    if (sessionId.isBlank()) {
+                                        "Describe a task below to start a new session. The agent can inspect files, run shell commands, and edit code in its workspace."
+                                    } else {
+                                        "Send a message to continue this session, or start a fresh one."
+                                    },
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = colors.onSurfaceVariant,
                                 )
                             }
                         }
-                        FilledIconButton(
-                            onClick = {
-                                if (busy) {
-                                    val c = client ?: return@FilledIconButton
-                                    if (sessionId.isNotBlank()) {
-                                        scope.launch {
-                                            runCatching { c.interrupt(sessionId) }.onFailure { error = it.message ?: "Interrupt failed" }
-                                        }
-                                    }
-                                } else {
-                                    sendPrompt()
-                                }
-                            },
-                            enabled = if (busy) client != null && sessionId.isNotBlank() else client != null && prompt.isNotBlank(),
-                            modifier = Modifier.size(44.dp),
+                    } else {
+                        val lastAssistantId = messages.lastOrNull()?.takeIf { it.role == "assistant" }?.id
+                        val lastMessage = messages.lastOrNull()
+                        val assistantShowsActivity = lastMessage?.role == "assistant" &&
+                            (lastMessage.parts.isNotEmpty() || lastMessage.text.isNotBlank())
+                        LazyColumn(
+                            state = listState,
+                            modifier = Modifier.weight(1f).fillMaxWidth(),
+                            contentPadding = PaddingValues(start = 12.dp, top = 62.dp, end = 12.dp, bottom = 18.dp),
+                            verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
-                            Icon(
-                                if (busy) Icons.Default.Stop else Icons.AutoMirrored.Filled.Send,
-                                contentDescription = if (busy) "Stop agent" else "Send message",
-                            )
+                            itemsIndexed(
+                                items = messages,
+                                key = { _, msg -> msg.id.ifBlank { "${msg.role}-${msg.created}-${msg.text.hashCode()}" } },
+                            ) { index, message ->
+                                CodeMessageCard(
+                                    message = message,
+                                    active = busy && message.id == lastAssistantId,
+                                    showAuthorLabel = message.role != "assistant" ||
+                                        messages.getOrNull(index - 1)?.role != "assistant",
+                                    onCopy = {
+                                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("NatterCode message", message.text))
+                                    },
+                                    onCopyCode = { code ->
+                                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("NatterCode code", code))
+                                    },
+                                )
+                            }
+                            if (streamingText.isNotEmpty()) {
+                                item(key = "streaming") {
+                                    CodeStreamingCard(
+                                        text = streamingText,
+                                        activeToolName = activeToolName,
+                                        showAuthorLabel = messages.lastOrNull()?.role != "assistant",
+                                        onCopyCode = { code ->
+                                            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
+                                            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("NatterCode code", code))
+                                        },
+                                    )
+                                }
+                            } else if (busy && !assistantShowsActivity) {
+                                item(key = "working") {
+                                    CodeWaitingRow(label = activeToolName?.let { toolProgressLabel(it) } ?: "Thinking...")
+                                }
+                            }
+                            items(items = pendingPermissions, key = { "permission-${it.id}" }) { permission ->
+                                PermissionCard(permission = permission, onReply = { decision -> replyPermission(permission, decision) })
+                            }
+                            item(key = "bottom-anchor") {
+                                Spacer(Modifier.height(1.dp))
+                            }
                         }
                     }
+                    if (error.isNotBlank()) {
+                        ErrorBanner(
+                            message = error,
+                            onDismiss = { error = "" },
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                        )
+                    }
+                    if (sliceShowingSlashSuggestions(slashSuggestions, client)) {
+                        SlashCommandSuggestions(
+                            commands = slashSuggestions,
+                            onPick = { command ->
+                                prompt = if (command.name.equals("new", true)) "/${command.name}" else "/${command.name} "
+                            },
+                            modifier = Modifier.padding(bottom = 4.dp),
+                        )
+                    }
+                    CodeComposer(
+                        value = prompt,
+                        onValueChange = { prompt = it },
+                        busy = busy,
+                        enabled = client != null && !projectSwitching,
+                        modelLabel = selectedModel?.displayName() ?: "Choose model",
+                        modelAvailable = selectedModel != null,
+                        agent = selectedMode,
+                        onOpenModelPicker = { if (client != null) showModelPicker = true },
+                        onOpenAgentSettings = { if (client != null) showAgentSettings = true },
+                        onSend = { sendPrompt() },
+                        onStop = {
+                            if (busy && sessionId.isNotBlank()) {
+                                scope.launch {
+                                    runCatching { client?.interrupt(sessionId) }
+                                        .onFailure { error = it.message ?: "Interrupt failed" }
+                                }
+                            }
+                        },
+                    )
+                } else {
+                    RuntimeGate(
+                        runtime = runtime,
+                        stoppedByUser = stoppedByUser,
+                        onStart = {
+                            stoppedByUser = false
+                            OpencodeRuntimeService.start(context)
+                        },
+                        onRetry = { OpencodeRuntimeService.start(context) },
+                    )
                 }
             }
+            CodeTopControls(
+                modifier = Modifier.align(Alignment.TopCenter),
+                onOpenDrawer = { scope.launch { drawerState.open() } },
+                sessionTitle = sessions.firstOrNull { it.id == sessionId }?.title ?: "NatterCode",
+                runtime = runtime,
+                canCreateSession = client != null && !busy,
+                menuExpanded = menuExpanded,
+                onMenuExpandedChange = { menuExpanded = it },
+                onNewSession = { if (!busy) createNewSession() },
+                onProjects = {
+                    if (!projectSwitching && !busy) {
+                        showModelPicker = false
+                        showProjects = true
+                    }
+                },
+                onAgentSettings = { showAgentSettings = true },
+                onRuntimeInfo = {
+                    logTick += 1
+                    showRuntimeSheet = true
+                },
+                onRefresh = { refreshAll() },
+                onStopRuntime = {
+                    stoppedByUser = true
+                    OpencodeRuntimeService.stop(context)
+                },
+                onStartRuntime = {
+                    stoppedByUser = false
+                    OpencodeRuntimeService.start(context)
+                },
+                onBackToChat = onBack,
+            )
         }
-    }
     }
 
     if (showModelPicker) {
-        ModalBottomSheet(
-            onDismissRequest = { showModelPicker = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-            ) {
-                Text("Choose model", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Use OpenCode free models or the same Ollama and API providers as Natter chat.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp),
-                )
-                Spacer(Modifier.height(8.dp))
-                if (models.isEmpty()) {
-                    Text(
-                        "No models are available yet. Connect Ollama or add an API provider in Natter, then tap Refresh.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier.padding(vertical = 12.dp),
-                    )
-                }
-                val grouped = models.groupBy { it.providerID }
-                val providerOrder = listOf("opencode", "ollama") +
-                    grouped.keys.filter { it != "opencode" && it != "ollama" }.sorted()
-                providerOrder.forEachIndexed { index, providerID ->
-                    val providerModels = grouped[providerID] ?: return@forEachIndexed
-                    Text(
-                        providerTitle(providerID, providerNames),
-                        style = MaterialTheme.typography.labelLarge,
-                        color = colors.primary,
-                        modifier = Modifier.padding(top = 10.dp, bottom = 2.dp),
-                    )
-                    providerModels.sortedBy { it.displayName().lowercase() }.forEach { model ->
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clip(RoundedCornerShape(12.dp))
-                                .clickable { pickModel(model) }
-                                .padding(horizontal = 2.dp, vertical = 4.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            RadioButton(
-                                selected = model.key == selectedModelKey,
-                                onClick = { pickModel(model) },
-                            )
-                            Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                                Text(
-                                    model.displayName(),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                if (model.name != model.id) {
-                                    Text(
-                                        model.id,
-                                        style = MaterialTheme.typography.labelSmall,
-                                        color = colors.onSurfaceVariant,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                        }
-                    }
-                    if (index != providerOrder.lastIndex) {
-                        HorizontalDivider(color = colors.outline.copy(alpha = 0.35f))
-                    }
-                }
-            }
-        }
+        CodeModelPickerSheet(
+            models = models,
+            selectedModelKey = selectedModelKey,
+            providerNames = providerNames,
+            refreshing = refreshingModels,
+            canRefresh = client != null && !projectSwitching && !refreshingModels,
+            error = error,
+            onRefresh = { refreshModels() },
+            onSelect = { model -> pickModel(model) },
+            onDismiss = { showModelPicker = false },
+        )
     }
 
     if (showProjects) {
-        val treeUri = NatterProjects.treeUri(context)
-        ModalBottomSheet(
-            onDismissRequest = { showProjects = false },
-            sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true),
-        ) {
-            Column(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .verticalScroll(rememberScrollState())
-                    .padding(horizontal = 20.dp)
-                    .padding(bottom = 28.dp),
-            ) {
-                Text("Projects", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-                Text(
-                    "Pick a folder in Documents/NatterLM. NatterCode keeps each project on-device and syncs changes back to Documents.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 2.dp, bottom = 10.dp),
-                )
-                if (treeUri == null) {
-                    Button(
-                        onClick = {
-                            showProjects = false
-                            treePicker.launch(null)
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                        enabled = !projectSwitching && !busy,
-                    ) {
-                        Icon(Icons.Default.Folder, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("Choose Documents/NatterLM folder")
-                    }
-                    Text(
-                        "Android requires a one-time folder grant so Natter can read and write your Documents without broad storage access.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 8.dp),
-                    )
-                } else {
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Documents folder", style = MaterialTheme.typography.labelSmall, color = colors.onSurfaceVariant)
-                            Text(
-                                NatterProjects.treeName(context).ifBlank { "Selected folder" },
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                        TextButton(
-                            onClick = {
-                                showProjects = false
-                                treePicker.launch(null)
-                            },
-                            enabled = !projectSwitching && !busy,
-                        ) {
-                            Text("Change")
-                        }
-                    }
-                    OutlinedButton(
-                        onClick = {
-                            error = ""
-                            showNewProject = true
-                        },
-                        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                        enabled = !projectSwitching && !busy,
-                    ) {
-                        Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text("New project")
-                    }
-                }
-                Spacer(Modifier.height(8.dp))
-                projects.forEach { project ->
-                    val selected = project.slug == activeProject?.slug
-                    Row(
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .clip(RoundedCornerShape(12.dp))
-                            .clickable(enabled = !projectSwitching && !busy) { switchProject(project) }
-                            .padding(horizontal = 2.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        RadioButton(
-                            selected = selected,
-                            onClick = { switchProject(project) },
-                            enabled = !projectSwitching && !busy,
-                        )
-                        Column(Modifier.weight(1f).padding(start = 4.dp)) {
-                            Text(
-                                project.name,
-                                style = MaterialTheme.typography.bodyMedium,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                            Text(
-                                if (project.isLocal) "On-device workspace" else "Documents/${NatterProjects.treeName(context).ifBlank { "NatterLM" }}/${project.name}",
-                                style = MaterialTheme.typography.labelSmall,
-                                color = colors.onSurfaceVariant,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                            )
-                        }
-                    }
-                }
-                if (treeUri != null && projects.none { !it.isLocal }) {
-                    Text(
-                        "No project folders yet. Tap New project to create one inside ${NatterProjects.treeName(context).ifBlank { "the selected folder" }}.",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                        modifier = Modifier.padding(top = 6.dp),
-                    )
-                }
-                Text(
-                    "Generated folders such as .git, node_modules and build stay on-device and are not synced.",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(top = 10.dp),
-                )
-            }
-        }
+        CodeProjectsSheet(
+            treeUri = NatterProjects.treeUri(context),
+            treeName = NatterProjects.treeName(context),
+            projects = projects,
+            activeProject = activeProject,
+            enabled = !projectSwitching && !busy,
+            onDismiss = { showProjects = false },
+            onChooseFolder = {
+                showProjects = false
+                treePicker.launch(null)
+            },
+            onNewProject = {
+                error = ""
+                showProjects = false
+                showNewProject = true
+            },
+            onSwitchProject = { project -> switchProject(project) },
+        )
     }
 
     if (showNewProject) {
@@ -1355,15 +1009,43 @@ private fun CodeScreen(onBack: () -> Unit) {
             },
         )
     }
+
+    if (showAgentSettings) {
+        AgentSettingsSheet(
+            modes = modeList,
+            selectedAgent = selectedAgent,
+            commands = allCommands,
+            onSelectMode = { agentId -> pickAgent(agentId) },
+            onInsertCommand = { command -> insertCommand(command) },
+            onDismiss = { showAgentSettings = false },
+        )
+    }
+
+    if (showRuntimeSheet) {
+        RuntimeSheet(
+            runtime = runtime,
+            infoLine = infoLine,
+            showLog = showLog,
+            logText = logText,
+            stoppedByUser = stoppedByUser,
+            onDismiss = { showRuntimeSheet = false },
+            onToggleLog = { showLog = !showLog },
+            onRefreshLog = { logTick += 1 },
+            onRefreshInfo = { refreshAll() },
+            onStop = {
+                stoppedByUser = true
+                OpencodeRuntimeService.stop(context)
+            },
+            onStart = {
+                stoppedByUser = false
+                OpencodeRuntimeService.start(context)
+            },
+        )
+    }
 }
 
-private val OpencodeModel.key: String get() = "$providerID|$id"
-
-private fun OpencodeModel.isNatterUsable(): Boolean =
-    providerID == "opencode" || providerID == "ollama" || providerID.startsWith("natter-")
-
-private fun OpencodeModel.displayName(): String =
-    name.substringAfterLast("/").ifBlank { id }
+private fun sliceShowingSlashSuggestions(commands: List<OpencodeCommand>, client: OpencodeClient?): Boolean =
+    client != null && commands.isNotEmpty()
 
 private fun String.toModelKey(): String? {
     val slash = indexOf('/')
@@ -1380,254 +1062,4 @@ private fun defaultNatterModelKey(context: Context): String {
     if (model.isBlank()) return ""
     val providerID = if (providerKey == "ollama") "ollama" else "natter-$providerKey"
     return "$providerID|$model"
-}
-
-private fun providerTitle(providerID: String, providerNames: Map<String, String>): String = when (providerID) {
-    "opencode" -> "OpenCode · free models"
-    "ollama" -> "Ollama · Natter chat server"
-    else -> providerNames[providerID] ?: providerID.removePrefix("natter-")
-}
-
-private fun runtimeStatusLabel(state: OpencodeRuntimeState): String = when (state.phase) {
-    OpencodeRuntimePhase.STOPPED -> "Stopped"
-    OpencodeRuntimePhase.STARTING -> "Starting embedded server…"
-    OpencodeRuntimePhase.RUNNING -> "Running on-device" + state.version.takeIf { it.isNotBlank() }?.let { " · v$it" }.orEmpty()
-    OpencodeRuntimePhase.ERROR -> "Runtime error"
-}
-
-@Composable
-private fun StatusCard(
-    runtime: OpencodeRuntimeState,
-    infoLine: String,
-    showLog: Boolean,
-    logText: String,
-    onToggleLog: () -> Unit,
-    onRefreshLog: () -> Unit,
-    onRefreshInfo: () -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val statusColor = when (runtime.phase) {
-        OpencodeRuntimePhase.RUNNING -> colors.primary
-        OpencodeRuntimePhase.STARTING -> colors.tertiary
-        OpencodeRuntimePhase.ERROR -> colors.error
-        OpencodeRuntimePhase.STOPPED -> colors.onSurfaceVariant
-    }
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 4.dp),
-        shape = RoundedCornerShape(14.dp),
-        color = colors.surfaceVariant.copy(alpha = 0.6f),
-        border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.75f)),
-    ) {
-        Column(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(8.dp).background(statusColor, CircleShape))
-                Spacer(Modifier.width(8.dp))
-                Text(
-                    runtimeStatusLabel(runtime),
-                    modifier = Modifier.weight(1f),
-                    style = MaterialTheme.typography.labelLarge,
-                    fontWeight = FontWeight.Medium,
-                )
-                if (runtime.phase == OpencodeRuntimePhase.RUNNING) {
-                    IconButton(onClick = onRefreshInfo, modifier = Modifier.size(32.dp)) {
-                        Icon(Icons.Default.Refresh, contentDescription = "Refresh runtime info", tint = colors.onSurfaceVariant, modifier = Modifier.size(17.dp))
-                    }
-                }
-            }
-            if (runtime.phase == OpencodeRuntimePhase.RUNNING) {
-                val details = listOfNotNull(
-                    runtime.baseUrl,
-                    infoLine.takeIf { it.isNotBlank() },
-                ).joinToString(" · ")
-                Text(
-                    details,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontSize = 10.sp),
-                    color = colors.onSurfaceVariant,
-                )
-            }
-            if (runtime.error.isNotBlank()) {
-                Text(
-                    runtime.error,
-                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontSize = 10.sp),
-                    color = colors.error,
-                    maxLines = if (showLog) Int.MAX_VALUE else 4,
-                    overflow = TextOverflow.Ellipsis,
-                )
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = onToggleLog) {
-                    Icon(
-                        if (showLog) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        modifier = Modifier.size(16.dp),
-                    )
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (showLog) "Hide log" else "Show log", style = MaterialTheme.typography.labelMedium)
-                }
-                if (showLog) {
-                    TextButton(onClick = onRefreshLog) {
-                        Text("Reload log", style = MaterialTheme.typography.labelMedium)
-                    }
-                }
-            }
-            if (showLog) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(10.dp),
-                    color = colors.background.copy(alpha = 0.6f),
-                    border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.6f)),
-                ) {
-                    Text(
-                        logText.ifBlank { "No log output yet." },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .heightIn(max = 190.dp)
-                            .verticalScroll(rememberScrollState())
-                            .padding(8.dp),
-                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace, fontSize = 10.sp),
-                        color = colors.onSurfaceVariant,
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun MessageCard(message: OpencodeMessage) {
-    val colors = MaterialTheme.colorScheme
-    if (message.role == "user") {
-        Box(Modifier.fillMaxWidth(), contentAlignment = Alignment.CenterEnd) {
-            Surface(
-                modifier = Modifier.widthIn(max = 340.dp),
-                shape = RoundedCornerShape(16.dp),
-                color = colors.primary.copy(alpha = 0.16f),
-                border = BorderStroke(1.dp, colors.primary.copy(alpha = 0.26f)),
-            ) {
-                Text(
-                    message.text,
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                    style = MaterialTheme.typography.bodyMedium,
-                    color = colors.onSurface,
-                )
-            }
-        }
-        return
-    }
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = colors.surfaceVariant.copy(alpha = 0.55f),
-        border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.7f)),
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-            if (message.parts.isEmpty() && message.text.isNotBlank()) {
-                Text(message.text, style = MaterialTheme.typography.bodyMedium)
-            }
-            message.parts.forEach { part ->
-                when (part.type) {
-                    "text" -> if (part.text.isNotBlank()) {
-                        Text(part.text, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    "reasoning" -> if (part.text.isNotBlank()) {
-                        Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
-                            Text(
-                                "Reasoning",
-                                style = MaterialTheme.typography.labelSmall,
-                                fontWeight = FontWeight.SemiBold,
-                                color = colors.onSurfaceVariant,
-                            )
-                            Text(part.text, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-                        }
-                    }
-                    "tool" -> ToolPart(part)
-                }
-            }
-            if (message.error.isNotBlank()) {
-                Text(message.error, style = MaterialTheme.typography.labelSmall, color = colors.error)
-            }
-            if (message.parts.isEmpty() && message.text.isBlank() && message.error.isBlank()) {
-                Text("…", style = MaterialTheme.typography.bodyMedium, color = colors.onSurfaceVariant)
-            }
-        }
-    }
-}
-
-@Composable
-private fun ToolPart(part: OpencodeMessagePart) {
-    val colors = MaterialTheme.colorScheme
-    val statusColor = when (part.status) {
-        "completed" -> colors.primary
-        "error", "failed" -> colors.error
-        else -> colors.tertiary
-    }
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Icon(Icons.Default.Build, contentDescription = null, tint = statusColor, modifier = Modifier.size(15.dp))
-            Spacer(Modifier.width(6.dp))
-            Text(
-                part.name,
-                style = MaterialTheme.typography.labelMedium,
-                fontWeight = FontWeight.SemiBold,
-                modifier = Modifier.weight(1f),
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-            Text(
-                part.status.ifBlank { "running" },
-                style = MaterialTheme.typography.labelSmall,
-                color = statusColor,
-            )
-        }
-        if (part.output.isNotBlank()) {
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(8.dp),
-                color = colors.background.copy(alpha = 0.55f),
-            ) {
-                Text(
-                    part.output,
-                    modifier = Modifier.padding(8.dp),
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
-                    color = colors.onSurfaceVariant,
-                )
-            }
-        }
-    }
-}
-
-@Composable
-private fun PermissionCard(permission: OpencodePermission, onReply: (String) -> Unit) {
-    val colors = MaterialTheme.colorScheme
-    Surface(
-        modifier = Modifier.fillMaxWidth(),
-        shape = RoundedCornerShape(16.dp),
-        color = colors.tertiary.copy(alpha = 0.12f),
-        border = BorderStroke(1.dp, colors.tertiary.copy(alpha = 0.35f)),
-    ) {
-        Column(Modifier.padding(12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-            Text(
-                "Permission requested: ${permission.action}",
-                style = MaterialTheme.typography.labelLarge,
-                fontWeight = FontWeight.SemiBold,
-                color = colors.onSurface,
-            )
-            if (permission.resources.isNotBlank()) {
-                Text(
-                    permission.resources,
-                    style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
-                    color = colors.onSurfaceVariant,
-                )
-            }
-            if (permission.message.isNotBlank()) {
-                Text(permission.message, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(4.dp), verticalAlignment = Alignment.CenterVertically) {
-                TextButton(onClick = { onReply("once") }) { Text("Allow once") }
-                TextButton(onClick = { onReply("always") }) { Text("Always") }
-                Spacer(Modifier.weight(1f))
-                TextButton(onClick = { onReply("reject") }) { Text("Reject", color = colors.error) }
-            }
-        }
-    }
 }
