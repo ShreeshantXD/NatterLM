@@ -2,6 +2,7 @@ package dev.natter.mobile.opencode
 
 import android.content.Context
 import android.os.Bundle
+import android.os.SystemClock
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
@@ -65,8 +66,10 @@ import dev.natter.mobile.natterShapes
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import org.json.JSONObject
 
 class CodeActivity : ComponentActivity() {
@@ -261,6 +264,74 @@ private fun CodeScreen(onBack: () -> Unit) {
         }
     }
 
+    suspend fun loadModelSnapshot(c: OpencodeClient): List<OpencodeModel> {
+        val loaded = c.models().filter { it.isNatterUsable() }.toMutableList()
+        runCatching { c.defaultModel() }.getOrNull()?.takeIf { it.isNatterUsable() }?.let { fallback ->
+            if (loaded.none { it.key == fallback.key }) loaded += fallback
+        }
+        return loaded
+    }
+
+    fun persistModelSelection() {
+        codePrefs.edit()
+            .putString("selected_model", selectedModelKey)
+            .putString("provider_source", activeProviderId)
+            .putString("model_${codeSourcePreferenceKey(activeProviderId)}", selectedModelKey)
+            .apply()
+    }
+
+    fun reloadApiProviders() {
+        apiProviders = runCatching { apiProviderStore.load() }.getOrDefault(emptyList())
+    }
+
+    fun applyModelSnapshot(loaded: List<OpencodeModel>, sessionModelKey: String? = null) {
+        models = loaded
+        val sourceKnown = when (activeProviderId) {
+            "opencode", "" -> true
+            else -> apiProviders.any { it.id == activeProviderId }
+        }
+        if (!sourceKnown) {
+            activeProviderId = "opencode"
+            codePrefs.edit().putString("provider_source", activeProviderId).apply()
+        }
+        val sourceModels = loaded.filter { it.providerID == providerIDForSource(activeProviderId) }
+        if (sourceModels.isEmpty()) {
+            // Provider discovery runs asynchronously on the runtime (and can fail while offline),
+            // so keep the chosen source and preferred model instead of switching to OpenCode defaults.
+            if (selectedModelKey.isBlank()) {
+                selectedModelKey = codePrefs.getString("model_${codeSourcePreferenceKey(activeProviderId)}", "").orEmpty()
+                    .ifBlank { codePrefs.getString("selected_model", "").orEmpty() }
+            }
+            return
+        }
+        if (sourceModels.any { it.key == selectedModelKey }) return
+        val sourceKey = codePrefs.getString("model_${codeSourcePreferenceKey(activeProviderId)}", "").orEmpty()
+        val savedKey = codePrefs.getString("selected_model", "").orEmpty()
+        val chosen = listOf(sessionModelKey.orEmpty(), selectedModelKey, sourceKey, savedKey, defaultNatterModelKey(context))
+            .firstOrNull { key -> key.isNotBlank() && sourceModels.any { it.key == key } }
+            ?: sourceModels.first().key
+        selectedModelKey = chosen
+        persistModelSelection()
+    }
+
+    suspend fun loadModelsSettled(c: OpencodeClient, timeoutMs: Long = 12_000L): List<OpencodeModel> {
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        var snapshot = loadModelSnapshot(c)
+        while (SystemClock.elapsedRealtime() < deadline &&
+            snapshot.none { it.providerID == providerIDForSource(activeProviderId) }
+        ) {
+            delay(600)
+            snapshot = runCatching { loadModelSnapshot(c) }.getOrNull() ?: break
+        }
+        return snapshot
+    }
+
+    LaunchedEffect(showModelPicker) {
+        if (showModelPicker) {
+            apiProviders = runCatching { apiProviderStore.load() }.getOrDefault(emptyList())
+        }
+    }
+
     LaunchedEffect(showLog, runtime.phase, runtime.error, logTick) {
         if (showLog) logText = OpencodeRuntime.logTail(context)
     }
@@ -326,9 +397,6 @@ private fun CodeScreen(onBack: () -> Unit) {
             applyInfo(c.info())
             agents = runCatching { c.agents() }.getOrDefault(emptyList())
             commands = runCatching { c.commands() }.getOrDefault(emptyList())
-            val loadedModels = runCatching { c.models() }.getOrDefault(emptyList())
-                .filter { it.isNatterUsable() }
-            models = loadedModels
             sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(emptyList())
             if (sessionId.isBlank() && sessions.isNotEmpty()) {
                 sessionId = sessions.first().id
@@ -340,32 +408,27 @@ private fun CodeScreen(onBack: () -> Unit) {
                 selectedAgent in validModes -> selectedAgent
                 else -> defaultModeAgentId(agents)
             }
-            runCatching { c.defaultModel() }.getOrNull()?.takeIf { it.isNatterUsable() }?.let { fallback ->
-                if (models.none { it.key == fallback.key }) models = models + fallback
-            }
             val currentSessionModelKey = sessions.firstOrNull { it.id == sessionId }?.model?.toModelKey()
-            val savedKey = context.getSharedPreferences("natter_code", Context.MODE_PRIVATE)
-                .getString("selected_model", "").orEmpty()
-            val activeSourceModels = models.filter { it.providerID == providerIDForSource(activeProviderId) }
-            val activeSourceKey = codePrefs.getString("model_${codeSourcePreferenceKey(activeProviderId)}", "").orEmpty()
-            val preferred = listOf(currentSessionModelKey.orEmpty(), activeSourceKey, savedKey, defaultNatterModelKey(context))
-                .firstOrNull { key -> key.isNotBlank() && activeSourceModels.any { it.key == key } }
-            selectedModelKey = preferred
-                ?: activeSourceModels.firstOrNull()?.key
-                ?: models.firstOrNull { it.providerID == "opencode" }?.key
-                ?: models.firstOrNull()?.key.orEmpty()
-            activeProviderId = providerSourceId(models.firstOrNull { it.key == selectedModelKey }?.providerID.orEmpty())
-            codePrefs.edit()
-                .putString("selected_model", selectedModelKey)
-                .putString("provider_source", activeProviderId)
-                .putString("model_${codeSourcePreferenceKey(activeProviderId)}", selectedModelKey)
-                .apply()
+            val snapshot = runCatching { loadModelSnapshot(c) }.getOrDefault(emptyList())
+            applyModelSnapshot(snapshot, currentSessionModelKey)
             if (sessionId.isNotBlank()) {
                 models.firstOrNull { it.key == selectedModelKey }?.let { chosen ->
                     runCatching { c.setModel(sessionId, chosen) }
                 }
                 runCatching { loadMessages(c, sessionId) }
                 runCatching { loadPermissions(c, sessionId) }
+            }
+            if (models.none { it.providerID == providerIDForSource(activeProviderId) }) {
+                launch {
+                    val settled = runCatching { loadModelsSettled(c) }.getOrNull() ?: return@launch
+                    applyModelSnapshot(settled, currentSessionModelKey)
+                    val sid = sessionId
+                    if (sid.isNotBlank()) {
+                        models.firstOrNull { it.key == selectedModelKey }?.let { chosen ->
+                            runCatching { c.setModel(sid, chosen) }
+                        }
+                    }
+                }
             }
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
@@ -418,6 +481,9 @@ private fun CodeScreen(onBack: () -> Unit) {
                         if (sid == activeSessionId) {
                             runCatching { loadPermissions(c, sid) }
                         }
+                    }
+                    "model.updated", "config.updated" -> {
+                        runCatching { loadModelSnapshot(c) }.getOrNull()?.let { applyModelSnapshot(it) }
                     }
                 }
             }
@@ -589,53 +655,69 @@ private fun CodeScreen(onBack: () -> Unit) {
         scope.launch {
             error = ""
             runCatching {
+                reloadApiProviders()
+                withContext(Dispatchers.IO) { OpencodeRuntime.syncConfig(context) }
                 applyInfo(c.info())
                 agents = c.agents()
                 commands = runCatching { c.commands() }.getOrDefault(commands)
                 if (selectedAgent.isBlank() || opencodeModeAgents(agents).none { it.id == selectedAgent }) {
                     selectedAgent = defaultModeAgentId(agents)
                 }
-                models = c.models().filter { it.isNatterUsable() }
-                if (models.none { it.key == selectedModelKey }) {
-                    val activeSourceModels = models.filter { it.providerID == providerIDForSource(activeProviderId) }
-                    selectedModelKey = activeSourceModels.firstOrNull()?.key
-                        ?: models.firstOrNull { it.providerID == "opencode" }?.key
-                        ?: models.firstOrNull()?.key.orEmpty()
-                    activeProviderId = providerSourceId(models.firstOrNull { it.key == selectedModelKey }?.providerID.orEmpty())
-                    codePrefs.edit()
-                        .putString("selected_model", selectedModelKey)
-                        .putString("provider_source", activeProviderId)
-                        .putString("model_${codeSourcePreferenceKey(activeProviderId)}", selectedModelKey)
-                        .apply()
-                }
+                applyModelSnapshot(loadModelSnapshot(c))
                 sessions = c.sessions(activeProject?.directory?.canonicalPath)
                 if (sessionId.isNotBlank()) {
                     loadMessages(c, sessionId)
                     loadPermissions(c, sessionId)
                 }
             }.onFailure { error = it.message ?: "Refresh failed" }
+            if (models.none { it.providerID == providerIDForSource(activeProviderId) }) {
+                scope.launch {
+                    val settled = runCatching { loadModelsSettled(c) }.getOrNull() ?: return@launch
+                    applyModelSnapshot(settled)
+                }
+            }
             logTick += 1
         }
     }
 
     fun refreshModels() {
-        val c = client ?: return
+        if (refreshingModels || projectSwitching || busy) return
+        refreshingModels = true
+        error = ""
         scope.launch {
-            refreshingModels = true
             try {
-                models = c.models().filter { it.isNatterUsable() }
-                commands = runCatching { c.commands() }.getOrDefault(commands)
-                val activeSourceModels = models.filter { it.providerID == providerIDForSource(activeProviderId) }
-                if (models.none { it.key == selectedModelKey }) {
-                    selectedModelKey = activeSourceModels.firstOrNull()?.key
-                        ?: models.firstOrNull { it.providerID == "opencode" }?.key
-                        ?: models.firstOrNull()?.key.orEmpty()
-                    activeProviderId = providerSourceId(models.firstOrNull { it.key == selectedModelKey }?.providerID.orEmpty())
-                    codePrefs.edit()
-                        .putString("selected_model", selectedModelKey)
-                        .putString("provider_source", activeProviderId)
-                        .putString("model_${codeSourcePreferenceKey(activeProviderId)}", selectedModelKey)
-                        .apply()
+                reloadApiProviders()
+                stoppedByUser = false
+                withContext(Dispatchers.IO) {
+                    val profiles = runCatching { apiProviderStore.load() }.getOrDefault(emptyList())
+                    OpencodeModelCatalog.refresh(context, profiles)
+                    OpencodeRuntime.syncConfig(context)
+                    OpencodeRuntime.stop()
+                }
+                OpencodeRuntimeService.start(context)
+                val next = withTimeoutOrNull(65_000L) {
+                    OpencodeRuntime.state.first {
+                        it.phase == OpencodeRuntimePhase.RUNNING || it.phase == OpencodeRuntimePhase.ERROR
+                    }
+                }
+                when {
+                    next == null -> error = "Refreshing models timed out while restarting the runtime."
+                    next.phase == OpencodeRuntimePhase.ERROR -> {
+                        error = next.error.lineSequence().firstOrNull()?.takeIf { it.isNotBlank() }
+                            ?: "Could not restart the runtime to refresh models."
+                    }
+                    else -> {
+                        val c = next.baseUrl?.let { OpencodeClient(it, next.password) }
+                            ?: throw IllegalStateException("Runtime is not ready.")
+                        commands = runCatching { c.commands() }.getOrDefault(commands)
+                        applyModelSnapshot(loadModelsSettled(c))
+                        val sid = sessionId
+                        if (sid.isNotBlank()) {
+                            models.firstOrNull { it.key == selectedModelKey }?.let { chosen ->
+                                runCatching { c.setModel(sid, chosen) }
+                            }
+                        }
+                    }
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
@@ -659,6 +741,7 @@ private fun CodeScreen(onBack: () -> Unit) {
         if (chosen == null) {
             selectedModelKey = ""
             codePrefs.edit().putString("selected_model", "").apply()
+            if (!refreshingModels) refreshModels()
         } else {
             selectedModelKey = chosen.key
             codePrefs.edit()
@@ -695,10 +778,6 @@ private fun CodeScreen(onBack: () -> Unit) {
         }
     }
 
-    fun reloadApiProviders() {
-        apiProviders = runCatching { apiProviderStore.load() }.getOrDefault(emptyList())
-    }
-
     fun restartRuntimeForConfig() {
         stoppedByUser = false
         scope.launch {
@@ -726,7 +805,7 @@ private fun CodeScreen(onBack: () -> Unit) {
             error = ""
             showApiProviderSheet = false
             showModelPicker = true
-            restartRuntimeForConfig()
+            refreshModels()
         } catch (t: Throwable) {
             apiProviderError = t.message ?: "Could not save this provider."
         }
@@ -735,6 +814,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     fun deleteCodeApiProvider(profile: ApiProviderProfile) {
         if (busy || projectSwitching) return
         apiProviderStore.delete(profile.id)
+        OpencodeModelCatalog.forget(context, profile.id)
         reloadApiProviders()
         if (activeProviderId == profile.id) {
             activeProviderId = "opencode"
@@ -1082,7 +1162,7 @@ private fun CodeScreen(onBack: () -> Unit) {
             models = visibleModelOptions.map { it.second },
             selectedModel = selectedModelLabel,
             refreshing = refreshingModels,
-            canRefresh = client != null && !projectSwitching && !refreshingModels,
+            canRefresh = client != null && !projectSwitching && !refreshingModels && !busy,
             onRefresh = { refreshModels() },
             onSelect = { label ->
                 visibleModelOptions.firstOrNull { it.second == label }?.first

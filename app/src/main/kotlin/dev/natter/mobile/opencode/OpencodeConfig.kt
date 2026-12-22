@@ -10,10 +10,12 @@ internal object OpencodeConfig {
     private const val PROMPT_ASSET = "nattercode-system-prompt.md"
     private const val PROVIDER_PACKAGE = "@opencode/ai/providers/openai-compatible"
 
-    fun write(context: Context, home: File) {
+    /** Rewrites `opencode.json` from current Natter preferences and returns true when its contents changed. */
+    fun write(context: Context, home: File): Boolean {
         val file = File(home, ".config/opencode/opencode.json")
         file.parentFile?.mkdirs()
-        val root = runCatching { JSONObject(file.readText()) }.getOrNull() ?: JSONObject()
+        val previous = runCatching { if (file.isFile) file.readText() else null }.getOrNull()
+        val root = runCatching { previous?.let { JSONObject(it) } }.getOrNull() ?: JSONObject()
         root.put("\$schema", "https://opencode.ai/config.json")
         if (root.optString("shell").isBlank()) root.put("shell", "/system/bin/sh")
 
@@ -51,10 +53,25 @@ internal object OpencodeConfig {
             settings.put("baseURL", baseUrl)
             val key = runCatching { store.apiKey(profile.id) }.getOrNull().orEmpty()
             if (key.isNotBlank()) settings.put("apiKey", key) else settings.remove("apiKey")
-            provider.put("discovery", JSONObject().put("format", "openai"))
+            // OpenCode 2.3.2 has no `discovery.format` support for custom providers; it only lists
+            // models that are declared here, so write the app's cached `/models` list as explicit models.
+            provider.remove("discovery")
+            val modelIds = OpencodeModelCatalog.cached(context, profile, baseUrl, key)
+            if (modelIds.isEmpty()) {
+                provider.remove("models")
+            } else {
+                val models = JSONObject()
+                for (modelId in modelIds) {
+                    models.put(modelId, JSONObject().put("id", modelId).put("name", modelId))
+                }
+                provider.put("models", models)
+            }
         }
 
-        file.writeText(root.toString(2) + "\n")
+        val rendered = root.toString(2) + "\n"
+        if (rendered == previous) return false
+        file.writeText(rendered)
+        return true
     }
 
     internal fun normalizeEndpoint(raw: String): String? {

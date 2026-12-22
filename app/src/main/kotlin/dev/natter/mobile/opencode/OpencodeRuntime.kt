@@ -5,6 +5,7 @@ import android.content.Intent
 import android.system.Os
 import android.util.Base64
 import android.util.Log
+import dev.natter.mobile.ApiProviderStore
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -76,6 +77,13 @@ object OpencodeRuntime {
         val ctx = appContext
         val nativeDir = File(ctx.applicationInfo.nativeLibraryDir)
         val binary = File(nativeDir, "libopencode.so")
+        if (_state.value.phase == OpencodeRuntimePhase.RUNNING || _state.value.phase == OpencodeRuntimePhase.STARTING) return
+        // Fetch `/models` for providers that have no cached list yet before writing opencode.json.
+        // Runs outside the runtime lock so stop() is never blocked on network I/O.
+        runCatching {
+            val profiles = ApiProviderStore(ctx).load()
+            OpencodeModelCatalog.refreshMissing(ctx, profiles)
+        }
 
         var child: java.lang.Process? = null
         var port = 0
@@ -204,6 +212,10 @@ object OpencodeRuntime {
 
     fun logTail(context: Context, lines: Int = 80): String =
         readLogTail(logFile(context.applicationContext), maxLines = lines)
+
+    /** Regenerates `opencode.json` from the current Natter provider settings; true when providers/key/endpoint changed. */
+    fun syncConfig(context: Context): Boolean =
+        OpencodeConfig.write(context.applicationContext, homeDir(context.applicationContext))
 
     private fun watchProcess(ctx: Context, child: java.lang.Process, myGen: Int) {
         Thread {

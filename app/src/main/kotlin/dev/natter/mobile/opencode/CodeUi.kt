@@ -1559,10 +1559,11 @@ internal fun CodeModelPickerSheet(
             )
             if (models.isEmpty()) {
                 Text(
-                    when (activeProviderId) {
-                        "opencode" -> "OpenCode free models are not available yet. Tap refresh to try again."
-                        "" -> "Connect to Ollama, or add an API provider below to load its models."
-                        else -> "Choose this provider to fetch its model list."
+                    when {
+                        refreshing -> "Reloading models from your providers…"
+                        activeProviderId == "opencode" -> "OpenCode free models are not available yet. Tap refresh to try again."
+                        activeProviderId.isBlank() -> "Connect to Ollama, or add an API provider below to load its models."
+                        else -> "No models were found for this provider. Tap refresh to try again."
                     },
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodyMedium,
