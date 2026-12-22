@@ -2,18 +2,10 @@ package dev.natter.mobile.opencode
 
 import android.net.Uri
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.spring
 import androidx.compose.animation.core.tween
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -94,10 +86,8 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.SolidColor
-import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontFamily
@@ -107,9 +97,11 @@ import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import dev.natter.mobile.ActivityStepItem
+import dev.natter.mobile.ActiveShimmerLabel
+import dev.natter.mobile.ActivityStepsColumn
 import dev.natter.mobile.ActivityStepKind
 import dev.natter.mobile.ActivityStepStatus
+import dev.natter.mobile.ActivityWaitingRow
 import dev.natter.mobile.ApiProviderProfile
 import dev.natter.mobile.ChatActivityStep
 import dev.natter.mobile.MarkdownMessage
@@ -243,64 +235,8 @@ internal fun OpencodeMessage.toActivitySteps(active: Boolean): List<ChatActivity
     }
 
 @Composable
-private fun ActiveShimmerLabel(text: String, modifier: Modifier = Modifier) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val transition = rememberInfiniteTransition(label = "agent status shimmer")
-    val shimmerProgress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(animation = tween(2_000, easing = LinearEasing)),
-        label = "agent status shimmer progress",
-    )
-    var labelWidth by remember(text) { mutableStateOf(120f) }
-    val shimmerSpread = (labelWidth * 0.35f).coerceAtLeast(34f)
-    val shimmerStart = shimmerProgress * (labelWidth + shimmerSpread * 2f) - shimmerSpread
-    val shimmerBrush = Brush.linearGradient(
-        colorStops = arrayOf(
-            0f to muted,
-            0.43f to muted,
-            0.5f to Color.White,
-            0.57f to muted,
-            1f to muted,
-        ),
-        start = Offset(shimmerStart, 0f),
-        end = Offset(shimmerStart + shimmerSpread, 0f),
-    )
-    Text(
-        text,
-        modifier = modifier,
-        onTextLayout = { layout ->
-            val measuredWidth = layout.size.width.toFloat()
-            if (measuredWidth > 0f && measuredWidth != labelWidth) labelWidth = measuredWidth
-        },
-        color = Color.Unspecified,
-        style = MaterialTheme.typography.labelLarge.copy(brush = shimmerBrush),
-        fontWeight = FontWeight.Medium,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
-}
-
-@Composable
-private fun ThinkingRow(label: String, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier.fillMaxWidth().padding(start = 2.dp, bottom = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ThinkingStatusIndicator(MessageStatus.STREAMING, thinking = true)
-        Spacer(Modifier.width(8.dp))
-        ActiveShimmerLabel(label, Modifier.weight(1f))
-    }
-}
-
-@Composable
 internal fun CodeWaitingRow(label: String, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier.fillMaxWidth().padding(horizontal = 2.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        ThinkingRow(label = label)
-    }
+    ActivityWaitingRow(label = label, modifier = modifier.padding(horizontal = 2.dp))
 }
 
 @Composable
@@ -351,8 +287,6 @@ internal fun CodeMessageCard(
     val toolCount = steps.count { it.kind == ActivityStepKind.TOOL }
     val activeToolName = message.parts.lastOrNull { it.isActiveTool() }?.name?.takeIf { active }
     val waitingLabel = activeToolName?.let { toolProgressLabel(it) } ?: "Thinking..."
-    val activityScrollState = rememberScrollState()
-    var thinkingExpanded by remember(message.id) { mutableStateOf(false) }
     var thinkingStartedAt by remember(message.id) { mutableStateOf<Long?>(null) }
     var thinkingElapsedSeconds by remember(message.id) { mutableStateOf(0L) }
 
@@ -365,16 +299,9 @@ internal fun CodeMessageCard(
                 delay(1_000)
             }
         } else {
-            thinkingExpanded = false
             thinkingStartedAt?.let { startedAt ->
                 thinkingElapsedSeconds = ((System.currentTimeMillis() - startedAt) / 1_000L).coerceAtLeast(0L)
             }
-        }
-    }
-
-    LaunchedEffect(steps.size, steps.lastOrNull()?.detail, active) {
-        if (active) {
-            runCatching { activityScrollState.animateScrollTo(activityScrollState.maxValue) }
         }
     }
 
@@ -389,60 +316,43 @@ internal fun CodeMessageCard(
                 )
             }
             if (active && steps.isEmpty()) {
-                ThinkingRow(label = waitingLabel)
+                ActivityWaitingRow(label = waitingLabel)
             }
             if (steps.isNotEmpty()) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(bottom = if (message.text.isNotBlank()) 10.dp else 0.dp),
-                    shape = natterShape(12.dp),
-                    color = Color.Transparent,
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(bottom = if (message.text.isNotBlank()) 10.dp else 0.dp),
                 ) {
-                    Column {
-                        Row(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .clickable(enabled = !active) { thinkingExpanded = !thinkingExpanded }
-                                .padding(horizontal = 2.dp, vertical = 6.dp),
-                            verticalAlignment = Alignment.CenterVertically,
-                        ) {
-                            ThinkingStatusIndicator(
-                                status = if (active) MessageStatus.STREAMING else MessageStatus.COMPLETE,
-                                thinking = active,
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .padding(horizontal = 2.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        ThinkingStatusIndicator(
+                            status = if (active) MessageStatus.STREAMING else MessageStatus.COMPLETE,
+                            thinking = active,
+                        )
+                        Spacer(Modifier.width(8.dp))
+                        if (active) {
+                            ActiveShimmerLabel(waitingLabel, Modifier.weight(1f))
+                        } else {
+                            Text(
+                                formatCompletedActivityHeader(thinkingElapsedSeconds, toolCount),
+                                modifier = Modifier.weight(1f),
+                                color = muted,
+                                style = MaterialTheme.typography.labelLarge,
+                                fontWeight = FontWeight.Medium,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
                             )
-                            Spacer(Modifier.width(8.dp))
-                            if (active) {
-                                ActiveShimmerLabel(waitingLabel, Modifier.weight(1f))
-                            } else {
-                                Text(
-                                    formatCompletedActivityHeader(thinkingElapsedSeconds, toolCount),
-                                    modifier = Modifier.weight(1f),
-                                    color = muted,
-                                    style = MaterialTheme.typography.labelLarge,
-                                    fontWeight = FontWeight.Medium,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                                Icon(
-                                    if (thinkingExpanded) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                                    contentDescription = if (thinkingExpanded) "Collapse activity details" else "Expand activity details",
-                                    tint = muted,
-                                    modifier = Modifier.size(18.dp),
-                                )
-                            }
-                        }
-                        AnimatedVisibility(visible = active || thinkingExpanded, enter = fadeIn(tween(140)), exit = fadeOut(tween(120))) {
-                            Column(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .heightIn(max = if (active) 210.dp else 320.dp)
-                                    .verticalScroll(activityScrollState)
-                                    .padding(start = 10.dp, end = 4.dp, top = 2.dp, bottom = 8.dp),
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                steps.forEach { step -> ActivityStepItem(step = step) }
-                            }
                         }
                     }
+                    ActivityStepsColumn(
+                        steps = steps,
+                        modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 8.dp),
+                    )
                 }
             }
             if (message.text.isNotBlank()) {
@@ -500,7 +410,7 @@ internal fun CodeStreamingCard(
                     modifier = Modifier.padding(start = 2.dp, bottom = 5.dp),
                 )
             }
-            ThinkingRow(label = label)
+            ActivityWaitingRow(label = label)
             if (text.isNotBlank()) {
                 SelectionContainer {
                     MarkdownMessage(text, onCopyCode)
