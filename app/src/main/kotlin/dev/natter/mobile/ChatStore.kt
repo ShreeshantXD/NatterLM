@@ -28,6 +28,7 @@ data class ChatActivityStep(
     val detail: String = "",
     val note: String = "",
     val status: ActivityStepStatus = ActivityStepStatus.DONE,
+    val filePath: String? = null,
 )
 
 data class ChatMessage(

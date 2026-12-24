@@ -239,4 +239,4 @@ class CalendarCreateEventTool(private val context: Context) : Tool {
 }
 
 const val DEVICE_TOOLS_GUIDE: String =
-    "Device integration tools are enabled (contacts_search, calendar_upcoming, email_compose, calendar_create_event). Reading contacts/calendar requires Android permission; composing emails or creating events asks user confirmation first."
+    "Device integration tools are enabled (contacts_search, calendar_upcoming, email_compose, calendar_create_event, set_timer, set_alarm). Reading contacts/calendar requires Android permission; composing emails, creating events, starting timers or setting alarms asks user confirmation first."

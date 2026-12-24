@@ -236,6 +236,9 @@ class ToolCallingLoop(
             "contacts_search" -> args.optString("query").takeIf { !args.isNull("query") }?.trim().orEmpty()
             "email_compose" -> args.optString("to").takeIf { !args.isNull("to") }?.trim().orEmpty()
             "calendar_create_event" -> args.optString("title").takeIf { !args.isNull("title") }?.trim().orEmpty()
+            "create_document" -> args.optString("filename").takeIf { !args.isNull("filename") }?.trim()?.take(160).orEmpty()
+            "set_timer" -> args.optInt("duration_seconds", 0).takeIf { it > 0 }?.let { "${it}s" }.orEmpty()
+            "set_alarm" -> if (args.has("hour") && args.has("minute")) "%02d:%02d".format(args.optInt("hour"), args.optInt("minute")) else ""
             else -> call.arguments.take(120)
         }
     }

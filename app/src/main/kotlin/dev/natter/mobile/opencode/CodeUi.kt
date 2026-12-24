@@ -45,9 +45,11 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
 import androidx.compose.material.icons.filled.PlayArrow
@@ -115,6 +117,7 @@ import dev.natter.mobile.natterMotionDuration
 import dev.natter.mobile.natterShape
 import kotlinx.coroutines.delay
 import org.json.JSONObject
+import java.io.File
 
 internal val OpencodeModel.key: String get() = "$providerID|$id"
 
@@ -204,7 +207,23 @@ private fun toolInputSummary(raw: String): String {
 private fun compactOutput(raw: String): String =
     raw.lineSequence().map { it.trim() }.filter { it.isNotEmpty() }.joinToString(" · ").take(260)
 
-internal fun OpencodeMessage.toActivitySteps(active: Boolean): List<ChatActivityStep> =
+/** Resolves the edited file path for write/edit tool calls, only when it is inside the workspace. */
+internal fun toolFilePath(part: OpencodeMessagePart, workspaceDir: File?): String? {
+    if (part.type != "tool") return null
+    val title = toolDisplayTitle(part.name)
+    if (title != "write" && title != "edit") return null
+    val obj = runCatching { JSONObject(part.input) }.getOrNull() ?: return null
+    val raw = listOf("filePath", "file_path", "path").firstNotNullOfOrNull { key ->
+        obj.optString(key).trim().takeIf { it.isNotBlank() }
+    } ?: return null
+    val root = workspaceDir?.let { runCatching { it.canonicalFile }.getOrNull() } ?: return null
+    val candidate = File(raw).let { if (it.isAbsolute) it else File(root, raw) }
+    val canonical = runCatching { candidate.canonicalFile }.getOrNull() ?: return null
+    if (!canonical.path.startsWith(root.path + File.separator)) return null
+    return canonical.takeIf { it.isFile }?.path
+}
+
+internal fun OpencodeMessage.toActivitySteps(active: Boolean, workspaceDir: File? = null): List<ChatActivityStep> =
     parts.mapIndexedNotNull { index, part ->
         when (part.type) {
             "reasoning" -> if (part.text.isBlank()) {
@@ -229,6 +248,7 @@ internal fun OpencodeMessage.toActivitySteps(active: Boolean): List<ChatActivity
                     active && isToolRunning(part.status) -> ActivityStepStatus.RUNNING
                     else -> ActivityStepStatus.DONE
                 },
+                filePath = toolFilePath(part, workspaceDir),
             )
             else -> null
         }
@@ -244,6 +264,7 @@ internal fun CodeMessageCard(
     message: OpencodeMessage,
     active: Boolean,
     showAuthorLabel: Boolean = true,
+    workspaceDir: File? = null,
     onCopy: () -> Unit,
     onCopyCode: (String) -> Unit,
 ) {
@@ -283,7 +304,9 @@ internal fun CodeMessageCard(
         return
     }
 
-    val steps = remember(message.id, message.parts, active) { message.toActivitySteps(active) }
+    val steps = remember(message.id, message.parts, active, workspaceDir?.path) {
+        message.toActivitySteps(active, workspaceDir)
+    }
     val toolCount = steps.count { it.kind == ActivityStepKind.TOOL }
     val activeToolName = message.parts.lastOrNull { it.isActiveTool() }?.name?.takeIf { active }
     val waitingLabel = activeToolName?.let { toolProgressLabel(it) } ?: "Thinking..."
@@ -544,6 +567,7 @@ internal fun CodeTopControls(
     onMenuExpandedChange: (Boolean) -> Unit,
     onNewSession: () -> Unit,
     onProjects: () -> Unit,
+    onOpenWorkspace: () -> Unit,
     onAgentSettings: () -> Unit,
     onRuntimeInfo: () -> Unit,
     onRefresh: () -> Unit,
@@ -604,6 +628,10 @@ internal fun CodeTopControls(
                 NatterMenuItem("Projects", Icons.Default.Folder) {
                     onMenuExpandedChange(false)
                     onProjects()
+                }
+                NatterMenuItem("Open workspace", Icons.Default.FolderOpen) {
+                    onMenuExpandedChange(false)
+                    onOpenWorkspace()
                 }
                 NatterMenuDivider()
                 NatterMenuItem("Agent settings", Icons.Default.Tune) {
@@ -858,6 +886,7 @@ internal fun CodeDrawer(
     onNewSession: () -> Unit,
     onOpenSession: (OpencodeSession) -> Unit,
     onProjects: () -> Unit,
+    onOpenWorkspace: () -> Unit,
     onModels: () -> Unit,
     onRuntime: () -> Unit,
     onBackToChat: () -> Unit,
@@ -1016,21 +1045,37 @@ internal fun CodeDrawer(
         }
         HorizontalDivider(color = colors.outline.copy(alpha = 0.55f), modifier = Modifier.padding(top = 7.dp, bottom = 10.dp))
         Surface(
-            modifier = Modifier.fillMaxWidth().clip(natterShape(15.dp)).clickable(onClick = onProjects),
+            modifier = Modifier.fillMaxWidth(),
             shape = natterShape(15.dp),
             color = colors.surfaceVariant.copy(alpha = 0.66f),
             border = BorderStroke(1.dp, colors.outline.copy(alpha = 0.72f)),
         ) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Folder, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(activeProject?.name ?: "Local workspace", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
-                    Text(
-                        if (activeProject == null || activeProject.isLocal) "On-device workspace · tap to switch" else "Synced with Documents · tap to switch",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = colors.onSurfaceVariant,
-                    )
+            Row(
+                modifier = Modifier.fillMaxWidth().padding(start = 12.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Row(
+                    modifier = Modifier.weight(1f).clip(natterShape(12.dp)).clickable(onClick = onProjects).padding(vertical = 4.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    Icon(Icons.Default.Folder, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Column(Modifier.weight(1f)) {
+                        Text(activeProject?.name ?: "Local workspace", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
+                        Text(
+                            if (activeProject == null || activeProject.isLocal) "On-device workspace · tap to switch" else "Synced with Documents · tap to switch",
+                            style = MaterialTheme.typography.labelSmall,
+                            color = colors.onSurfaceVariant,
+                        )
+                    }
+                }
+                TextButton(
+                    onClick = onOpenWorkspace,
+                    contentPadding = PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                ) {
+                    Icon(Icons.Default.FolderOpen, contentDescription = null, tint = colors.primary, modifier = Modifier.size(16.dp))
+                    Spacer(Modifier.width(4.dp))
+                    Text("Open", style = MaterialTheme.typography.labelMedium, color = colors.primary)
                 }
             }
         }
@@ -1832,7 +1877,7 @@ internal fun CodeApiProviderSheet(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
             ) {
                 Text(
-                    "Messages and attached files are sent to this provider when you use it. Use a provider you trust. API keys are encrypted on this phone with Android Keystore.",
+                    "Messages and attached files are sent to this provider when you use it. Use a provider you trust. API keys stay on this phone (encrypted with Android Keystore) and are never synced to your laptop — use a separate phone key so this phone's usage doesn't share your laptop's quota.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(12.dp),
@@ -1985,6 +2030,81 @@ internal fun CodeProjectsSheet(
                 color = colors.onSurfaceVariant,
                 modifier = Modifier.padding(top = 10.dp),
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalMaterial3Api::class)
+@Composable
+internal fun CodeWorkspaceSheet(
+    project: CodeProject?,
+    onDismiss: () -> Unit,
+    onOpenFile: (File) -> Unit,
+) {
+    val colors = MaterialTheme.colorScheme
+    val files = remember(project?.slug) {
+        project?.let { NatterProjects.workspaceFiles(it) }.orEmpty()
+    }
+    val root = project?.directory ?: File("/")
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        containerColor = colors.surface,
+        dragHandle = null,
+    ) {
+        Column(
+            Modifier
+                .fillMaxWidth()
+                .verticalScroll(rememberScrollState())
+                .padding(horizontal = 18.dp)
+                .padding(top = 12.dp, bottom = 28.dp),
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Column(Modifier.weight(1f)) {
+                    Text("Workspace", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
+                    Text(
+                        "${project?.name ?: "Local workspace"} · ${files.size} file${if (files.size == 1) "" else "s"}",
+                        style = MaterialTheme.typography.bodySmall,
+                        color = colors.onSurfaceVariant,
+                    )
+                }
+                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close workspace") }
+            }
+            Spacer(Modifier.height(8.dp))
+            if (files.isEmpty()) {
+                Text(
+                    "No files here yet. Ask NatterCode to create or edit a file, then open it from here.",
+                    style = MaterialTheme.typography.bodySmall,
+                    color = colors.onSurfaceVariant,
+                    modifier = Modifier.padding(vertical = 12.dp),
+                )
+            } else {
+                files.forEach { file ->
+                    val relative = remember(file.absolutePath, root.absolutePath) { NatterProjects.relativePath(root, file) }
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(natterShape(12.dp))
+                            .clickable { onOpenFile(file) }
+                            .padding(horizontal = 6.dp, vertical = 9.dp),
+                        verticalAlignment = Alignment.CenterVertically,
+                    ) {
+                        Icon(Icons.Default.Description, contentDescription = null, tint = colors.primary, modifier = Modifier.size(18.dp))
+                        Spacer(Modifier.width(10.dp))
+                        Column(Modifier.weight(1f)) {
+                            Text(file.name, style = MaterialTheme.typography.bodyMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                            if (relative != file.name) {
+                                Text(
+                                    relative,
+                                    style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                                    color = colors.onSurfaceVariant,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                )
+                            }
+                        }
+                    }
+                }
+            }
         }
     }
 }

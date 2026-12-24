@@ -1,15 +1,21 @@
 package dev.natter.mobile
 
 import android.content.Context
+import android.content.Intent
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.graphics.ImageDecoder
 import android.graphics.Matrix
 import android.media.ExifInterface
+import android.graphics.pdf.PdfRenderer
 import android.net.Uri
 import android.os.Build
+import android.os.ParcelFileDescriptor
 import android.provider.OpenableColumns
 import androidx.core.content.FileProvider
+import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
+import com.tom_roush.pdfbox.pdmodel.PDDocument
+import com.tom_roush.pdfbox.text.PDFTextStripper
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
@@ -20,6 +26,7 @@ private const val ATTACHMENT_DIRECTORY = "attachments"
 private const val MAX_TEXT_BYTES = 200 * 1024
 private const val MAX_TEXT_CHARACTERS = 80_000
 private const val MAX_IMAGE_EDGE = 1800
+private const val MAX_PDF_BYTES = 64 * 1024 * 1024
 
 data class CameraCapture(val uri: Uri, val path: String)
 
@@ -121,6 +128,9 @@ fun importTextAttachment(context: Context, uri: Uri, remainingCharacterBudget: I
     val name = queryDisplayName(context, uri)
     val mimeType = context.contentResolver.getType(uri).orEmpty().lowercase()
     val extension = name.substringAfterLast('.', "").lowercase()
+    if (mimeType == "application/pdf" || extension == "pdf") {
+        return importPdfAttachment(context, uri, remainingCharacterBudget)
+    }
     val knownTextExtension = extension in setOf(
         "txt", "md", "markdown", "csv", "json", "xml", "yaml", "yml", "log", "kt", "kts", "java", "py",
         "js", "ts", "html", "css", "c", "h", "cpp", "hpp", "rs", "go", "sh", "sql", "toml", "properties",
@@ -162,6 +172,64 @@ fun importTextAttachment(context: Context, uri: Uri, remainingCharacterBudget: I
     if (finalText.isBlank()) throw IOException("This file does not contain readable text.")
     return ChatAttachment(name = name, mimeType = mimeType.ifBlank { "text/plain" }, textContent = finalText)
 }
+
+private val pdfBoxReady = java.util.concurrent.atomic.AtomicBoolean(false)
+
+/** Extracts selectable text from a PDF and keeps a local copy so the chip can reopen it. */
+fun importPdfAttachment(context: Context, uri: Uri, remainingCharacterBudget: Int = MAX_TEXT_CHARACTERS): ChatAttachment {
+    if (remainingCharacterBudget <= 0) throw IOException("This message already uses its text-file size limit.")
+    val name = queryDisplayName(context, uri)
+    val directory = File(context.filesDir, ATTACHMENT_DIRECTORY)
+    if (!directory.exists() && !directory.mkdirs()) throw IOException("Could not save this PDF on the phone.")
+    val file = File(directory, "${java.util.UUID.randomUUID()}.pdf")
+    try {
+        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Could not open this PDF.")
+        input.use { src ->
+            file.outputStream().use { dst ->
+                val buffer = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val count = src.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > MAX_PDF_BYTES) throw IOException("This PDF is larger than ${MAX_PDF_BYTES / (1024 * 1024)} MB.")
+                    dst.write(buffer, 0, count)
+                }
+            }
+        }
+        if (pdfBoxReady.compareAndSet(false, true)) PDFBoxResourceLoader.init(context.applicationContext)
+        val raw = try {
+            PDDocument.load(file).use { doc -> PDFTextStripper().getText(doc) }
+        } catch (failure: Exception) {
+            throw IOException("Could not read this PDF: ${failure.message ?: "invalid or encrypted file"}", failure)
+        }
+        val text = raw.replace("\u0000", "").replace(Regex("[ \\t]+\\n"), "\n").trim()
+        if (text.isBlank()) throw IOException("This PDF has no selectable text. Scanned image PDFs are not supported yet.")
+        val limit = minOf(MAX_TEXT_CHARACTERS, remainingCharacterBudget)
+        val shortenedNote = "\n… (PDF shortened to fit the attachment limit)"
+        val finalText = if (text.length > limit) {
+            if (limit > shortenedNote.length) text.take(limit - shortenedNote.length) + shortenedNote else text.take(limit)
+        } else {
+            text
+        }
+        return ChatAttachment(name = name, mimeType = "application/pdf", localPath = file.absolutePath, textContent = finalText)
+    } catch (failure: Exception) {
+        file.delete()
+        throw failure
+    }
+}
+
+/** Opens an app-managed file (attachments, generated docs) in whatever viewer the phone has. */
+fun openLocalFile(context: Context, path: String, mimeType: String): Boolean = runCatching {
+    val file = File(path)
+    if (!file.isFile) return false
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val intent = Intent(Intent.ACTION_VIEW)
+        .setDataAndType(uri, mimeType.ifBlank { "application/octet-stream" })
+        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION or Intent.FLAG_ACTIVITY_NEW_TASK)
+    context.startActivity(intent)
+    true
+}.getOrDefault(false)
 
 fun discardLocalAttachment(context: Context, attachment: ChatAttachment) {
     val path = attachment.localPath ?: return

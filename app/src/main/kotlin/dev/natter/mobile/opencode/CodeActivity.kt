@@ -60,6 +60,7 @@ import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.natter.mobile.ApiProviderProfile
 import dev.natter.mobile.ApiProviderStore
+import dev.natter.mobile.FilePreviewDialog
 import dev.natter.mobile.ThinkingControls
 import dev.natter.mobile.natterColorScheme
 import dev.natter.mobile.natterShapes
@@ -166,6 +167,8 @@ private fun CodeScreen(onBack: () -> Unit) {
     var treePickUri by remember { mutableStateOf<android.net.Uri?>(null) }
     var showAgentSettings by remember { mutableStateOf(false) }
     var showRuntimeSheet by remember { mutableStateOf(false) }
+    var showWorkspace by remember { mutableStateOf(false) }
+    var workspacePreview by remember { mutableStateOf<java.io.File?>(null) }
     var menuExpanded by remember { mutableStateOf(false) }
     var refreshingModels by remember { mutableStateOf(false) }
     val apiProviderStore = remember { ApiProviderStore(context) }
@@ -958,6 +961,10 @@ private fun CodeScreen(onBack: () -> Unit) {
                             showProjects = true
                         }
                     },
+                    onOpenWorkspace = {
+                        scope.launch { drawerState.close() }
+                        showWorkspace = true
+                    },
                     onModels = {
                         scope.launch { drawerState.close() }
                         if (client != null) showModelPicker = true
@@ -1040,6 +1047,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                                     active = busy && message.id == lastAssistantId,
                                     showAuthorLabel = message.role != "assistant" ||
                                         messages.getOrNull(index - 1)?.role != "assistant",
+                                    workspaceDir = activeProject?.directory,
                                     onCopy = {
                                         val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
                                         clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("NatterCode message", message.text))
@@ -1138,6 +1146,12 @@ private fun CodeScreen(onBack: () -> Unit) {
                         showProjects = true
                     }
                 },
+                onOpenWorkspace = {
+                    if (!projectSwitching && !busy) {
+                        showModelPicker = false
+                        showWorkspace = true
+                    }
+                },
                 onAgentSettings = { showAgentSettings = true },
                 onRuntimeInfo = {
                     logTick += 1
@@ -1222,6 +1236,21 @@ private fun CodeScreen(onBack: () -> Unit) {
             },
             onSwitchProject = { project -> switchProject(project) },
         )
+    }
+
+    if (showWorkspace) {
+        CodeWorkspaceSheet(
+            project = activeProject,
+            onDismiss = { showWorkspace = false },
+            onOpenFile = { file ->
+                showWorkspace = false
+                workspacePreview = file
+            },
+        )
+    }
+
+    workspacePreview?.let { file ->
+        FilePreviewDialog(file = file, onDismiss = { workspacePreview = null })
     }
 
     if (showNewProject) {

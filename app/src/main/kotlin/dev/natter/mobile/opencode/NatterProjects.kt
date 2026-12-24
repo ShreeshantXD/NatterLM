@@ -40,6 +40,15 @@ object NatterProjects {
         "venv",
     )
 
+    /** Credential-bearing files are never mirrored between Documents and the phone, so phone and laptop keep separate keys. */
+    internal fun isCredentialFile(name: String): Boolean {
+        val lower = name.lowercase()
+        if (lower == ".env" || lower.startsWith(".env.")) return true
+        if (lower in setOf("auth.json", "opencode.json", ".npmrc", ".netrc", ".pypirc")) return true
+        if (lower.endsWith(".pem") || lower.endsWith(".key") || lower.endsWith(".p12")) return true
+        return lower.startsWith("id_rsa") || lower.startsWith("id_ed25519")
+    }
+
     fun treeUri(context: Context): Uri? =
         prefs(context).getString(KEY_TREE, null)?.takeIf { it.isNotBlank() }?.let(Uri::parse)
 
@@ -151,6 +160,26 @@ object NatterProjects {
         syncDirUp(ctx, project.directory, folder, SyncBudget())
     }
 
+    /** Lists workspace files (newest listing is cheap enough for the in-app workspace browser). */
+    fun workspaceFiles(project: CodeProject, limit: Int = 500): List<File> {
+        val out = mutableListOf<File>()
+        fun walk(dir: File) {
+            if (out.size >= limit) return
+            val children = runCatching { dir.listFiles() }.getOrNull() ?: return
+            for (child in children.sortedWith(compareBy({ !it.isDirectory }, { it.name.lowercase() }))) {
+                if (out.size >= limit) return
+                if (child.name in SKIP_DIRS || child.name.endsWith(".natter-tmp")) continue
+                if (child.isDirectory) walk(child) else if (child.isFile) out += child
+            }
+        }
+        if (project.directory.isDirectory) walk(project.directory)
+        return out
+    }
+
+    fun relativePath(root: File, file: File): String = runCatching {
+        file.canonicalFile.relativeTo(root.canonicalFile).path.replace('\\', '/')
+    }.getOrDefault(file.name)
+
     fun syncActiveUp(context: Context) {
         val project = active(context)
         if (project.folderUri != null) syncUp(context, project)
@@ -198,6 +227,7 @@ object NatterProjects {
         val keep = mutableSetOf<String>()
         for (doc in children) {
             val name = safeName(doc.name) ?: continue
+            if (isCredentialFile(name)) continue
             if (doc.isDirectory) {
                 if (name in SKIP_DIRS) continue
                 keep += name
@@ -247,7 +277,7 @@ object NatterProjects {
         val entries = localDir.listFiles()?.sortedBy { it.name } ?: return
         for (local in entries) {
             val name = safeName(local.name) ?: continue
-            if (name in SKIP_DIRS || name.endsWith(".natter-tmp")) continue
+            if (name in SKIP_DIRS || name.endsWith(".natter-tmp") || isCredentialFile(name)) continue
             if (local.isDirectory) {
                 val subDoc = docDir.findFile(name)?.takeIf { it.isDirectory }
                     ?: docDir.createDirectory(name)

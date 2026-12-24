@@ -158,7 +158,9 @@ import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.withLink
@@ -180,8 +182,13 @@ import dev.natter.mobile.agent.buildChatSystemPrompt
 import dev.natter.mobile.integrations.CalendarCreateEventTool
 import dev.natter.mobile.integrations.CalendarUpcomingTool
 import dev.natter.mobile.integrations.ContactsSearchTool
+import dev.natter.mobile.integrations.CreateDocumentTool
 import dev.natter.mobile.integrations.DEVICE_TOOLS_GUIDE
+import dev.natter.mobile.integrations.DOCUMENT_TOOLS_GUIDE
 import dev.natter.mobile.integrations.EmailComposeTool
+import dev.natter.mobile.integrations.CLOCK_TOOLS_GUIDE
+import dev.natter.mobile.integrations.SetAlarmTool
+import dev.natter.mobile.integrations.SetTimerTool
 import dev.natter.mobile.plugins.GITHUB_TOOLS_GUIDE
 import dev.natter.mobile.plugins.GitHubApiClient
 import dev.natter.mobile.plugins.GitHubCommentIssueTool
@@ -991,11 +998,16 @@ private fun NatterScreen(
                 add(CalendarUpcomingTool(context))
                 add(EmailComposeTool(context))
                 add(CalendarCreateEventTool(context))
+                add(SetTimerTool(context))
+                add(SetAlarmTool(context))
             }
+            if (!isLite) add(CreateDocumentTool(context))
         }
         val extraGuides = buildList {
             if (useGitHub) add(GITHUB_TOOLS_GUIDE)
             if (useDevice) add(DEVICE_TOOLS_GUIDE)
+            if (useDevice) add(CLOCK_TOOLS_GUIDE)
+            if (!isLite) add(DOCUMENT_TOOLS_GUIDE)
         }
         val personalityPrompt = if (featureSettings.personalityEnabled) featureSettings.personalityPreset.prompt else ""
         val baseSystemPrompt = buildChatSystemPrompt(
@@ -2584,7 +2596,19 @@ private fun AttachmentStrip(
     modifier: Modifier = Modifier,
     onRemove: ((ChatAttachment) -> Unit)? = null,
 ) {
+    val context = LocalContext.current
     var previewedImage by remember { mutableStateOf<ChatAttachment?>(null) }
+    var previewedText by remember { mutableStateOf<ChatAttachment?>(null) }
+    fun openAttachment(attachment: ChatAttachment) {
+        val path = attachment.localPath
+        when {
+            attachment.mimeType.startsWith("image/") && path != null -> previewedImage = attachment
+            attachment.mimeType == "application/pdf" && path != null && openLocalFile(context, path, attachment.mimeType) -> Unit
+            attachment.textContent != null -> previewedText = attachment
+            path != null && openLocalFile(context, path, attachment.mimeType) -> Unit
+            else -> android.widget.Toast.makeText(context, "No app found to open ${attachment.name}", android.widget.Toast.LENGTH_SHORT).show()
+        }
+    }
     Row(
         modifier = modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
         horizontalArrangement = Arrangement.spacedBy(7.dp),
@@ -2599,6 +2623,7 @@ private fun AttachmentStrip(
                 }.value
             } else null
             Surface(
+                onClick = { openAttachment(attachment) },
                 shape = natterShape(13.dp),
                 color = MaterialTheme.colorScheme.surfaceVariant,
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
@@ -2645,6 +2670,22 @@ private fun AttachmentStrip(
     }
     previewedImage?.let { attachment ->
         ImagePreviewDialog(attachment, onDismiss = { previewedImage = null })
+    }
+    previewedText?.let { attachment ->
+        AlertDialog(
+            onDismissRequest = { previewedText = null },
+            title = { Text(attachment.name, maxLines = 2, overflow = TextOverflow.Ellipsis) },
+            text = {
+                SelectionContainer {
+                    Text(
+                        attachment.textContent.orEmpty(),
+                        modifier = Modifier.verticalScroll(rememberScrollState()),
+                        style = MaterialTheme.typography.bodySmall,
+                    )
+                }
+            },
+            confirmButton = { TextButton(onClick = { previewedText = null }) { Text("Close") } },
+        )
     }
 }
 
@@ -3474,6 +3515,18 @@ internal fun ToolActivityRow(step: ChatActivityStep, modifier: Modifier = Modifi
     val failed = step.status == ActivityStepStatus.ERROR
     val hasBody = step.detail.isNotBlank() || step.note.isNotBlank()
     var expanded by remember(step.id) { mutableStateOf(false) }
+    val context = LocalContext.current
+    val workspaceFile = remember(step.id, step.filePath) {
+        step.filePath?.let { java.io.File(it) }?.takeIf { it.isFile }
+    }
+    var previewFile by remember(step.id) { mutableStateOf<java.io.File?>(null) }
+    val createdDocument = remember(step.id, step.note, step.status) {
+        if (step.title == "create_document" && step.status == ActivityStepStatus.DONE) {
+            Regex("^Created (.+?) \\(").find(step.note.trim())?.groupValues?.get(1)
+                ?.let { java.io.File(context.filesDir, "${dev.natter.mobile.integrations.CreateDocumentTool.DOCUMENTS_DIR}/$it") }
+                ?.takeIf { it.isFile }
+        } else null
+    }
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = natterShape(10.dp),
@@ -3526,6 +3579,33 @@ internal fun ToolActivityRow(step: ChatActivityStep, modifier: Modifier = Modifi
                     color = if (failed) errorColor else muted,
                     style = MaterialTheme.typography.labelSmall,
                 )
+                if (createdDocument != null) {
+                    Spacer(Modifier.width(4.dp))
+                    TextButton(
+                        onClick = {
+                            val mime = when (createdDocument.extension.lowercase()) {
+                                "pdf" -> "application/pdf"
+                                "md" -> "text/markdown"
+                                "html" -> "text/html"
+                                "txt" -> "text/plain"
+                                else -> "*/*"
+                            }
+                            if (!openLocalFile(context, createdDocument.absolutePath, mime)) {
+                                android.widget.Toast.makeText(context, "No app found to open ${createdDocument.name}", android.widget.Toast.LENGTH_SHORT).show()
+                            }
+                        },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.height(30.dp),
+                    ) { Text("Open", color = primary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold) }
+                }
+                if (createdDocument == null && workspaceFile != null) {
+                    Spacer(Modifier.width(4.dp))
+                    TextButton(
+                        onClick = { previewFile = workspaceFile },
+                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
+                        modifier = Modifier.height(30.dp),
+                    ) { Text("Open", color = primary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold) }
+                }
                 if (hasBody) {
                     Spacer(Modifier.width(2.dp))
                     Icon(
@@ -3563,6 +3643,98 @@ internal fun ToolActivityRow(step: ChatActivityStep, modifier: Modifier = Modifi
             }
         }
     }
+    previewFile?.let { file -> FilePreviewDialog(file = file, onDismiss = { previewFile = null }) }
+}
+
+/** In-app preview for workspace files: renders HTML, scrolls text, and offers "Open with" for the rest. */
+@Composable
+internal fun FilePreviewDialog(file: java.io.File, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val extension = file.extension.lowercase()
+    val isHtml = extension == "html" || extension == "htm"
+    val preview = remember(file.absolutePath, file.lastModified(), file.length()) {
+        if (isHtml || file.length() > 512 * 1024L) null else runCatching {
+            val bytes = file.readBytes()
+            if (bytes.any { it.toInt() == 0 }) null else String(bytes, Charsets.UTF_8)
+        }.getOrNull()
+    }
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = {
+            Column {
+                Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                Text(
+                    "${file.length()} bytes",
+                    style = MaterialTheme.typography.labelSmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                )
+            }
+        },
+        text = {
+            when {
+                isHtml -> {
+                    val html = remember(file.absolutePath, file.lastModified()) {
+                        runCatching { file.readText() }.getOrDefault("")
+                    }
+                    val baseUrl = remember(file.absolutePath) { file.parentFile?.toURI()?.toString().orEmpty() }
+                    AndroidView(
+                        modifier = Modifier.fillMaxWidth().height(380.dp),
+                        factory = { ctx ->
+                            android.webkit.WebView(ctx).apply {
+                                settings.javaScriptEnabled = true
+                                settings.domStorageEnabled = true
+                                settings.allowFileAccess = true
+                                @Suppress("DEPRECATION")
+                                settings.allowFileAccessFromFileURLs = true
+                                @Suppress("DEPRECATION")
+                                settings.allowUniversalAccessFromFileURLs = true
+                                webViewClient = android.webkit.WebViewClient()
+                            }
+                        },
+                        update = { view -> view.loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null) },
+                    )
+                }
+                preview != null -> SelectionContainer {
+                    Text(
+                        preview,
+                        modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
+                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
+                    )
+                }
+                else -> Text(
+                    "No in-app preview for this file type. Tap Open with to use another app.",
+                    style = MaterialTheme.typography.bodyMedium,
+                )
+            }
+        },
+        confirmButton = {
+            TextButton(onClick = {
+                if (!openLocalFile(context, file.absolutePath, mimeTypeForName(file.name))) {
+                    android.widget.Toast.makeText(context, "No app found to open ${file.name}", android.widget.Toast.LENGTH_SHORT).show()
+                }
+            }) { Text("Open with") }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) { Text("Close") }
+        },
+    )
+}
+
+internal fun mimeTypeForName(name: String): String = when (val ext = name.substringAfterLast('.', "").lowercase()) {
+    "pdf" -> "application/pdf"
+    "md", "markdown" -> "text/markdown"
+    "txt", "log" -> "text/plain"
+    "html", "htm" -> "text/html"
+    "css" -> "text/css"
+    "js", "mjs" -> "text/javascript"
+    "json" -> "application/json"
+    "xml" -> "text/xml"
+    "png" -> "image/png"
+    "jpg", "jpeg" -> "image/jpeg"
+    "gif" -> "image/gif"
+    "webp" -> "image/webp"
+    "svg" -> "image/svg+xml"
+    else -> android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(ext) ?: "text/plain"
 }
 
 @Composable
@@ -4426,7 +4598,7 @@ private fun ApiProviderSheet(
                 border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
             ) {
                 Text(
-                    "Messages and attached files are sent to this provider when you use it. Use a provider you trust. API keys are encrypted on this phone with Android Keystore.",
+                    "Messages and attached files are sent to this provider when you use it. Use a provider you trust. API keys stay on this phone (encrypted with Android Keystore) and are never synced to your laptop — use a separate phone key so this phone's usage doesn't share your laptop's quota.",
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     style = MaterialTheme.typography.bodySmall,
                     modifier = Modifier.padding(12.dp),
