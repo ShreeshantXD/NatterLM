@@ -17,7 +17,8 @@ val NatterLogo: ImageVector by lazy {
         viewportWidth = 512f,
         viewportHeight = 512f,
     ).apply {
-        addPath(pathData = addPathNodes("M0,0h512v512h-512z"), fill = SolidColor(Color(0xFF17181C)))
+        // Pure black lets the in-chat mark blend into the dark chat background; launcher keeps handoff charcoal.
+        addPath(pathData = addPathNodes("M0,0h512v512h-512z"), fill = SolidColor(Color.Black))
         addGroup(
             scaleX = 0.86f,
             scaleY = 0.86f,
