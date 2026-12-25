@@ -41,4 +41,5 @@ Status of NatterLM release readiness. Items marked **decision** need owner input
 - [ ] Test with API provider key and Ollama endpoint; test with no credentials (default free model) and rate-limit/error states.
 - [ ] Test small-screen portrait and tablet/landscape layouts; fix CodeActivity portrait lock if landscape is supported.
 - [ ] Verify no secrets in logs (`opencode.log`, logcat), `allowBackup=false`, FileProvider scope, and no exported components beyond launcher.
+- [ ] Replace the temporary debug signing key on the `release` build type with the upload key.
 - [ ] Run `./gradlew test` and `assembleDebug`/`bundleRelease` before tagging.
