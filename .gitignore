@@ -8,3 +8,10 @@ outputs/
 work/
 app/src/main/jniLibs/
 app/src/main/assets/git-runtime.zip
+
+# Signing keys and secrets must never be committed.
+*.jks
+*.keystore
+*.p12
+keystore.properties
+.env*
