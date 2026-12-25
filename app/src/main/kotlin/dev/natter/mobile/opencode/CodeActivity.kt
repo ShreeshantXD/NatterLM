@@ -29,6 +29,7 @@ import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
@@ -38,6 +39,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.TextField
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
@@ -63,7 +65,11 @@ import dev.natter.mobile.ApiProviderStore
 import dev.natter.mobile.FilePreviewDialog
 import dev.natter.mobile.ThinkingControls
 import dev.natter.mobile.natterColorScheme
+import dev.natter.mobile.NATTER_FONT_DEFAULT
+import dev.natter.mobile.NATTER_FONT_OPTIONS
+import dev.natter.mobile.natterFontFamily
 import dev.natter.mobile.natterShapes
+import dev.natter.mobile.natterTypography
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -93,9 +99,18 @@ class CodeActivity : ComponentActivity() {
                 "Dark" -> true
                 else -> isSystemInDarkTheme()
             }
-            MaterialTheme(colorScheme = natterColorScheme(isDark, theme), shapes = natterShapes()) {
+            val font = prefs.getString("font", NATTER_FONT_DEFAULT)?.takeIf { it in NATTER_FONT_OPTIONS } ?: NATTER_FONT_DEFAULT
+            MaterialTheme(
+                colorScheme = natterColorScheme(isDark, theme),
+                shapes = natterShapes(),
+                typography = natterTypography(font),
+            ) {
+                CompositionLocalProvider(
+                    LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = natterFontFamily(font)),
+                ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     CodeScreen(onBack = { finish() })
+                }
                 }
             }
         }

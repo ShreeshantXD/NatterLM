@@ -114,6 +114,7 @@ import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.ModalDrawerSheet
@@ -228,6 +229,7 @@ private data class NatterUiPreferences(
     val theme: String = "Default",
     val textSize: String = "Default",
     val spacing: String = "Compact",
+    val font: String = NATTER_FONT_DEFAULT,
 )
 
 private fun NatterUiPreferences.textScale(): Float = when (textSize) {
@@ -315,6 +317,10 @@ class MainActivity : ComponentActivity() {
                         } ?: "Default",
                         textSize = uiPreferencesStore.getString("textSize", "Default") ?: "Default",
                         spacing = uiPreferencesStore.getString("spacing", "Compact") ?: "Compact",
+                        font = when (val savedFont = uiPreferencesStore.getString("font", NATTER_FONT_DEFAULT) ?: NATTER_FONT_DEFAULT) {
+                            in NATTER_FONT_OPTIONS -> savedFont
+                            else -> NATTER_FONT_DEFAULT
+                        },
                     ),
                 )
             }
@@ -339,7 +345,12 @@ class MainActivity : ComponentActivity() {
                 MaterialTheme(
                     colorScheme = natterColorScheme(isDark, uiPreferences.theme),
                     shapes = natterShapes(),
+                    typography = natterTypography(uiPreferences.font),
                 ) {
+                    // Unstyled Text picks up the chosen family without changing its size/colour.
+                    androidx.compose.runtime.CompositionLocalProvider(
+                        LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = natterFontFamily(uiPreferences.font)),
+                    ) {
                     NatterScreen(
                         replyViewModel = replyViewModel,
                         restoreConversationOnLaunch = savedInstanceState != null,
@@ -350,9 +361,11 @@ class MainActivity : ComponentActivity() {
                                 .putString("theme", updated.theme)
                                 .putString("textSize", updated.textSize)
                                 .putString("spacing", updated.spacing)
+                                .putString("font", updated.font)
                                 .apply()
                         },
                     )
+                    }
                 }
             }
         }
@@ -3451,6 +3464,16 @@ private fun AppearanceSheet(
             PreferenceOptions("Message spacing", preferences.spacing, listOf("Compact", "Comfortable")) {
                 onChange(preferences.copy(spacing = it))
             }
+            PreferenceOptions("Font", preferences.font, NATTER_FONT_OPTIONS) {
+                onChange(preferences.copy(font = it))
+            }
+            Text(
+                if (preferences.font == NATTER_FONT_SYSTEM) "The phone's default typeface for every screen."
+                else "${preferences.font} is applied across chats, sheets and NatterCode.",
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+                modifier = Modifier.padding(top = 2.dp, bottom = 14.dp),
+            )
         }
     }
 }
