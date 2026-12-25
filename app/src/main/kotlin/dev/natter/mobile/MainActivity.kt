@@ -21,6 +21,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -1556,9 +1557,10 @@ private fun NatterScreen(
 
     val launchEntry = remember { Animatable(0f) }
     LaunchedEffect(Unit) {
-        launchEntry.animateTo(1f, tween(durationMillis = 560, easing = FastOutSlowInEasing))
+        launchEntry.animateTo(1f, tween(durationMillis = 240, easing = FastOutSlowInEasing))
     }
     // Launch hero: the logo starts larger at screen centre and flies/scales into its empty-chat slot.
+    val launchLogoEase = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
     var launchLogoRootCenter by remember { mutableStateOf<Offset?>(null) }
     var launchLogoSlotCenter by remember { mutableStateOf<Offset?>(null) }
     val launchLogoProgress = remember { Animatable(0f) }
@@ -1573,8 +1575,7 @@ private fun NatterScreen(
         val root = launchLogoRootCenter ?: return@LaunchedEffect
         val slot = launchLogoSlotCenter ?: return@LaunchedEffect
         if (root == Offset.Zero && slot == Offset.Zero) return@LaunchedEffect
-        delay(60)
-        launchLogoProgress.animateTo(1f, tween(durationMillis = 760, easing = FastOutSlowInEasing))
+        launchLogoProgress.animateTo(1f, tween(durationMillis = 380, easing = launchLogoEase))
         launchLogoLanded = true
     }
     ModalNavigationDrawer(
@@ -1706,7 +1707,7 @@ private fun NatterScreen(
                                 }
                             }
                             Spacer(Modifier.height(14.dp))
-                            val hintAlpha = ((launchLogoProgress.value - 0.55f) / 0.45f).coerceIn(0f, 1f)
+                            val hintAlpha = ((launchLogoProgress.value - 0.35f) / 0.4f).coerceIn(0f, 1f)
                             Text(
                                 "How can I help you today?",
                                 style = MaterialTheme.typography.bodyMedium,
@@ -1890,7 +1891,7 @@ private fun NatterScreen(
                 val slot = launchLogoSlotCenter
                 if (root != null && slot != null) {
                     val progress = launchLogoProgress.value
-                    val scale = 1.75f - 0.75f * progress
+                    val scale = 1.55f - 0.55f * progress
                     Image(
                         imageVector = NatterLogo,
                         contentDescription = null,
