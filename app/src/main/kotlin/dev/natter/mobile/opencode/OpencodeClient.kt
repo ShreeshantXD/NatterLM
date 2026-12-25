@@ -199,7 +199,7 @@ class OpencodeClient(baseUrl: String, password: String) {
                 )
             }
             val data = postJson("/api/session", body).optJSONObject("data")
-                ?: throw IOException("OpenCode returned no session")
+                ?: throw IOException("NatterCode returned no session")
             parseSession(data)
         }
 
@@ -342,10 +342,10 @@ class OpencodeClient(baseUrl: String, password: String) {
         httpClient.newCall(request).execute().use { response ->
             val text = response.body?.string().orEmpty()
             if (!response.isSuccessful) {
-                throw IOException("OpenCode HTTP ${response.code}: ${text.take(600).ifBlank { response.message }}")
+                throw IOException("NatterCode HTTP ${response.code}: ${text.take(600).ifBlank { response.message }}")
             }
             if (text.isBlank()) return JSONObject()
-            return runCatching { JSONObject(text) }.getOrElse { throw IOException("OpenCode returned invalid JSON: ${text.take(300)}") }
+            return runCatching { JSONObject(text) }.getOrElse { throw IOException("NatterCode returned invalid JSON: ${text.take(300)}") }
         }
     }
 

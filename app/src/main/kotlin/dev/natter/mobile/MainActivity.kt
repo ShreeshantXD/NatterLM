@@ -160,7 +160,6 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -1659,7 +1658,7 @@ private fun NatterScreen(
                             verticalArrangement = Arrangement.Center,
                         ) {
                             Image(
-                                painter = painterResource(R.drawable.natterlm_logo),
+                                imageVector = NatterLogo,
                                 contentDescription = "NatterLM",
                                 modifier = Modifier.size(96.dp).clip(RoundedCornerShape(24.dp)),
                             )
@@ -1991,6 +1990,13 @@ private fun NatterScreen(
                     TextButton(onClick = { regenerateReply(message.id); regeneratingMessage = null }) { Text("Regenerate") }
                 },
                 dismissButton = { TextButton(onClick = { regeneratingMessage = null }) { Text("Cancel") } },
+            )
+        }
+        pendingToolApproval?.let { pending ->
+            ToolApprovalDialog(
+                approval = pending.request,
+                onApprove = { replyViewModel.resolveToolApproval(true) },
+                onDeny = { replyViewModel.resolveToolApproval(false) },
             )
         }
     }

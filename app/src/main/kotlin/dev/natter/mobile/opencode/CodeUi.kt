@@ -518,7 +518,7 @@ internal fun RuntimeGate(
             when {
                 runtime.phase == OpencodeRuntimePhase.STARTING -> {
                     CircularProgressIndicator(modifier = Modifier.size(30.dp), strokeWidth = 3.dp)
-                    Text("Launching the embedded OpenCode server…", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
+                    Text("Launching the embedded NatterCode server…", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
                     Text(
                         "First start extracts the bundled git runtime, which can take a few seconds.",
                         style = MaterialTheme.typography.bodySmall,
@@ -546,7 +546,7 @@ internal fun RuntimeGate(
                 else -> {
                     Text("Starting the on-device agent…", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
                     Text(
-                        "OpenCode v2 runs natively inside Natter — no Linux, no Termux, no remote server.",
+                        "NatterCode runs natively inside Natter - no Linux, no Termux, no remote server.",
                         style = MaterialTheme.typography.bodySmall,
                         color = colors.onSurfaceVariant,
                     )
@@ -1483,7 +1483,7 @@ internal fun CodeModelPickerSheet(
                     )
                     Text(
                         when (activeProviderId) {
-                            "opencode" -> "From OpenCode free models"
+                            "opencode" -> "From NatterCode free models"
                             "" -> "From your laptop"
                             else -> "From the selected provider"
                         },
@@ -1606,7 +1606,7 @@ internal fun CodeModelPickerSheet(
                 Text(
                     when {
                         refreshing -> "Reloading models from your providers…"
-                        activeProviderId == "opencode" -> "OpenCode free models are not available yet. Tap refresh to try again."
+                        activeProviderId == "opencode" -> "NatterCode free models are not available yet. Tap refresh to try again."
                         activeProviderId.isBlank() -> "Connect to Ollama, or add an API provider below to load its models."
                         else -> "No models were found for this provider. Tap refresh to try again."
                     },
@@ -1687,7 +1687,7 @@ internal fun CodeModelPickerSheet(
                 modifier = Modifier.padding(bottom = 6.dp),
             )
             CodeProviderChoiceRow(
-                name = "OpenCode free models",
+                name = "NatterCode free models",
                 details = "Runs on-device · no model host needed",
                 selected = activeProviderId == "opencode",
                 enabled = providersEnabled,

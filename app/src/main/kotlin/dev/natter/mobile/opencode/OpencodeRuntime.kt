@@ -98,7 +98,7 @@ object OpencodeRuntime {
             if (!binary.isFile) {
                 _state.value = OpencodeRuntimeState(
                     phase = OpencodeRuntimePhase.ERROR,
-                    error = "Bundled OpenCode runtime is missing at ${binary.absolutePath}. Run scripts/fetch-opencode-runtime.ps1 and rebuild.",
+                    error = "Bundled NatterCode runtime is missing at ${binary.absolutePath}. Run scripts/fetch-opencode-runtime.ps1 and rebuild.",
                 )
                 return
             }
@@ -139,7 +139,7 @@ object OpencodeRuntime {
                 process = null
                 _state.value = OpencodeRuntimeState(
                     phase = OpencodeRuntimePhase.ERROR,
-                    error = "Failed to start OpenCode: ${t.message ?: t.javaClass.simpleName}",
+                    error = "Failed to start NatterCode: ${t.message ?: t.javaClass.simpleName}",
                 )
                 return
             }
@@ -153,7 +153,7 @@ object OpencodeRuntime {
             if (generation != myGen || cancelStart) return
             if (!started.isAlive) {
                 val code = runCatching { started.exitValue() }.getOrNull()
-                failure = "OpenCode exited during startup (exit code ${code ?: -1})"
+                failure = "NatterCode exited during startup (exit code ${code ?: -1})"
                 break
             }
             val healthyVersion = runCatching { fetchInfoVersion(port, password) }.getOrNull()
@@ -178,7 +178,7 @@ object OpencodeRuntime {
                 process = null
                 _state.value = OpencodeRuntimeState(
                     phase = OpencodeRuntimePhase.ERROR,
-                    error = (failure ?: "OpenCode did not become ready within ${START_TIMEOUT_MS / 1000}s") +
+                    error = (failure ?: "NatterCode did not become ready within ${START_TIMEOUT_MS / 1000}s") +
                         "\n\n" + readLogTail(logFile(ctx)),
                 )
             }
@@ -227,7 +227,7 @@ object OpencodeRuntime {
                     if (_state.value.phase == OpencodeRuntimePhase.RUNNING) {
                         _state.value = OpencodeRuntimeState(
                             phase = OpencodeRuntimePhase.ERROR,
-                            error = "OpenCode stopped unexpectedly (exit code $code)\n\n${readLogTail(logFile(ctx))}",
+                            error = "NatterCode stopped unexpectedly (exit code $code)\n\n${readLogTail(logFile(ctx))}",
                         )
                         notifyExit = true
                     }
@@ -359,7 +359,7 @@ object OpencodeRuntime {
                         ?.toIntOrNull()
                 }.getOrNull()
                 if (uid != myUid) return@forEach
-                Log.i(TAG, "stopping stale OpenCode process $pid")
+                Log.i(TAG, "stopping stale NatterCode process $pid")
                 runCatching { android.os.Process.killProcess(pid) }
             }
         }

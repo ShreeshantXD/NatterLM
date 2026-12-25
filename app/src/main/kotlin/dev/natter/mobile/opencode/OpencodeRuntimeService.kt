@@ -101,7 +101,7 @@ class OpencodeRuntimeService : Service() {
         when (intent?.action) {
             ACTION_START -> {
                 OpencodeRuntime.init(applicationContext)
-                startForegroundCompat(buildNotification("Starting OpenCode agent…"))
+                startForegroundCompat(buildNotification("Starting NatterCode agent…"))
                 executor.execute {
                     val before = OpencodeRuntime.state.value.phase
                     if (before == OpencodeRuntimePhase.STOPPED || before == OpencodeRuntimePhase.ERROR) {
@@ -111,14 +111,14 @@ class OpencodeRuntimeService : Service() {
                     when (state.phase) {
                         OpencodeRuntimePhase.RUNNING -> {
                             val version = state.version.takeIf { it.isNotBlank() }?.let { " v$it" }.orEmpty()
-                            manager.notify(NOTIFICATION_ID, buildNotification("OpenCode$version running on-device"))
+                            manager.notify(NOTIFICATION_ID, buildNotification("NatterCode$version running on-device"))
                         }
                         OpencodeRuntimePhase.STARTING -> {
-                            manager.notify(NOTIFICATION_ID, buildNotification("Starting OpenCode agent…"))
+                            manager.notify(NOTIFICATION_ID, buildNotification("Starting NatterCode agent…"))
                         }
                         OpencodeRuntimePhase.ERROR -> {
                             val summary = state.error.lineSequence().firstOrNull().orEmpty().take(140)
-                            manager.notify(NOTIFICATION_ID, buildNotification("OpenCode failed: $summary"))
+                            manager.notify(NOTIFICATION_ID, buildNotification("NatterCode failed: $summary"))
                             stopForeground(STOP_FOREGROUND_REMOVE)
                             stopSelf(startId)
                         }

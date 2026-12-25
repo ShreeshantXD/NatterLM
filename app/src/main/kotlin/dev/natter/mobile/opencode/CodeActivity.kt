@@ -300,7 +300,7 @@ private fun CodeScreen(onBack: () -> Unit) {
         val sourceModels = loaded.filter { it.providerID == providerIDForSource(activeProviderId) }
         if (sourceModels.isEmpty()) {
             // Provider discovery runs asynchronously on the runtime (and can fail while offline),
-            // so keep the chosen source and preferred model instead of switching to OpenCode defaults.
+            // so keep the chosen source and preferred model instead of switching to NatterCode defaults.
             if (selectedModelKey.isBlank()) {
                 selectedModelKey = codePrefs.getString("model_${codeSourcePreferenceKey(activeProviderId)}", "").orEmpty()
                     .ifBlank { codePrefs.getString("selected_model", "").orEmpty() }

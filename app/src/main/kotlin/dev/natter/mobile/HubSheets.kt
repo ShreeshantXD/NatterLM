@@ -454,7 +454,7 @@ fun CustomiseSheet(
             Text("Feature toggles", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 4.dp))
             FeatureSwitchRow(
                 title = "Coding Agent mode",
-                subtitle = "Enable OpenCode-style SAF workspace reading & diff-approved edits",
+                subtitle = "Enable NatterCode-style SAF workspace reading & diff-approved edits",
                 checked = settings.agentModeEnabled,
                 enabled = !settings.liteMode,
                 onCheckedChange = { onUpdate(settings.copy(agentModeEnabled = it)) },

@@ -53,7 +53,7 @@ internal object OpencodeConfig {
             settings.put("baseURL", baseUrl)
             val key = runCatching { store.apiKey(profile.id) }.getOrNull().orEmpty()
             if (key.isNotBlank()) settings.put("apiKey", key) else settings.remove("apiKey")
-            // OpenCode 2.3.2 has no `discovery.format` support for custom providers; it only lists
+            // NatterCode 2.3.2 has no `discovery.format` support for custom providers; it only lists
             // models that are declared here, so write the app's cached `/models` list as explicit models.
             provider.remove("discovery")
             val modelIds = OpencodeModelCatalog.cached(context, profile, baseUrl, key)

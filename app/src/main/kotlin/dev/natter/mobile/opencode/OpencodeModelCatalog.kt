@@ -18,7 +18,7 @@ import java.util.concurrent.TimeUnit
 /**
  * Fetches and caches OpenAI-compatible `/models` lists for Natter API providers.
  *
- * The bundled OpenCode 2.3.2 runtime only knows about models that are declared explicitly in
+ * The bundled NatterCode 2.3.2 runtime only knows about models that are declared explicitly in
  * `opencode.json` (it has no `discovery.format` support for custom providers), so the app fetches
  * each provider's list itself, caches it, and [OpencodeConfig] writes those models into the config.
  */

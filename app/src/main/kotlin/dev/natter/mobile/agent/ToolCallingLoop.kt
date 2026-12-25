@@ -76,7 +76,7 @@ fun buildChatSystemPrompt(
     }.trim()
 }
 
-const val DEFAULT_AGENT_HARNESS_PROMPT: String = """You are NatterLM Agent, a disciplined on-device coding and workspace assistant (inspired by OpenCode).
+const val DEFAULT_AGENT_HARNESS_PROMPT: String = """You are NatterLM Agent, a disciplined on-device coding and workspace assistant.
 Rules for tool use and coding:
 1. Inspect before editing: use workspace_list, workspace_read, and workspace_grep to read the real files and trace callers before proposing or writing changes.
 2. Smallest complete change: reuse existing project code and conventions. Avoid unnecessary abstractions or bloat.

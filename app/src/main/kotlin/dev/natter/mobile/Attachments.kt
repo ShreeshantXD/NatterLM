@@ -20,13 +20,20 @@ import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
+import java.util.zip.ZipInputStream
+import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.math.ceil
+import org.w3c.dom.Element
+import org.w3c.dom.Node
 
 private const val ATTACHMENT_DIRECTORY = "attachments"
 private const val MAX_TEXT_BYTES = 200 * 1024
 private const val MAX_TEXT_CHARACTERS = 80_000
 private const val MAX_IMAGE_EDGE = 1800
 private const val MAX_PDF_BYTES = 64 * 1024 * 1024
+private const val MAX_DOCX_XML_BYTES = 8 * 1024 * 1024
+private const val DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
 
 data class CameraCapture(val uri: Uri, val path: String)
 
@@ -131,6 +138,12 @@ fun importTextAttachment(context: Context, uri: Uri, remainingCharacterBudget: I
     if (mimeType == "application/pdf" || extension == "pdf") {
         return importPdfAttachment(context, uri, remainingCharacterBudget)
     }
+    if (mimeType == DOCX_MIME || extension == "docx") {
+        return importDocxAttachment(context, uri, remainingCharacterBudget)
+    }
+    if (mimeType == "application/msword" || extension == "doc") {
+        throw IOException("Old .doc files aren't supported. Save the document as .docx or PDF and attach it again.")
+    }
     val knownTextExtension = extension in setOf(
         "txt", "md", "markdown", "csv", "json", "xml", "yaml", "yml", "log", "kt", "kts", "java", "py",
         "js", "ts", "html", "css", "c", "h", "cpp", "hpp", "rs", "go", "sh", "sql", "toml", "properties",
@@ -171,6 +184,76 @@ fun importTextAttachment(context: Context, uri: Uri, remainingCharacterBudget: I
     }
     if (finalText.isBlank()) throw IOException("This file does not contain readable text.")
     return ChatAttachment(name = name, mimeType = mimeType.ifBlank { "text/plain" }, textContent = finalText)
+}
+
+/** Extracts visible paragraph text from a .docx (OOXML) document. */
+fun extractDocxText(stream: InputStream): String {
+    var documentXml: ByteArray? = null
+    ZipInputStream(stream).use { zip ->
+        while (true) {
+            val entry = zip.nextEntry ?: break
+            if (entry.name != "word/document.xml") continue
+            val output = ByteArrayOutputStream()
+            val buffer = ByteArray(8192)
+            var total = 0
+            while (true) {
+                val count = zip.read(buffer)
+                if (count < 0) break
+                total += count
+                if (total > MAX_DOCX_XML_BYTES) throw IOException("This DOCX is too large to read.")
+                output.write(buffer, 0, count)
+            }
+            documentXml = output.toByteArray()
+            break
+        }
+    }
+    val xml = documentXml ?: throw IOException("This file is not a valid .docx document.")
+    val factory = DocumentBuilderFactory.newInstance().apply {
+        isNamespaceAware = false
+        isExpandEntityReferences = false
+        runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
+        runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
+        runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
+    }
+    val document = factory.newDocumentBuilder().parse(xml.inputStream())
+    val output = StringBuilder()
+    fun visit(node: Node) {
+        if (node is Element) {
+            when (node.tagName) {
+                "w:t" -> output.append(node.textContent)
+                "w:tab" -> output.append('\t')
+                "w:br", "w:cr" -> output.append('\n')
+            }
+        }
+        var child = node.firstChild
+        while (child != null) {
+            visit(child)
+            child = child.nextSibling
+        }
+        if (node is Element && (node.tagName == "w:p" || node.tagName == "w:tr")) output.append('\n')
+    }
+    document.documentElement?.let(::visit)
+    return output.toString().replace("\u0000", "").replace(Regex("[ \\t]+\\n"), "\n").trim()
+}
+
+fun importDocxAttachment(context: Context, uri: Uri, remainingCharacterBudget: Int = MAX_TEXT_CHARACTERS): ChatAttachment {
+    if (remainingCharacterBudget <= 0) throw IOException("This message already uses its text-file size limit.")
+    val name = queryDisplayName(context, uri)
+    val rawText = try {
+        val stream = context.contentResolver.openInputStream(uri) ?: throw IOException("Could not open this DOCX.")
+        stream.use { extractDocxText(it) }
+    } catch (failure: IOException) {
+        throw failure
+    } catch (failure: Exception) {
+        throw IOException("Could not read this DOCX: ${failure.message ?: "invalid file"}", failure)
+    }
+    if (rawText.isBlank()) throw IOException("This document does not contain readable text.")
+    val limit = minOf(MAX_TEXT_CHARACTERS, remainingCharacterBudget)
+    val note = "\n… (DOCX shortened to fit the attachment limit)"
+    val finalText = if (rawText.length > limit) {
+        if (limit > note.length) rawText.take(limit - note.length) + note else rawText.take(limit)
+    } else rawText
+    return ChatAttachment(name = name, mimeType = DOCX_MIME, textContent = finalText)
 }
 
 private val pdfBoxReady = java.util.concurrent.atomic.AtomicBoolean(false)
