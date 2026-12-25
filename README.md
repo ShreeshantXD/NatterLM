@@ -4,6 +4,7 @@
 
 [![Android](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](https://www.android.com/)
 [![Release](https://img.shields.io/badge/release-0.1.0--alpha.1-orange)](https://github.com/ShreeshantXD/NatterLM/releases/tag/v0.1.0-alpha.1)
+[![CI](https://github.com/ShreeshantXD/NatterLM/actions/workflows/ci.yml/badge.svg)](https://github.com/ShreeshantXD/NatterLM/actions/workflows/ci.yml)
 [![License: Apache 2.0](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
 > **Early preview:** NatterLM is under active development. The current APK is a debug-signed alpha build; expect rough edges and install it only if you are comfortable testing preview software.
@@ -19,10 +20,14 @@ Android may ask you to allow installation from the app used to open the APK. The
 - **Chat with Ollama over your local network.** Discover Ollama on the current Wi-Fi or enter the laptop's private address, browse installed models, refresh the list, and receive streamed replies.
 - **Keep conversations on your phone.** Chats remain available while the laptop is offline. Incognito chats are not saved and do not use saved memories.
 - **Use compatible API services when you choose.** Add an OpenAI-compatible endpoint and optional key. NatterLM does not switch to a hosted service automatically.
-- **Attach content.** Capture a photo, select photos, or attach readable text, code, and data files. Image understanding depends on the selected model and provider.
+- **Attach content.** Capture a photo, select photos, or attach PDF, Word (`.docx`), text, code, and data files. Image understanding depends on the selected model and provider.
 - **Read rich replies.** Markdown, code blocks, and wide tables are rendered for mobile screens.
 - **Personalize the chat.** Choose Default, Light, or Dark appearance, adjust text size and spacing, and manage local memories and model thinking controls.
+- **Search the web if you turn it on.** It is off by default, and search queries leave your phone.
+- **Try NatterCode (beta).** A coding agent that runs on the phone and works in a folder you choose. Your code and prompts go to the model provider you select.
 - **Continue generation in the background.** Android shows progress and completion notifications for responses that continue outside the app.
+
+PDF and Word attachments, web search and NatterCode are newer than the v0.1.0-alpha.1 download, so [build from source](#build-from-source) to try them. See the [changelog](CHANGELOG.md).
 
 Some options depend on the model or provider. For example, vision, reasoning controls, and context information are not supported uniformly. See [current limitations](#limitations).
 
@@ -57,7 +62,7 @@ The Ollama workflow needs no internet once the app and model are available local
 
 - Android Studio with Android SDK 36
 - JDK 17
-- Android device or emulator running Android 8.0 (API 26) or newer
+- 64-bit ARM Android device running Android 8.0 (API 26) or newer
 
 Open the repository in Android Studio and let Gradle sync, or build a debug APK from the repository root:
 
@@ -75,8 +80,8 @@ The APK is written to `app/build/outputs/apk/debug/`. Debug builds are for devel
 
 ## Contributing
 
-Issues and pull requests are welcome. For a useful bug report, include steps to reproduce, the device and Android version, the selected model/provider, and sanitized logs. Never include API keys or private conversation contents. For larger changes, open an issue first so the approach can be discussed.
+Issues and pull requests are welcome. Start with the [contributing guide](CONTRIBUTING.md), which also covers the extra step for building NatterCode. Report security problems privately, as described in the [security policy](SECURITY.md).
 
 ## License
 
-NatterLM's first-party source code is licensed under the [Apache License 2.0](LICENSE). Third-party dependencies and model weights are governed by their own licenses.
+NatterLM's first-party source code is licensed under the [Apache License 2.0](LICENSE). Third-party code and fonts keep their own licenses, listed in [third-party notices](THIRD_PARTY_NOTICES.md). Model weights are governed by their own licenses.

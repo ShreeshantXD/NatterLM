@@ -32,7 +32,7 @@ Status of NatterLM release readiness. Items marked **decision** need owner input
 - [ ] `hi77x/opencode-android` is MIT — include notice for its launcher/build pieces used to source `librg.so`, `libgit*.so`, `libbun.so`, `git-runtime.zip`.
 - [ ] Bundled git runtime is GPLv2 — provide license text and a written source offer / source link (git-scm.com and the exact Termux/hi77x build source) valid for three years, or replace git with a permissively licensed option. **Decision: legal review before publishing.**
 - [ ] ripgrep (MIT/Unlicense) and Bun (MIT) notices.
-- [ ] Add in-app "Open source licenses" screen and `docs/THIRD_PARTY_NOTICES.md`; ensure Play Data safety matches actual behavior.
+- [ ] Add in-app "Open source licenses" screen based on `THIRD_PARTY_NOTICES.md`; ensure Play Data safety matches actual behavior.
 
 ## Testing before upload
 

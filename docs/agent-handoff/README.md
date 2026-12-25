@@ -5,7 +5,7 @@ Read these notes before making changes when joining or resuming work on NatterLM
 ## Files
 
 - [Product spec](PRODUCT_SPEC.md): product goal, user decisions, current behavior, and design constraints.
-- [Architecture](ARCHITECTURE.md): Android app structure and important data/request flows.
+- [Architecture](../ARCHITECTURE.md): Android app structure and important data/request flows.
 - [Work status](WORK_STATUS.md): current checkpoint, known gaps, and recommended next steps.
 
 These notes are a durable summary, not a substitute for checking the source and current Git state. Verify the current branch, working tree, and recent commits before editing. Update `WORK_STATUS.md` when a meaningful checkpoint changes; keep product decisions in `PRODUCT_SPEC.md`.

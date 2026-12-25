@@ -1,0 +1,45 @@
+name: Bug report
+description: Something in NatterLM does not work as expected
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: Remove API keys, private addresses and personal conversations before posting.
+  - type: textarea
+    id: what
+    attributes:
+      label: What happened?
+      description: Include what you expected instead.
+    validations:
+      required: true
+  - type: textarea
+    id: steps
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open...
+        2. Tap...
+    validations:
+      required: true
+  - type: input
+    id: device
+    attributes:
+      label: Phone and Android version
+      placeholder: Pixel 8, Android 16
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: NatterLM version or commit
+    validations:
+      required: true
+  - type: input
+    id: model
+    attributes:
+      label: Model and provider
+      placeholder: qwen3.5:4b on Ollama
+  - type: textarea
+    id: logs
+    attributes:
+      label: Logs or screenshots
