@@ -28,6 +28,15 @@ Search research: DuckDuckGo's live HTML response was inspected; current selector
 
 The APK was installed on the connected device at the last code checkpoint. Do not assume the device remains connected.
 
+## Whole-codebase bug pass (2026-12-25)
+
+Unit tests and `assembleDebug` pass; nothing here has been run on a phone yet. Check these on-device first:
+- Documents sync (`NatterProjects`): the newer file wins in both directions. A `<slug>.synced` list beside each project records what existed on both sides, and only listed, unmodified files are removed locally when they disappear from Documents. Agent deletions are still not propagated to Documents.
+- NatterCode: event stream reconnects after a drop, and the busy state comes from `/api/session/active` when a session is opened or the stream reconnects.
+- Chat: replies finished in the background are saved by `ReplyViewModel`; `MainActivity` now handles rotation and theme changes itself (`configChanges`).
+- `HubSheets.kt` (projects, library, customise, plugins, scheduled tasks) is not opened from any screen, so the GitHub, device, scheduled-task, and SAF-agent fixes have no UI path to test for new users.
+- `lintDebug` still fails on the machine-local `local.properties` path escaping, which is not app code.
+
 ## Known pending work
 
 1. **On-device search + Kotlin agent (active task):** continue through end-to-end integration. Search is opt-in, off by default, and its query leaves the phone. Incognito must never persist or reuse query/source/page cache. Add SSRF-safe page retrieval only after validating resolved addresses and redirect hops. Agent mode stays disabled unless explicitly enabled; no shell/command tool. Persist sources and agent sessions compatibly and test older chat records.
