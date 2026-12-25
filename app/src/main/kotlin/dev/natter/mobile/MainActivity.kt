@@ -160,6 +160,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -1652,7 +1653,23 @@ private fun NatterScreen(
                         }
                     }
                     if (messages.isEmpty()) {
-                        Spacer(Modifier.weight(1f).fillMaxWidth())
+                        Column(
+                            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 28.dp),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center,
+                        ) {
+                            Image(
+                                painter = painterResource(R.drawable.natterlm_logo),
+                                contentDescription = "NatterLM",
+                                modifier = Modifier.size(96.dp).clip(RoundedCornerShape(24.dp)),
+                            )
+                            Spacer(Modifier.height(14.dp))
+                            Text(
+                                "How can I help you today?",
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     } else {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
                             LazyColumn(
