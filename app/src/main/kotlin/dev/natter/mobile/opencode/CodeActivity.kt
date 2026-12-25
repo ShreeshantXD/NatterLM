@@ -54,7 +54,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
@@ -995,17 +994,6 @@ private fun CodeScreen(onBack: () -> Unit) {
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(colors.background)
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0f to Color.Black.copy(alpha = 0.38f),
-                            0.42f to Color.Black.copy(alpha = 0.16f),
-                            1f to Color.Transparent,
-                        ),
-                        endY = with(androidx.compose.ui.platform.LocalDensity.current) { 240.dp.toPx() },
-                    ),
-                )
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .imePadding(),
         ) {

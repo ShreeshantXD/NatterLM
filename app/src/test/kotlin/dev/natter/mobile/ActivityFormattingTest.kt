@@ -33,4 +33,11 @@ class ActivityFormattingTest {
         assertEquals("Used 3 tools", formatCompletedActivityHeader(0, 3))
         assertEquals("Finished", formatCompletedActivityHeader(0, 0))
     }
+
+    @Test
+    fun savedChatKeepsTheModelThatAnswered() {
+        val answered = listOf(ChatMessage("user", "hi"), ChatMessage("assistant", "hello", model = "gemini"))
+        assertEquals("gemini", savedChatModel(answered, "qwen"))
+        assertEquals("qwen", savedChatModel(answered.take(1), "qwen"))
+    }
 }

@@ -864,7 +864,7 @@ private fun NatterScreen(
         val snapshot = LocalConversation(
             id = id,
             title = conversationTitle.ifBlank { "New chat" },
-            model = selectedModel,
+            model = savedChatModel(messages, selectedModel),
             updatedAt = conversationUpdatedAt,
             messages = messages.toList(),
             promptTokens = contextUsage?.promptTokens,
@@ -1232,6 +1232,7 @@ private fun NatterScreen(
             } else withModel
         }
         messages.addAll(restoredMessages)
+        listState.requestScrollToItem(messages.size)
         followLatest = true
         showSettings = false
         error = null
@@ -1303,7 +1304,7 @@ private fun NatterScreen(
             val conversation = LocalConversation(
                 id = id,
                 title = conversationTitle.ifBlank { "New chat" },
-                model = selectedModel,
+                model = savedChatModel(messages, selectedModel),
                 updatedAt = conversationUpdatedAt,
                 messages = messages.toList(),
                 promptTokens = contextUsage?.promptTokens,
@@ -1669,7 +1670,15 @@ private fun NatterScreen(
                     connectionLabel = activeProviderName,
                     onClose = { scope.launch { drawerState.close() } },
                     onNewChat = { startNewChat(); showSettings = false; scope.launch { drawerState.close() } },
-                    onOpenChat = { chat -> openChat(chat); showSettings = false; scope.launch { drawerState.close() } },
+                    onOpenChat = { chat ->
+                        openChat(chat)
+                        showSettings = false
+                        scope.launch {
+                            // Laying out a long chat takes a few frames of time, so do it before the drawer starts moving.
+                            repeat(2) { androidx.compose.runtime.withFrameNanos {} }
+                            drawerState.close()
+                        }
+                    },
                     onRenameChat = ::renameChat,
                     onDeleteChat = ::deleteChat,
                     onAppearance = { scope.launch { drawerState.close() }; showAppearance = true },
@@ -1698,17 +1707,6 @@ private fun NatterScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .background(MaterialTheme.colorScheme.background)
-                .background(
-                    Brush.verticalGradient(
-                        colorStops = arrayOf(
-                            0f to Color.Black.copy(alpha = 0.38f),
-                            0.42f to Color.Black.copy(alpha = 0.16f),
-                            1f to Color.Transparent,
-                        ),
-                        endY = with(LocalDensity.current) { 240.dp.toPx() },
-                    ),
-                )
                 // Keep the floating controls below system icons and keep the composer
                 // above the keyboard without reserving a toolbar row.
                 .windowInsetsPadding(WindowInsets.safeDrawing)
@@ -2141,6 +2139,39 @@ private fun NatterScreen(
     }
 }
 
+/** The one pop-up panel used for every menu in the app. */
+@Composable
+internal fun NatterMenu(
+    expanded: Boolean,
+    onDismissRequest: () -> Unit,
+    title: String? = null,
+    offset: androidx.compose.ui.unit.DpOffset = androidx.compose.ui.unit.DpOffset.Zero,
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    DropdownMenu(
+        expanded = expanded,
+        onDismissRequest = onDismissRequest,
+        offset = offset,
+        modifier = Modifier.widthIn(min = 236.dp, max = 288.dp),
+        shape = natterShape(22.dp),
+        containerColor = MaterialTheme.colorScheme.surface,
+        tonalElevation = 2.dp,
+        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+    ) {
+        if (title != null) {
+            Text(
+                title,
+                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 7.dp),
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                style = MaterialTheme.typography.titleSmall,
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis,
+            )
+        }
+        content()
+    }
+}
+
 @Composable
 internal fun NatterMenuItem(
     label: String,
@@ -2304,25 +2335,7 @@ private fun FloatingChatControls(
                         Icon(Icons.Default.MoreVert, contentDescription = "Chat options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
                     }
                 }
-                DropdownMenu(
-                    expanded = actionsExpanded,
-                    onDismissRequest = { onActionsExpandedChange(false) },
-                    modifier = Modifier
-                        .widthIn(min = 256.dp, max = 288.dp)
-                        .clip(natterShape(22.dp))
-                        .border(BorderStroke(1.dp, MaterialTheme.colorScheme.outline), natterShape(22.dp)),
-                    shape = natterShape(24.dp),
-                    containerColor = MaterialTheme.colorScheme.surface,
-                    tonalElevation = 2.dp,
-                ) {
-                    Text(
-                        chatTitle.ifBlank { "Chat options" },
-                        modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 7.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.titleSmall,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
+                NatterMenu(actionsExpanded, { onActionsExpandedChange(false) }, title = chatTitle.ifBlank { "Chat options" }) {
                     NatterMenuItem("New chat", Icons.Default.Add) { onActionsExpandedChange(false); onNewChat() }
                     NatterMenuItem(if (incognito) "Exit incognito chat" else "Incognito chat", Icons.Default.VisibilityOff) {
                         onActionsExpandedChange(false)
@@ -2905,6 +2918,10 @@ private sealed interface MarkdownPart {
     data object Divider : MarkdownPart
 }
 
+/** Opening a chat must not relabel it with whichever model happens to be selected now. */
+internal fun savedChatModel(messages: List<ChatMessage>, selectedModel: String): String =
+    messages.lastOrNull { it.role == "assistant" && !it.model.isNullOrBlank() }?.model ?: selectedModel
+
 private val dividerPattern = Regex("^(---+|___+|\\*\\*\\*+)$")
 private val headingPattern = Regex("^(#{1,6})\\s+(.*)$")
 private val bulletPattern = Regex("^\\s*[-*+]\\s+(.*)$")
@@ -2966,10 +2983,9 @@ internal fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
     val Mint = MaterialTheme.colorScheme.primary
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
         remember(content) { parseMarkdownParts(content) }.forEach { part ->
-            // Own layer per block: while a reply grows, finished blocks are not drawn again.
-            Box(Modifier.graphicsLayer()) { when (part) {
+            when (part) {
                 is MarkdownPart.Code -> {
-                    Surface(color = SoftPanel, shape = natterShape(12.dp), modifier = Modifier.fillMaxWidth()) {
+                    Surface(color = SoftPanel, shape = natterShape(12.dp), modifier = Modifier.fillMaxWidth().graphicsLayer()) {
                         Column(Modifier.padding(10.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text(part.language.ifBlank { "Code" }, color = Muted, style = MaterialTheme.typography.labelSmall)
@@ -2993,7 +3009,7 @@ internal fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
                 is MarkdownPart.TextLine -> MarkdownTextLine(part.value)
                 is MarkdownPart.Table -> MarkdownTable(part.header, part.rows)
                 MarkdownPart.Divider -> HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), modifier = Modifier.padding(vertical = 6.dp))
-            } }
+            }
         }
     }
 }
@@ -3022,6 +3038,8 @@ private fun MarkdownTextLine(line: String) {
     val content: @Composable () -> Unit = {
         Text(
             text = rememberInlineMarkdown(text, MaterialTheme.colorScheme.surfaceVariant),
+            // Own layer per block: while a reply grows, finished blocks are not drawn again.
+            modifier = Modifier.graphicsLayer(),
             style = MaterialTheme.typography.bodyLarge.copy(
                 fontWeight = weight,
                 fontSize = size,
@@ -3082,7 +3100,7 @@ private fun MarkdownTable(header: List<String>, rows: List<List<String>>) {
         (longest * 7 + 32).coerceIn(72, 240).dp
     }
     Surface(
-        modifier = Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+        modifier = Modifier.fillMaxWidth().graphicsLayer().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
         shape = natterShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, outline),
@@ -3392,11 +3410,9 @@ private fun ChatDrawer(
                 items(visibleConversations, key = { it.id }) { chat ->
                     var actionsExpanded by remember(chat.id) { mutableStateOf(false) }
                     val selected = chat.id == selectedId
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().animateContentSize(tween(natterMotionDuration(180))),
-                        shape = natterShape(13.dp),
-                        color = if (selected) selectedContainer else Color.Transparent,
-                        border = BorderStroke(1.dp, if (selected) selectedBorder else Color.Transparent),
+                    Box(
+                        if (selected) Modifier.fillMaxWidth().background(selectedContainer, natterShape(13.dp)).border(1.dp, selectedBorder, natterShape(13.dp))
+                        else Modifier.fillMaxWidth(),
                     ) {
                         Row(Modifier.padding(start = 9.dp, end = 3.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
                             Column(
@@ -3409,9 +3425,10 @@ private fun ChatDrawer(
                                 IconButton(onClick = { actionsExpanded = true }, modifier = Modifier.size(36.dp)) {
                                     Icon(Icons.Default.MoreVert, contentDescription = "Actions for ${chat.title}", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                                 }
-                                DropdownMenu(expanded = actionsExpanded, onDismissRequest = { actionsExpanded = false }) {
-                                    DropdownMenuItem(text = { Text("Rename") }, onClick = { actionsExpanded = false; renameTarget = chat; draftTitle = chat.title })
-                                    DropdownMenuItem(text = { Text("Delete") }, onClick = { actionsExpanded = false; deleteTarget = chat })
+                                NatterMenu(actionsExpanded, { actionsExpanded = false }, title = chat.title) {
+                                    NatterMenuItem("Rename chat", Icons.Default.Edit) { actionsExpanded = false; renameTarget = chat; draftTitle = chat.title }
+                                    NatterMenuDivider()
+                                    NatterMenuItem("Delete chat", Icons.Default.Delete, destructive = true) { actionsExpanded = false; deleteTarget = chat }
                                 }
                             }
                         }
@@ -3483,7 +3500,7 @@ private fun ChatDrawer(
             onDismissRequest = { deleteTarget = null },
             title = { Text("Delete chat?") },
             text = { Text("\"${chat.title}\" will be permanently deleted from this phone.") },
-            confirmButton = { TextButton(onClick = { onDeleteChat(chat.id); deleteTarget = null }) { Text("Delete") } },
+            confirmButton = { TextButton(onClick = { onDeleteChat(chat.id); deleteTarget = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
             dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } },
         )
     }
@@ -4333,17 +4350,10 @@ private fun Composer(
                                 tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             )
                         }
-                        DropdownMenu(
-                            expanded = attachmentsExpanded,
-                            onDismissRequest = { attachmentsExpanded = false },
+                        NatterMenu(
+                            attachmentsExpanded,
+                            { attachmentsExpanded = false },
                             offset = androidx.compose.ui.unit.DpOffset(0.dp, (-52).dp),
-                            modifier = Modifier
-                                .widthIn(min = 236.dp, max = 272.dp)
-                                .clip(natterShape(22.dp))
-                                .border(BorderStroke(1.dp, Outline), natterShape(22.dp)),
-                            shape = natterShape(22.dp),
-                            containerColor = MaterialTheme.colorScheme.surface,
-                            tonalElevation = 2.dp,
                         ) {
                             Column(Modifier.fillMaxWidth().padding(6.dp)) {
                                 AttachmentMenuItem("Camera", Icons.Default.PhotoCamera, attachmentSlotsAvailable > 0) {
@@ -4544,7 +4554,7 @@ private fun ModelPickerSheet(
                                 Icon(Icons.Default.ExpandMore, contentDescription = "Choose thinking effort", tint = MaterialTheme.colorScheme.onSurfaceVariant)
                             }
                         }
-                        DropdownMenu(expanded = thinkingMenuExpanded, onDismissRequest = { thinkingMenuExpanded = false }) {
+                        NatterMenu(thinkingMenuExpanded, { thinkingMenuExpanded = false }) {
                             DropdownMenuItem(
                                 text = { Text(thinkingControls.defaultLabel) },
                                 onClick = { onThinkingEffortChange(null); thinkingMenuExpanded = false },
@@ -4973,13 +4983,7 @@ private fun ModelSettingsSheet(
                         Icon(Icons.Default.ExpandMore, contentDescription = if (contextTrackingSupported) "Choose context length" else null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
                     }
                 }
-                DropdownMenu(
-                    expanded = contextWindowExpanded,
-                    onDismissRequest = { contextWindowExpanded = false },
-                    modifier = Modifier.widthIn(min = 220.dp, max = 280.dp),
-                    shape = natterShape(18.dp),
-                    containerColor = MaterialTheme.colorScheme.surface,
-                ) {
+                NatterMenu(contextWindowExpanded, { contextWindowExpanded = false }) {
                     listOf(0, 2_048, 4_096, 8_192, 16_384, 32_768, 65_536).forEach { option ->
                         val label = if (option == 0) "Automatic" else "${option.toString().replace(Regex("(\\d)(?=(\\d{3})+$)"), "$1,")} tokens"
                         DropdownMenuItem(

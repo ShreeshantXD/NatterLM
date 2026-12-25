@@ -48,6 +48,7 @@ Measured on the Realme P3 (Android 16, 120 Hz) with `dumpsys gfxinfo`, same scri
 | Chat scroll, 95th percentile frame | 18 ms | 12 ms |
 | Drawer, 95th percentile frame | 22 ms | 13 ms |
 
+- Install with `scripts/install-phone.ps1`. After a plain `adb install` the app runs uncompiled (`status=verify`) until it has been opened once and then compiled, so timings taken straight after an install are about twice as slow.
 - Use `assembleRelease` for daily use and for any performance check. The debug build is not optimised by Android and always feels slow. Release is R8-shrunk and signed with the debug key, so it updates a debug install in place and keeps its data.
 - The phone holds the app at 60 Hz unless each window asks for more. Use `NatterBottomSheet` instead of `ModalBottomSheet`; alert dialogs still run at 60 Hz.
 - Do not read `retainedReply` text or `messages` directly in the `NatterScreen` body: it rebuilds the whole screen for every streamed word. Use the derived values or `snapshotFlow`.
@@ -57,6 +58,9 @@ Measured on the Realme P3 (Android 16, 120 Hz) with `dumpsys gfxinfo`, same scri
 ## UI cleanup (2026-12-25)
 
 - Shared pieces: `NatterBottomSheet` draws every sheet's outline and handle, `natterSwitchColors()` covers every switch, and `natterColorScheme` sets the dialog colours.
+- `NatterMenu` is the one pop-up panel for every menu; do not call `DropdownMenu` directly.
+- Opening a chat starts at its last message and lays it out before the drawer moves.
+- A saved chat keeps the model that last answered (`savedChatModel`), not the one currently selected.
 - Incognito is a pill between the top buttons; the full explanation is on the empty incognito chat.
 - "Worked for 8s" is not stored with the message, so a reopened chat shows "Finished" (or the tool count) instead.
 

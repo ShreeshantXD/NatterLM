@@ -62,7 +62,6 @@ import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -108,6 +107,7 @@ import dev.natter.mobile.ApiProviderProfile
 import dev.natter.mobile.ChatActivityStep
 import dev.natter.mobile.MarkdownMessage
 import dev.natter.mobile.MessageStatus
+import dev.natter.mobile.NatterMenu
 import dev.natter.mobile.NatterMenuDivider
 import dev.natter.mobile.NatterMenuItem
 import dev.natter.mobile.ThinkingControls
@@ -602,25 +602,7 @@ internal fun CodeTopControls(
                     Icon(Icons.Default.MoreVert, contentDescription = "Agent options", tint = colors.onSurfaceVariant, modifier = Modifier.size(21.dp))
                 }
             }
-            DropdownMenu(
-                expanded = menuExpanded,
-                onDismissRequest = { onMenuExpandedChange(false) },
-                modifier = Modifier
-                    .widthIn(min = 256.dp, max = 288.dp)
-                    .clip(natterShape(22.dp))
-                    .border(BorderStroke(1.dp, colors.outline), natterShape(22.dp)),
-                shape = natterShape(24.dp),
-                containerColor = colors.surface,
-                tonalElevation = 2.dp,
-            ) {
-                Text(
-                    sessionTitle.ifBlank { "NatterCode" },
-                    modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 7.dp),
-                    color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.titleSmall,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
-                )
+            NatterMenu(menuExpanded, { onMenuExpandedChange(false) }, title = sessionTitle.ifBlank { "NatterCode" }) {
                 NatterMenuItem("New session", Icons.Default.Add, enabled = canCreateSession) {
                     onMenuExpandedChange(false)
                     onNewSession()
@@ -1555,7 +1537,7 @@ internal fun CodeModelPickerSheet(
                                 )
                             }
                         }
-                        DropdownMenu(expanded = thinkingMenuExpanded, onDismissRequest = { thinkingMenuExpanded = false }) {
+                        NatterMenu(thinkingMenuExpanded, { thinkingMenuExpanded = false }) {
                             DropdownMenuItem(
                                 text = { Text(thinkingControls.defaultLabel) },
                                 onClick = { onThinkingEffortChange(null); thinkingMenuExpanded = false },
