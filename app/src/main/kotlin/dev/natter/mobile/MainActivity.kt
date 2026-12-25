@@ -152,7 +152,6 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
-import androidx.compose.ui.graphics.TransformOrigin
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.lerp
@@ -205,6 +204,8 @@ import dev.natter.mobile.tasks.ScheduledTaskRunner
 import dev.natter.mobile.tasks.ScheduledTaskScheduler
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.boundsInWindow
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
@@ -1557,6 +1558,25 @@ private fun NatterScreen(
     LaunchedEffect(Unit) {
         launchEntry.animateTo(1f, tween(durationMillis = 560, easing = FastOutSlowInEasing))
     }
+    // Launch hero: the logo starts larger at screen centre and flies/scales into its empty-chat slot.
+    var launchLogoRootCenter by remember { mutableStateOf<Offset?>(null) }
+    var launchLogoSlotCenter by remember { mutableStateOf<Offset?>(null) }
+    val launchLogoProgress = remember { Animatable(0f) }
+    var launchLogoLanded by remember { mutableStateOf(false) }
+    LaunchedEffect(launchLogoRootCenter, launchLogoSlotCenter, messages.isEmpty()) {
+        if (launchLogoLanded) return@LaunchedEffect
+        if (!messages.isEmpty()) {
+            launchLogoProgress.snapTo(1f)
+            launchLogoLanded = true
+            return@LaunchedEffect
+        }
+        val root = launchLogoRootCenter ?: return@LaunchedEffect
+        val slot = launchLogoSlotCenter ?: return@LaunchedEffect
+        if (root == Offset.Zero && slot == Offset.Zero) return@LaunchedEffect
+        delay(60)
+        launchLogoProgress.animateTo(1f, tween(durationMillis = 760, easing = FastOutSlowInEasing))
+        launchLogoLanded = true
+    }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -1597,13 +1617,7 @@ private fun NatterScreen(
     Surface(
         modifier = Modifier
             .fillMaxSize()
-            .graphicsLayer {
-                alpha = launchEntry.value
-                val scale = 0.97f + 0.03f * launchEntry.value
-                scaleX = scale
-                scaleY = scale
-                transformOrigin = TransformOrigin.Center
-            },
+            .graphicsLayer { alpha = launchEntry.value },
         color = Ink,
     ) {
         Box(
@@ -1623,7 +1637,8 @@ private fun NatterScreen(
                 // Keep the floating controls below system icons and keep the composer
                 // above the keyboard without reserving a toolbar row.
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .imePadding(),
+                .imePadding()
+                .onGloballyPositioned { launchLogoRootCenter = it.boundsInWindow().center },
         ) {
             Column(Modifier.fillMaxSize()) {
             AnimatedVisibility(
@@ -1675,16 +1690,28 @@ private fun NatterScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            Image(
-                                imageVector = NatterLogo,
-                                contentDescription = "NatterLM",
-                                modifier = Modifier.size(96.dp).clip(RoundedCornerShape(24.dp)),
-                            )
+                            Box(
+                                modifier = Modifier
+                                    .size(96.dp)
+                                    .clip(RoundedCornerShape(24.dp))
+                                    .onGloballyPositioned { launchLogoSlotCenter = it.boundsInWindow().center },
+                                contentAlignment = Alignment.Center,
+                            ) {
+                                if (launchLogoLanded) {
+                                    Image(
+                                        imageVector = NatterLogo,
+                                        contentDescription = "NatterLM",
+                                        modifier = Modifier.fillMaxSize(),
+                                    )
+                                }
+                            }
                             Spacer(Modifier.height(14.dp))
+                            val hintAlpha = ((launchLogoProgress.value - 0.55f) / 0.45f).coerceIn(0f, 1f)
                             Text(
                                 "How can I help you today?",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.graphicsLayer { alpha = hintAlpha },
                             )
                         }
                     } else {
@@ -1858,6 +1885,28 @@ private fun NatterScreen(
                 onShowConnection = { chatActionMenu = false; showSettings = true },
                 onDeleteChat = { conversationId?.let(::deleteChat) },
             )
+            if (messages.isEmpty() && !launchLogoLanded) {
+                val root = launchLogoRootCenter
+                val slot = launchLogoSlotCenter
+                if (root != null && slot != null) {
+                    val progress = launchLogoProgress.value
+                    val scale = 1.75f - 0.75f * progress
+                    Image(
+                        imageVector = NatterLogo,
+                        contentDescription = null,
+                        modifier = Modifier
+                            .align(Alignment.Center)
+                            .size(96.dp)
+                            .graphicsLayer {
+                                scaleX = scale
+                                scaleY = scale
+                                translationX = (slot.x - root.x) * progress
+                                translationY = (slot.y - root.y) * progress
+                            }
+                            .clip(RoundedCornerShape(24.dp)),
+                    )
+                }
+            }
         }
         if (contextDetailsVisible) {
             ModelSettingsSheet(
