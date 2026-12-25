@@ -42,11 +42,14 @@ class WorkspaceSessionState(
     fun undoCount(): Int = synchronized(undoStack) { undoStack.size }
 
     fun undoLast(): String {
-        val entry = synchronized(undoStack) {
-            if (undoStack.isEmpty()) throw IOException("Nothing to undo in this workspace session.")
-            undoStack.removeAt(undoStack.lastIndex)
+        val entry = synchronized(undoStack) { undoStack.lastOrNull() }
+            ?: throw IOException("Nothing to undo in this workspace session.")
+        val current = workspace.readRawIfExists(workspaceUri, entry.relativePath)
+        if (current != null && current.second != entry.resultingSha256) {
+            throw IOException("'${entry.relativePath}' changed after the agent edited it, so undo would discard newer work.")
         }
         val msg = workspace.restoreUndo(workspaceUri, entry)
+        synchronized(undoStack) { undoStack.remove(entry) }
         if (entry.existedBefore && entry.previousContent != null) {
             readHashes[entry.relativePath] = SafWorkspace.sha256(entry.previousContent)
         } else {

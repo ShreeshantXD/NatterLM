@@ -14,7 +14,6 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
-import java.nio.charset.StandardCharsets
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
@@ -50,7 +49,7 @@ class GitHubApiClient(
         val clean = query.trim()
         val token = tokenProvider().trim()
         val items = if (clean.isNotBlank()) {
-            val encoded = URLEncoder.encode(clean, StandardCharsets.UTF_8)
+            val encoded = URLEncoder.encode(clean, "UTF-8")
             val root = getJson("$baseUrl/search/repositories?q=$encoded&per_page=12")
             root.optJSONArray("items") ?: JSONArray()
         } else {
@@ -78,8 +77,8 @@ class GitHubApiClient(
         val cleanRepo = validateRepoSlug(repo)
         val cleanPath = path.trim().trimStart('/')
         val encodedPath = cleanPath.split('/').filter { it.isNotEmpty() }
-            .joinToString("/") { URLEncoder.encode(it, StandardCharsets.UTF_8).replace("+", "%20") }
-        val refQuery = ref.trim().takeIf { it.isNotEmpty() }?.let { "?ref=${URLEncoder.encode(it, StandardCharsets.UTF_8)}" }.orEmpty()
+            .joinToString("/") { URLEncoder.encode(it, "UTF-8").replace("+", "%20") }
+        val refQuery = ref.trim().takeIf { it.isNotEmpty() }?.let { "?ref=${URLEncoder.encode(it, "UTF-8")}" }.orEmpty()
         val url = if (encodedPath.isEmpty()) "$baseUrl/repos/$cleanRepo/contents$refQuery"
         else "$baseUrl/repos/$cleanRepo/contents/$encodedPath$refQuery"
 

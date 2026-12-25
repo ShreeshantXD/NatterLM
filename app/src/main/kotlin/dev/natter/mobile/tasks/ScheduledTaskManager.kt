@@ -34,6 +34,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
 
 object ScheduledTaskScheduler {
@@ -52,11 +53,14 @@ object ScheduledTaskScheduler {
         val minIntervalMinutes = tasks.filter { it.enabled }.minOfOrNull { it.intervalMinutes }?.coerceAtLeast(15) ?: 60
         val job = JobInfo.Builder(JOB_ID, ComponentName(appContext, ScheduledTaskJobService::class.java))
             .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-            .setPeriodic(minIntervalMinutes * 60_000L)
+            .setPeriodic(minIntervalMinutes * 60_000L, flexMillis(minIntervalMinutes))
             .setPersisted(true)
             .build()
         scheduler.schedule(job)
     }
+
+    /** Android's smallest allowed flex window: 5 minutes or 5% of the period. */
+    fun flexMillis(intervalMinutes: Int): Long = maxOf(5 * 60_000L, intervalMinutes * 60_000L / 20)
 }
 
 object ScheduledTaskRunner {
@@ -96,7 +100,9 @@ object ScheduledTaskRunner {
                         context = ToolContext(sessionId = "task-${task.id}"),
                         onToken = { resultText.append(it) },
                     )
-                } catch (_: Exception) {
+                } catch (failure: Exception) {
+                    if (failure is CancellationException) throw failure
+                    resultText.clear()
                     backend.streamChat(model = model, turns = turns, onToken = { resultText.append(it) })
                 }
             } else {
@@ -112,9 +118,11 @@ object ScheduledTaskRunner {
             resultText.append(summary)
         }
 
-        val updated = task.copy(
+        // The task may have been edited or deleted while it ran.
+        val current = store.loadScheduledTasks().firstOrNull { it.id == task.id } ?: return task
+        val updated = current.copy(
             lastRunAt = now,
-            nextRunAt = now + task.intervalMinutes.coerceAtLeast(15) * 60_000L,
+            nextRunAt = now + current.intervalMinutes.coerceAtLeast(15) * 60_000L,
             lastStatus = status,
             lastOutput = resultText.toString().take(16_000),
         )
@@ -181,7 +189,8 @@ class ScheduledTaskJobService : JobService() {
                 if (settings.scheduledTasksEnabled && !settings.liteMode) {
                     val now = System.currentTimeMillis()
                     val due = ChatStore(appContext).loadScheduledTasks()
-                        .filter { it.enabled && it.nextRunAt <= now }
+                        // Jobs may fire up to the flex window early; without this the run would wait a whole extra period.
+                        .filter { it.enabled && it.nextRunAt - ScheduledTaskScheduler.flexMillis(it.intervalMinutes) <= now }
                     for (task in due) {
                         ScheduledTaskRunner.runTask(appContext, task)
                     }
@@ -193,5 +202,8 @@ class ScheduledTaskJobService : JobService() {
         return true
     }
 
-    override fun onStopJob(params: JobParameters?): Boolean = true
+    override fun onStopJob(params: JobParameters?): Boolean {
+        serviceScope.coroutineContext.cancelChildren()
+        return true
+    }
 }

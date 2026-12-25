@@ -7,7 +7,6 @@ import okhttp3.Request
 import org.jsoup.Jsoup
 import java.net.URI
 import java.net.URLDecoder
-import java.nio.charset.StandardCharsets
 import java.util.concurrent.TimeUnit
 
 data class SearchResult(val title: String, val url: String, val snippet: String)
@@ -40,7 +39,7 @@ class DuckDuckGoHtmlSearchProvider(
         }
 
         val request = Request.Builder()
-            .url("https://html.duckduckgo.com/html/?q=" + java.net.URLEncoder.encode(clean, StandardCharsets.UTF_8))
+            .url("https://html.duckduckgo.com/html/?q=" + java.net.URLEncoder.encode(clean, "UTF-8"))
             .header("User-Agent", USER_AGENT)
             .header("Accept", "text/html")
             .build()
@@ -60,7 +59,7 @@ class DuckDuckGoHtmlSearchProvider(
             val results = document.select(".result").mapNotNull { row ->
                 val link = row.selectFirst("a.result__a") ?: return@mapNotNull null
                 val url = unwrapResultUrl(link.attr("href")) ?: return@mapNotNull null
-                if (URI(url).scheme !in setOf("http", "https")) return@mapNotNull null
+                if (!url.startsWith("https://") && !url.startsWith("http://")) return@mapNotNull null
                 val resultTitle = link.text().trim().take(240)
                 val snippet = row.selectFirst(".result__snippet")?.text()?.trim()?.take(600).orEmpty()
                 if (resultTitle.isBlank() || snippet.isBlank()) null else SearchResult(resultTitle, url, snippet)
@@ -77,7 +76,7 @@ class DuckDuckGoHtmlSearchProvider(
         if (uri.host == "duckduckgo.com" || uri.host == "html.duckduckgo.com" || uri.host == null) {
             val encoded = uri.rawQuery.orEmpty().split('&').firstOrNull { it.startsWith("uddg=") }?.substringAfter('=')
                 ?: return null
-            return runCatching { URLDecoder.decode(encoded, StandardCharsets.UTF_8) }.getOrNull()
+            return runCatching { URLDecoder.decode(encoded, "UTF-8") }.getOrNull()
         }
         return uri.toString()
     }

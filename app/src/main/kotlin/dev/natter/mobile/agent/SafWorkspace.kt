@@ -208,7 +208,8 @@ class SafWorkspace(private val context: Context) {
         }
         val parentUri = DocumentsContract.buildDocumentUriUsingTree(treeUri, parentDocId)
         val fileName = segments.last()
-        return DocumentsContract.createDocument(resolver, parentUri, mimeForFileName(fileName), fileName)
+        // A text/plain type would make Android save "main.kt" as "main.kt.txt".
+        return DocumentsContract.createDocument(resolver, parentUri, "application/octet-stream", fileName)
             ?: throw IOException("Could not create file '$relativePath'.")
     }
 
@@ -322,13 +323,5 @@ class SafWorkspace(private val context: Context) {
 
         private fun isLikelyBinaryPath(path: String): Boolean =
             path.substringAfterLast('.', "").lowercase() in BINARY_EXTENSIONS
-
-        private fun mimeForFileName(name: String): String = when (name.substringAfterLast('.', "").lowercase()) {
-            "json" -> "application/json"
-            "md", "markdown" -> "text/markdown"
-            "html", "htm" -> "text/html"
-            "xml" -> "application/xml"
-            else -> "text/plain"
-        }
     }
 }

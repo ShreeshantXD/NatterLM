@@ -103,6 +103,7 @@ class CalendarUpcomingTool(private val context: Context) : Tool {
         ContentUris.appendId(builder, endMs)
 
         val formatter = DateTimeFormatter.ofPattern("EEE MMM d, HH:mm").withZone(ZoneId.systemDefault())
+        val allDayFormatter = DateTimeFormatter.ofPattern("EEE MMM d").withZone(java.time.ZoneOffset.UTC)
         val rows = mutableListOf<String>()
         appContext.contentResolver.query(
             builder.build(),
@@ -111,6 +112,7 @@ class CalendarUpcomingTool(private val context: Context) : Tool {
                 CalendarContract.Instances.BEGIN,
                 CalendarContract.Instances.END,
                 CalendarContract.Instances.EVENT_LOCATION,
+                CalendarContract.Instances.ALL_DAY,
             ),
             null,
             null,
@@ -121,7 +123,9 @@ class CalendarUpcomingTool(private val context: Context) : Tool {
                 val begin = cursor.getLong(1)
                 val end = cursor.getLong(2)
                 val location = cursor.getString(3).orEmpty().trim()
-                val whenText = "${formatter.format(Instant.ofEpochMilli(begin))} -> ${formatter.format(Instant.ofEpochMilli(end))}"
+                // All-day events are stored as UTC midnights, so local times would show the wrong hours or day.
+                val whenText = if (cursor.getInt(4) != 0) "${allDayFormatter.format(Instant.ofEpochMilli(begin))} (all day)"
+                else "${formatter.format(Instant.ofEpochMilli(begin))} -> ${formatter.format(Instant.ofEpochMilli(end))}"
                 rows += if (location.isNotBlank()) "- $whenText | $title @ $location" else "- $whenText | $title"
             }
         }

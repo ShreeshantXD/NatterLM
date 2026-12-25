@@ -60,11 +60,15 @@ class CreateDocumentTool(private val context: Context) : Tool {
 
     override suspend fun execute(context: ToolContext, arguments: JSONObject): String {
         val format = normalizeFormat(arguments.optString("format"))
-        val filename = safeFileName(arguments.getString("filename"), format)
+        val requested = safeFileName(arguments.getString("filename"), format)
         val content = arguments.getString("content")
         if (content.length > MAX_DOCUMENT_CHARS) throw IOException("Document is too large (${content.length} characters). Keep it under $MAX_DOCUMENT_CHARS.")
         val directory = File(appContext.filesDir, DOCUMENTS_DIR)
         if (!directory.exists() && !directory.mkdirs()) throw IOException("Could not prepare the documents folder.")
+        // Earlier chats open their document by name, so never overwrite one.
+        val filename = generateSequence(1) { it + 1 }
+            .map { if (it == 1) requested else "${requested.substringBeforeLast('.')}-$it.$format" }
+            .first { !File(directory, it).exists() }
         val file = File(directory, filename)
         if (format == "pdf") writePdf(file, content) else file.writeText(content, Charsets.UTF_8)
         val published = runCatching { publishToDownloads(filename, mimeFor(format), file) }.getOrNull()

@@ -89,9 +89,11 @@ class ToolRuntime(
 object ToolInputRepair {
     fun parse(raw: String, schema: JSONObject): JSONObject {
         val parsed = parseObject(raw)
+        // Models send null for "not set"; optString would turn it into the text "null".
+        parsed.keys().asSequence().toList().filter(parsed::isNull).forEach(parsed::remove)
         val properties = schema.optJSONObject("properties") ?: JSONObject()
         for (key in properties.keys()) {
-            if (!parsed.has(key) || parsed.isNull(key)) continue
+            if (!parsed.has(key)) continue
             val expected = properties.optJSONObject(key)?.optString("type").orEmpty()
             val current = parsed.opt(key)
             val repaired = when (expected) {
@@ -107,7 +109,7 @@ object ToolInputRepair {
         val required = schema.optJSONArray("required") ?: JSONArray()
         for (index in 0 until required.length()) {
             val key = required.optString(index)
-            require(parsed.has(key) && !parsed.isNull(key)) { "missing required field '$key'" }
+            require(parsed.has(key)) { "missing required field '$key'" }
         }
         for (key in parsed.keys()) {
             val expected = properties.optJSONObject(key)?.optString("type") ?: continue // Unknown keys are ignored.
@@ -156,18 +158,7 @@ class ToolOutputBudget(
 
     private fun safeUtf8Prefix(bytes: ByteArray, limit: Int): Int {
         var end = limit.coerceAtLeast(0).coerceAtMost(bytes.size)
-        while (end > 0 && (bytes[end - 1].toInt() and 0xC0) == 0x80) end--
-        if (end > 0) {
-            val lead = bytes[end - 1].toInt() and 0xFF
-            val width = when {
-                lead and 0x80 == 0 -> 1
-                lead and 0xE0 == 0xC0 -> 2
-                lead and 0xF0 == 0xE0 -> 3
-                lead and 0xF8 == 0xF0 -> 4
-                else -> 1
-            }
-            if (end - 1 + width > limit) end--
-        }
+        while (end > 0 && end < bytes.size && (bytes[end].toInt() and 0xC0) == 0x80) end--
         return end
     }
 }
