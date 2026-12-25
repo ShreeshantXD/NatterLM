@@ -1557,7 +1557,8 @@ private fun NatterScreen(
 
     // Launch hero: the empty-chat logo itself starts larger at screen centre and eases into its slot.
     // Animating the real logo in place (no overlay/swap and no full-screen fade) avoids any black blink.
-    val launchLogoEase = remember { CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f) }
+    // CSS-style transition: all 1.5s cubic-bezier(0.47, 0, 0.17, 0.99)
+    val launchLogoEase = remember { CubicBezierEasing(0.47f, 0f, 0.17f, 0.99f) }
     var launchLogoRootCenter by remember { mutableStateOf<Offset?>(null) }
     var launchLogoSlotCenter by remember { mutableStateOf<Offset?>(null) }
     val launchLogoProgress = remember { Animatable(0f) }
@@ -1574,8 +1575,8 @@ private fun NatterScreen(
         val root = launchLogoRootCenter ?: return@LaunchedEffect
         val slot = launchLogoSlotCenter ?: return@LaunchedEffect
         if (root == Offset.Zero && slot == Offset.Zero) return@LaunchedEffect
-        launchLogoProgress.animateTo(1f, tween(durationMillis = 380, easing = launchLogoEase))
-        launchHintAlpha.animateTo(1f, tween(durationMillis = 240, easing = FastOutSlowInEasing))
+        launchLogoProgress.animateTo(1f, tween(durationMillis = 1500, easing = launchLogoEase))
+        launchHintAlpha.animateTo(1f, tween(durationMillis = 1500, easing = launchLogoEase))
         launchHeroDone = true
     }
     ModalNavigationDrawer(
