@@ -2,6 +2,7 @@ package dev.natter.mobile.opencode
 
 import android.content.Context
 import dev.natter.mobile.ApiProviderStore
+import dev.natter.mobile.isPrivateHost
 import org.json.JSONObject
 import java.io.File
 import java.net.URI
@@ -84,14 +85,5 @@ internal object OpencodeConfig {
         val path = uri.path.trimEnd('/').ifEmpty { "/v1" }
         val renderedHost = if (host.contains(':')) "[$host]" else host
         return "$scheme://$renderedHost${if (uri.port == -1) "" else ":${uri.port}"}$path"
-    }
-
-    private fun isPrivateHost(host: String): Boolean {
-        if (host == "localhost" || host.endsWith(".local")) return true
-        val ipv6 = host.removePrefix("[").removeSuffix("]").lowercase()
-        if (ipv6 == "::1" || ipv6.startsWith("fc") || ipv6.startsWith("fd") || ipv6.startsWith("fe80:")) return true
-        val octets = host.split('.').map { it.toIntOrNull() ?: return false }
-        if (octets.size != 4 || octets.any { it !in 0..255 }) return false
-        return octets[0] == 10 || octets[0] == 192 && octets[1] == 168 || octets[0] == 172 && octets[1] in 16..31 || octets[0] == 127
     }
 }

@@ -12,6 +12,7 @@ import dev.natter.mobile.search.WebFetchException
 import dev.natter.mobile.search.WebSearchTool
 import dev.natter.mobile.tools.ToolContext
 import dev.natter.mobile.tools.ToolInputRepair
+import dev.natter.mobile.tools.ToolOutputBudget
 import dev.natter.mobile.tools.ToolRuntime
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
@@ -174,6 +175,34 @@ class WebToolsTest {
     }
 
     @Test
+    fun parallelToolCallsWithoutIndexOrIdStaySeparate() {
+        val fragments = sortedMapOf<Int, OpenAiToolFragment>()
+        parseOpenAiSseDataLine("""{"choices":[{"delta":{"tool_calls":[{"id":"a","function":{"name":"one","arguments":"{}"}},{"id":"b","function":{"name":"two","arguments":"{"}}]}}]}""", fragments)
+        parseOpenAiSseDataLine("""{"choices":[{"delta":{"tool_calls":[{"function":{"arguments":"}"}}]}}]}""", fragments)
+        assertEquals(listOf("one", "two"), fragments.values.map { it.toCall().name })
+        assertEquals("{}", fragments[1]!!.toCall().arguments)
+        assertFalse(OpenAiToolFragment().toCall().id == OpenAiToolFragment().toCall().id)
+    }
+
+    @Test
+    fun plainHttpIsLimitedToPrivateHosts() {
+        listOf("localhost", "nas.local", "192.168.1.4", "10.0.0.2", "127.0.0.1", "::1", "fd00::1", "fe80::1").forEach { assertTrue(it, isPrivateHost(it)) }
+        listOf("fdic.gov", "fc.example.com", "8.8.8.8", "2606:4700::1").forEach { assertFalse(it, isPrivateHost(it)) }
+    }
+
+    @Test
+    fun toolOutputIsCutBetweenCharacters() {
+        val cut = ToolOutputBudget(defaultBytes = 1_024).limit("a" + "é".repeat(2_000), null).substringBefore('\n')
+        assertFalse(cut.contains('\uFFFD'))
+        assertEquals(895, cut.toByteArray().size)
+    }
+
+    @Test
+    fun markdownTableKeepsEscapedPipes() {
+        assertEquals(listOf("a|b", "c"), splitMarkdownTableRow("""| a\|b | c |"""))
+    }
+
+    @Test
     fun toolCallingLoopThrowsToolsNotSupportedForNonToolModels() = runBlocking {
         val fakeProvider = object : SearchProvider {
             override val name = "DuckDuckGo"
@@ -215,6 +244,8 @@ class WebToolsTest {
             .put("required", JSONArray().put("query"))
         val repaired = ToolInputRepair.parse("```json\n{\"query\": 2026}\n```", schema)
         assertEquals("2026", repaired.getString("query"))
+        schema.getJSONObject("properties").put("label", JSONObject().put("type", "string"))
+        assertEquals("", ToolInputRepair.parse("""{"query":"a","label":null}""", schema).optString("label"))
     }
 
     @Test

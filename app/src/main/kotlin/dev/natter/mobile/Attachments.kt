@@ -130,13 +130,13 @@ private fun decodeWithImageDecoder(context: Context, uri: Uri): Bitmap? {
     }.getOrNull()
 }
 
-fun importTextAttachment(context: Context, uri: Uri, remainingCharacterBudget: Int = MAX_TEXT_CHARACTERS): ChatAttachment {
+fun importTextAttachment(context: Context, uri: Uri, remainingCharacterBudget: Int = MAX_TEXT_CHARACTERS, temporary: Boolean = false): ChatAttachment {
     if (remainingCharacterBudget <= 0) throw IOException("This message already uses its text-file size limit.")
     val name = queryDisplayName(context, uri)
     val mimeType = context.contentResolver.getType(uri).orEmpty().lowercase()
     val extension = name.substringAfterLast('.', "").lowercase()
     if (mimeType == "application/pdf" || extension == "pdf") {
-        return importPdfAttachment(context, uri, remainingCharacterBudget)
+        return importPdfAttachment(context, uri, remainingCharacterBudget, temporary)
     }
     if (mimeType == DOCX_MIME || extension == "docx") {
         return importDocxAttachment(context, uri, remainingCharacterBudget)
@@ -259,10 +259,10 @@ fun importDocxAttachment(context: Context, uri: Uri, remainingCharacterBudget: I
 private val pdfBoxReady = java.util.concurrent.atomic.AtomicBoolean(false)
 
 /** Extracts selectable text from a PDF and keeps a local copy so the chip can reopen it. */
-fun importPdfAttachment(context: Context, uri: Uri, remainingCharacterBudget: Int = MAX_TEXT_CHARACTERS): ChatAttachment {
+fun importPdfAttachment(context: Context, uri: Uri, remainingCharacterBudget: Int = MAX_TEXT_CHARACTERS, temporary: Boolean = false): ChatAttachment {
     if (remainingCharacterBudget <= 0) throw IOException("This message already uses its text-file size limit.")
     val name = queryDisplayName(context, uri)
-    val directory = File(context.filesDir, ATTACHMENT_DIRECTORY)
+    val directory = File(if (temporary) context.cacheDir else context.filesDir, ATTACHMENT_DIRECTORY)
     if (!directory.exists() && !directory.mkdirs()) throw IOException("Could not save this PDF on the phone.")
     val file = File(directory, "${java.util.UUID.randomUUID()}.pdf")
     try {

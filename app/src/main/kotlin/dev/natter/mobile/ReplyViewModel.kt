@@ -25,6 +25,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import org.json.JSONObject
@@ -46,7 +47,18 @@ data class ReplyProgress(
     val toolStatus: String? = null,
     val sources: List<ChatSource> = emptyList(),
     internal val requestId: Long = 0,
-)
+) {
+    fun applyTo(message: ChatMessage): ChatMessage = message.copy(
+        content = content,
+        thinkingContent = thinkingContent.takeIf(String::isNotBlank),
+        activitySteps = activitySteps,
+        model = model,
+        status = status,
+        error = error,
+        errorDetails = errorDetails,
+        sources = sources,
+    )
+}
 
 data class PendingToolApproval(
     val chatId: String,
@@ -173,6 +185,8 @@ class ReplyViewModel : ViewModel() {
 
             suspend fun onTokenReceived(token: String) {
                 receivedCharacters += token.length
+                // Otherwise the last thought appears after the answer as an extra step.
+                thinkingStream.flush()
                 contentStream.append(token)
                 if (receivedCharacters - lastProgressNotification >= 500) {
                     lastProgressNotification = receivedCharacters
@@ -266,13 +280,11 @@ class ReplyViewModel : ViewModel() {
                     } else current
                 }
                 if (mutableReply.value?.requestId == id) finishNotification(succeeded = true)
-            } catch (cancellation: CancellationException) {
-                thinkingStream.flush()
-                contentStream.flush()
-                throw cancellation
             } catch (exception: Exception) {
                 thinkingStream.flush()
                 contentStream.flush()
+                // A timeout is also a CancellationException, but this job is still active then.
+                if (exception is CancellationException && !isActive) throw exception
                 mutableReply.update { current ->
                     if (current?.requestId == id && current.active) {
                         val failure = formatGenerationFailure(exception, model, summarizedErrorsEnabled)
@@ -288,6 +300,21 @@ class ReplyViewModel : ViewModel() {
                 }
                 if (mutableReply.value?.requestId == id) finishNotification(succeeded = false)
             }
+            val finished = mutableReply.value?.takeIf { it.requestId == id }
+            // The screen saves replies only while it is visible.
+            if (finished != null && !incognito && !appVisible) {
+                withContext(Dispatchers.IO) { runCatching { saveReply(appContext, finished) } }
+            }
+        }
+    }
+
+    private fun saveReply(context: Context, reply: ReplyProgress) {
+        val store = ChatStore(context)
+        try {
+            val chat = store.loadAll(onlyId = reply.chatId).firstOrNull() ?: return
+            store.save(chat.copy(messages = chat.messages.map { if (it.id == reply.messageId) reply.applyTo(it) else it }))
+        } finally {
+            store.close()
         }
     }
 
@@ -348,10 +375,10 @@ class ReplyViewModel : ViewModel() {
     }
 
     fun stop() {
-        val current = mutableReply.value ?: return
-        if (!current.active) return
+        if (mutableReply.value?.active != true) return
         thinkingSmoother?.flush()
         contentSmoother?.flush()
+        val current = mutableReply.value ?: return
         mutablePendingApproval.value?.deferred?.complete(false)
         mutablePendingApproval.value = null
         requestId += 1
@@ -366,6 +393,13 @@ class ReplyViewModel : ViewModel() {
         requestJob = null
         notificationContext?.let { appContext -> runCatching { ReplyNotifications.cancel(appContext) } }
         notificationShown = false
+    }
+
+    /** For a chat that is going away: stops its reply and forgets it, so nothing saves the chat back. */
+    fun discard(chatId: String?) {
+        if (mutableReply.value?.chatId != chatId) return
+        stop()
+        mutableReply.value = null
     }
 
     fun setAppVisible(visible: Boolean) {

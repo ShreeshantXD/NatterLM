@@ -8,6 +8,7 @@ import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
+import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
@@ -214,6 +215,7 @@ import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -499,7 +501,7 @@ private fun NatterScreen(
     var thinkingControls by remember { mutableStateOf(ThinkingControls()) }
     var thinkingControlsLoading by remember { mutableStateOf(false) }
     var connected by rememberSaveable { mutableStateOf(false) }
-    var backend by remember { mutableStateOf<InferenceBackend?>(if (connected) OllamaBackend(endpoint, ollamaContextWindow.takeIf { it > 0 }) else null) }
+    var backend by remember { mutableStateOf<InferenceBackend?>(null) }
     var connecting by remember { mutableStateOf(false) }
     var discovering by remember { mutableStateOf(false) }
     var discoveredServers by remember { mutableStateOf(emptyList<DiscoveredOllama>()) }
@@ -638,7 +640,7 @@ private fun NatterScreen(
                 try {
                     for (uri in uris.take(availableSlots)) {
                         if (remainingTextBudget <= 0) break
-                        runCatching { withContext(Dispatchers.IO) { importTextAttachment(context, uri, remainingTextBudget) } }
+                        runCatching { withContext(Dispatchers.IO) { importTextAttachment(context, uri, remainingTextBudget, temporary = incognitoChat) } }
                             .onSuccess { attachment ->
                                 pendingAttachments = pendingAttachments + attachment
                                 remainingTextBudget = (remainingTextBudget - (attachment.textContent?.length ?: 0)).coerceAtLeast(0)
@@ -741,11 +743,9 @@ private fun NatterScreen(
         thinkingControls = ThinkingControls()
         val capabilities = runCatching { activeBackend.thinkingControls(selectedModel) }
             .getOrDefault(ThinkingControls())
+        ensureActive()
+        // A failed lookup looks like "no options", so the saved choice stays; startReply ignores unsupported values.
         thinkingControls = capabilities
-        val selectedEffort = thinkingEffort
-        if (selectedEffort != null && capabilities.options.none { it.value == selectedEffort }) {
-            setThinkingEffort(null)
-        }
         thinkingControlsLoading = false
     }
 
@@ -813,9 +813,9 @@ private fun NatterScreen(
     }
 
     fun messagesForModel(source: List<ChatMessage>): List<ChatMessage> {
-        val boundaryId = compactedThroughMessageId ?: return source
-        val boundaryIndex = source.indexOfFirst { it.id == boundaryId }
-        return if (boundaryIndex >= 0) source.drop(boundaryIndex + 1) else source
+        val boundaryIndex = compactedThroughMessageId?.let { id -> source.indexOfFirst { it.id == id } } ?: -1
+        // Failed replies have no text, and several providers reject empty assistant messages.
+        return source.drop(boundaryIndex + 1).filter { it.role == "user" || it.content.isNotBlank() }
     }
 
     fun invalidateCompactionIfEditing(index: Int) {
@@ -898,7 +898,7 @@ private fun NatterScreen(
         }
     }
 
-    fun stopGeneration(persist: Boolean = true) {
+    fun stopGeneration() {
         val activeReply = replyViewModel.reply.value
         if (activeReply != null && activeReply.active && conversationId == activeReply.chatId) {
             val index = messages.indexOfFirst { it.id == activeReply.messageId }
@@ -906,7 +906,7 @@ private fun NatterScreen(
         }
         replyViewModel.stop()
         generating = false
-        if (persist) persistCurrentChat()
+        persistCurrentChat()
     }
 
     LaunchedEffect(conversationId) {
@@ -925,18 +925,7 @@ private fun NatterScreen(
             return@LaunchedEffect
         }
         if (conversationId == reply.chatId) {
-            updateMessage(reply.messageId) {
-                it.copy(
-                    content = reply.content,
-                    thinkingContent = reply.thinkingContent.takeIf(String::isNotBlank),
-                    activitySteps = reply.activitySteps,
-                    model = reply.model,
-                    status = reply.status,
-                    error = reply.error,
-                    errorDetails = reply.errorDetails,
-                    sources = reply.sources,
-                )
-            }
+            updateMessage(reply.messageId, reply::applyTo)
             generating = reply.active
             if (!reply.active) contextUsage = reply.contextUsage
         } else {
@@ -959,18 +948,9 @@ private fun NatterScreen(
 
     LaunchedEffect(retainedReply?.requestId, retainedReply?.active, conversationId) {
         val reply = retainedReply?.takeIf { !it.active && it.chatId != conversationId } ?: return@LaunchedEffect
-        val saved = withContext(Dispatchers.IO) { chatStore.loadAll().firstOrNull { it.id == reply.chatId } } ?: return@LaunchedEffect
+        val saved = withContext(Dispatchers.IO) { chatStore.loadAll(onlyId = reply.chatId).firstOrNull() } ?: return@LaunchedEffect
         val updatedMessages = saved.messages.map { message ->
-            if (message.id != reply.messageId) message else message.copy(
-                content = reply.content,
-                thinkingContent = reply.thinkingContent.takeIf(String::isNotBlank),
-                activitySteps = reply.activitySteps,
-                model = reply.model,
-                status = reply.status,
-                error = reply.error,
-                errorDetails = reply.errorDetails,
-                sources = reply.sources,
-            )
+            if (message.id == reply.messageId) reply.applyTo(message) else message
         }
         val updated = saved.copy(messages = updatedMessages, promptTokens = reply.contextUsage?.promptTokens ?: saved.promptTokens, contextLength = reply.contextUsage?.contextLength ?: saved.contextLength)
         withContext(Dispatchers.IO) { chatStore.save(updated) }
@@ -1132,12 +1112,19 @@ private fun NatterScreen(
         }
     }
 
+    /** An incognito chat cannot be reopened, so its files and any running reply go with it. */
+    fun leaveIncognitoChat() {
+        if (!incognitoChat) return
+        replyViewModel.discard(conversationId)
+        messages.flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
+    }
+
     fun startNewChat(incognito: Boolean = false) {
         persistCurrentChat()
         cancelAutoScroll()
         followLatest = true
         jumpButtonVisible = false
-        if (incognitoChat) messages.flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
+        leaveIncognitoChat()
         clearPendingAttachments()
         conversationId = null
         conversationTitle = ""
@@ -1156,7 +1143,7 @@ private fun NatterScreen(
         cancelAutoScroll()
         followLatest = true
         jumpButtonVisible = false
-        if (incognitoChat) messages.flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
+        leaveIncognitoChat()
         clearPendingAttachments()
         incognitoChat = false
         val chatReply = replyViewModel.reply.value?.takeIf { it.chatId == conversation.id }
@@ -1169,22 +1156,14 @@ private fun NatterScreen(
         compactedSummary = conversation.compactedSummary
         compactedThroughMessageId = conversation.compactedThroughMessageId
         compactionError = null
-        selectedModel = conversation.model
+        // The chat may have used a model from another source, which the connected one would reject.
+        if (models.isEmpty() || conversation.model in models) selectedModel = conversation.model
         messages.clear()
         val restoredMessages = conversation.messages.map { message ->
             val withModel = if (message.role == "assistant" && message.model == null) message.copy(model = conversation.model) else message
             val liveReply = chatReply?.takeIf { it.messageId == withModel.id }
             if (liveReply != null) {
-                withModel.copy(
-                    content = liveReply.content,
-                    thinkingContent = liveReply.thinkingContent.takeIf(String::isNotBlank),
-                    activitySteps = liveReply.activitySteps,
-                    model = liveReply.model,
-                    status = liveReply.status,
-                    error = liveReply.error,
-                    errorDetails = liveReply.errorDetails,
-                    sources = liveReply.sources,
-                )
+                liveReply.applyTo(withModel)
             } else if (withModel.status == MessageStatus.WAITING || withModel.status == MessageStatus.STREAMING) {
                 withModel.copy(status = MessageStatus.STOPPED, error = "Reply interrupted when Natter closed. Retry to continue.")
             } else withModel
@@ -1206,12 +1185,13 @@ private fun NatterScreen(
     }
 
     fun deleteChat(id: String) {
+        replyViewModel.discard(id)
         if (conversationId == id) {
             cancelAutoScroll()
             followLatest = true
             jumpButtonVisible = false
             messages.flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
-            stopGeneration(persist = false)
+            generating = false
             clearPendingAttachments()
             conversationId = null
             conversationTitle = ""
@@ -1242,7 +1222,11 @@ private fun NatterScreen(
         } else {
             null
         }
-        savedConversation?.let(::openChat)
+        if (savedConversation != null) openChat(savedConversation) else if (messages.isEmpty()) {
+            // The restored id belonged to an unsaved (incognito) chat; do not store new messages under it.
+            conversationId = null
+            conversationTitle = ""
+        }
     }
 
     LaunchedEffect(conversationId, conversationTitle, conversationUpdatedAt, selectedModel, messages.toList(), contextUsage, compactedSummary, compactedThroughMessageId, incognitoChat, featureSettings.activeProjectId, featureSettings.agentModeEnabled) {
@@ -1452,6 +1436,13 @@ private fun NatterScreen(
         if (endpoint.isBlank()) discover() else connectTo(null, rediscoverOllamaOnFailure = true)
     }
 
+    /** Only one reply runs at a time; starting another would silently cancel it. */
+    fun otherChatIsReplying(): Boolean {
+        val busy = replyViewModel.reply.value?.let { it.active && it.chatId != conversationId } == true
+        if (busy) android.widget.Toast.makeText(context, "A reply is still running in another chat. Wait for it to finish or open that chat to stop it.", android.widget.Toast.LENGTH_LONG).show()
+        return busy
+    }
+
     fun sendMessage() {
         val typedPrompt = messageText.trim()
         val attachments = pendingAttachments.toList()
@@ -1461,11 +1452,7 @@ private fun NatterScreen(
             searchDisclosureVisible = true
             return
         }
-        val otherChatReply = replyViewModel.reply.value?.takeIf { it.active && it.chatId != conversationId }
-        if (otherChatReply != null) {
-            android.widget.Toast.makeText(context, "A reply is still running in another chat. Wait for it to finish or open that chat to stop it.", android.widget.Toast.LENGTH_LONG).show()
-            return
-        }
+        if (otherChatIsReplying()) return
         val previousUsage = contextUsage
         val shouldAutoCompact = activeProviderId.isBlank() && previousUsage != null &&
             previousUsage.promptTokens.toFloat() / previousUsage.contextLength.toFloat() >= AUTO_COMPACTION_THRESHOLD
@@ -1510,7 +1497,7 @@ private fun NatterScreen(
     }
 
     fun regenerateReply(messageId: String) {
-        if (generating || !connected) return
+        if (generating || compacting || !connected || otherChatIsReplying()) return
         val chatId = conversationId ?: return
         val index = messages.indexOfFirst { it.id == messageId }
         if (index < 0 || messages[index].role != "assistant") return
@@ -1531,7 +1518,7 @@ private fun NatterScreen(
 
     fun editAndResend(messageId: String, revisedText: String) {
         val prompt = revisedText.trim()
-        if (generating || !connected || prompt.isBlank()) return
+        if (generating || compacting || !connected || prompt.isBlank() || otherChatIsReplying()) return
         val chatId = conversationId ?: return
         val index = messages.indexOfFirst { it.id == messageId }
         if (index < 0 || messages[index].role != "user") return
@@ -1599,6 +1586,7 @@ private fun NatterScreen(
         launchHintAlpha.animateTo(1f, tween(durationMillis = 650, easing = launchHintEase))
         launchHeroDone = true
     }
+    BackHandler(enabled = showSettings) { showSettings = false }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -1962,10 +1950,14 @@ private fun NatterScreen(
                 onSave = { custom, webOverride ->
                     customSystemPrompt = custom.trim()
                     webToolsPromptOverride = webOverride.trim()
-                    preferences.edit()
-                        .putString("custom_system_prompt", customSystemPrompt)
-                        .putString("web_tools_prompt_override", webToolsPromptOverride)
-                        .apply()
+                    // Loading prefers this store; saving elsewhere would bring an older prompt back after a restart.
+                    featureSettings = featureSettings.copy(
+                        customSystemPrompt = customSystemPrompt,
+                        webToolsPromptOverride = webToolsPromptOverride,
+                        webSearchEnabled = webSearchEnabled,
+                        memoriesEnabled = useMemories,
+                    )
+                    featureSettingsStore.save(featureSettings)
                     showSystemPrompt = false
                 },
                 onDismiss = { showSystemPrompt = false },
@@ -2893,11 +2885,11 @@ private fun parseMarkdownParts(content: String): List<MarkdownPart> {
 
 private fun isMarkdownTableSeparator(line: String): Boolean {
     val cells = splitMarkdownTableRow(line)
-    return cells.size >= 2 && cells.all { it.matches(Regex("^:?-{3,}:?$")) }
+    return cells.size >= 2 && cells.all { it.matches(Regex("^:?-+:?$")) }
 }
 
-private fun splitMarkdownTableRow(line: String): List<String> = line.trim().removePrefix("|").removeSuffix("|")
-    .split('|')
+internal fun splitMarkdownTableRow(line: String): List<String> = line.trim().removePrefix("|").removeSuffix("|")
+    .split(Regex("""(?<!\\)\|"""))
     .map { it.trim().replace("\\|", "|") }
 
 @Composable
@@ -2938,7 +2930,7 @@ internal fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
     }
 }
 
-private val inlineMarkdownPattern = Regex("""(\[([^\]]+)\]\((https?://[^ )]+)\)|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|`([^`]+)`|\*(?!\*)(.+?)\*)""")
+private val inlineMarkdownPattern = Regex("""(\[([^\]]+)\]\((https?://[^ )]+)\)|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|`([^`]+)`|\*(?![\s*])(.+?)(?<!\s)\*)""")
 
 @Composable
 private fun MarkdownTextLine(line: String) {
@@ -3520,7 +3512,7 @@ internal fun ActiveShimmerLabel(
         colorStops = arrayOf(
             0f to muted,
             0.43f to muted,
-            0.5f to Color.White,
+            0.5f to MaterialTheme.colorScheme.onSurface,
             0.57f to muted,
             1f to muted,
         ),
@@ -3808,15 +3800,12 @@ internal fun FilePreviewDialog(file: java.io.File, onDismiss: () -> Unit) {
                             android.webkit.WebView(ctx).apply {
                                 settings.javaScriptEnabled = true
                                 settings.domStorageEnabled = true
+                                // Lets the page load its own CSS and images. Its scripts still cannot read app files.
                                 settings.allowFileAccess = true
-                                @Suppress("DEPRECATION")
-                                settings.allowFileAccessFromFileURLs = true
-                                @Suppress("DEPRECATION")
-                                settings.allowUniversalAccessFromFileURLs = true
                                 webViewClient = android.webkit.WebViewClient()
+                                loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null)
                             }
                         },
-                        update = { view -> view.loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null) },
                     )
                 }
                 preview != null -> SelectionContainer {

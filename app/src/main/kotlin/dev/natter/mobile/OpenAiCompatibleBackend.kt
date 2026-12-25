@@ -41,7 +41,7 @@ class OpenAiCompatibleBackend(
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw IOException("Provider returned HTTP ${response.code}: ${body.take(500)}")
             val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
-            buildList { for (i in 0 until data.length()) data.optJSONObject(i)?.optString("id")?.takeIf(String::isNotBlank)?.let(::add) }
+            buildList { for (i in 0 until data.length()) data.optJSONObject(i)?.optString("id")?.takeIf(String::isNotBlank)?.let(::add) }.distinct()
         }
     }
 
@@ -180,15 +180,22 @@ class OpenAiCompatibleBackend(
 
 internal fun parseOpenAiSseDataLine(data: String, toolFragments: MutableMap<Int, OpenAiToolFragment>): OpenAiParsedDelta? {
     val json = runCatching { JSONObject(data) }.getOrNull() ?: return null
-    val error = json.optJSONObject("error")?.optNonNullString("message")?.takeIf { it.isNotBlank() }
+    val error = (json.optJSONObject("error")?.optNonNullString("message") ?: json.opt("error") as? String)?.takeIf { it.isNotBlank() }
     if (error != null) return OpenAiParsedDelta(error = error)
     val delta = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta") ?: return OpenAiParsedDelta()
     val deltas = delta.optJSONArray("tool_calls")
     if (deltas != null) {
         for (index in 0 until deltas.length()) {
             val item = deltas.optJSONObject(index) ?: continue
-            val fragment = toolFragments.getOrPut(item.optInt("index")) { OpenAiToolFragment() }
-            item.optNonNullString("id")?.takeIf(String::isNotBlank)?.let { fragment.id = it }
+            val id = item.optNonNullString("id")?.takeIf(String::isNotBlank)
+            // Some providers omit "index"; there, an unseen id starts the next call.
+            val key = when {
+                !item.isNull("index") -> item.optInt("index")
+                id != null && toolFragments.values.none { it.id == id } -> toolFragments.size
+                else -> (toolFragments.size - 1).coerceAtLeast(0)
+            }
+            val fragment = toolFragments.getOrPut(key) { OpenAiToolFragment() }
+            id?.let { fragment.id = it }
             item.optJSONObject("function")?.let { function ->
                 function.optNonNullString("name")?.takeIf(String::isNotBlank)?.let(fragment.name::append)
                 function.optNonNullString("arguments")?.takeIf(String::isNotEmpty)?.let(fragment.arguments::append)
@@ -213,7 +220,7 @@ internal data class OpenAiToolFragment(
     val name: StringBuilder = StringBuilder(),
     val arguments: StringBuilder = StringBuilder(),
 ) {
-    fun toCall() = BackendToolCall(id.ifBlank { "tool-call" }, name.toString(), arguments.toString().ifBlank { "{}" })
+    fun toCall() = BackendToolCall(id.ifBlank { "call-${java.util.UUID.randomUUID()}" }, name.toString(), arguments.toString().ifBlank { "{}" })
 }
 
 private fun JSONObject.optNonNullString(key: String): String? =
@@ -226,7 +233,7 @@ private fun normalizeOpenAiEndpoint(raw: String): String {
     val host = uri.host?.removePrefix("[")?.removeSuffix("]")?.lowercase() ?: throw IllegalArgumentException("Enter a valid provider hostname")
     val scheme = uri.scheme?.lowercase() ?: throw IllegalArgumentException("Provider URL must start with https://")
     if (uri.userInfo != null || uri.query != null || uri.fragment != null) throw IllegalArgumentException("Do not include credentials, query parameters, or fragments in the provider URL")
-    if (scheme != "https" && !(scheme == "http" && isPrivateProviderHost(host))) {
+    if (scheme != "https" && !(scheme == "http" && isPrivateHost(host))) {
         throw IllegalArgumentException("Use HTTPS for hosted providers. HTTP is allowed only for a private-network endpoint.")
     }
     if (uri.port != -1 && uri.port !in 1..65535) throw IllegalArgumentException("Enter a valid provider port")
@@ -236,10 +243,11 @@ private fun normalizeOpenAiEndpoint(raw: String): String {
     return "$scheme://$renderedHost${if (uri.port == -1) "" else ":${uri.port}"}$apiPath"
 }
 
-private fun isPrivateProviderHost(host: String): Boolean {
+internal fun isPrivateHost(host: String): Boolean {
     if (host == "localhost" || host.endsWith(".local")) return true
     val ipv6 = host.removePrefix("[").removeSuffix("]").lowercase()
-    if (ipv6 == "::1" || ipv6.startsWith("fc") || ipv6.startsWith("fd") || ipv6.startsWith("fe80:")) return true
+    // The colon check keeps ordinary names such as fdic.gov from passing as IPv6 private addresses.
+    if (ipv6.contains(':')) return ipv6 == "::1" || ipv6.startsWith("fc") || ipv6.startsWith("fd") || ipv6.startsWith("fe80:")
     val octets = host.split('.').map { it.toIntOrNull() ?: return false }
     if (octets.size != 4 || octets.any { it !in 0..255 }) return false
     return octets[0] == 10 || octets[0] == 192 && octets[1] == 168 || octets[0] == 172 && octets[1] in 16..31 || octets[0] == 127

@@ -345,13 +345,13 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
         writableDatabase.delete("memories", "id = ?", arrayOf(id.toString()))
     }
 
-    fun loadAll(): List<LocalConversation> {
+    fun loadAll(onlyId: String? = null): List<LocalConversation> {
         val chats = mutableListOf<LocalConversation>()
         readableDatabase.query(
             TABLE_NAME,
-            arrayOf("id", "title", "model", "updated_at", "messages_json", "prompt_tokens", "context_length", "compacted_summary", "compacted_through_message_id", "project_id", "is_agent_session", "workspace_uri"),
-            null,
-            null,
+            arrayOf("id", "title", "model", "updated_at", "prompt_tokens", "context_length", "compacted_summary", "compacted_through_message_id", "project_id", "is_agent_session", "workspace_uri"),
+            onlyId?.let { "id = ?" },
+            onlyId?.let { arrayOf(it) },
             null,
             null,
             "updated_at DESC",
@@ -362,18 +362,40 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                     title = cursor.getString(1),
                     model = cursor.getString(2),
                     updatedAt = cursor.getLong(3),
-                    messages = decodeMessages(cursor.getString(4), cursor.getString(2)),
-                    promptTokens = cursor.takeIntOrNull(5),
-                    contextLength = cursor.takeIntOrNull(6),
-                    compactedSummary = cursor.getString(7),
-                    compactedThroughMessageId = cursor.getString(8),
-                    projectId = cursor.getString(9),
-                    isAgentSession = cursor.getInt(10) != 0,
-                    workspaceUri = cursor.getString(11),
+                    messages = decodeMessages(readMessagesJson(cursor.getString(0)), cursor.getString(2)),
+                    promptTokens = cursor.takeIntOrNull(4),
+                    contextLength = cursor.takeIntOrNull(5),
+                    compactedSummary = cursor.getString(6),
+                    compactedThroughMessageId = cursor.getString(7),
+                    projectId = cursor.getString(8),
+                    isAgentSession = cursor.getInt(9) != 0,
+                    workspaceUri = cursor.getString(10),
                 )
             }
         }
         return chats
+    }
+
+    /** Reads in slices because Android cannot fetch a row larger than its 2 MB cursor window. */
+    private fun readMessagesJson(id: String): String = buildString {
+        val database = writableDatabase
+        // One transaction, so a save between slices cannot mix two versions.
+        database.beginTransaction()
+        try {
+            var start = 1
+            while (true) {
+                val slice = database.rawQuery(
+                    "SELECT substr(messages_json, $start, $JSON_SLICE_CHARS) FROM $TABLE_NAME WHERE id = ?",
+                    arrayOf(id),
+                ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
+                if (slice.isNullOrEmpty()) break
+                append(slice)
+                start += JSON_SLICE_CHARS
+            }
+            database.setTransactionSuccessful()
+        } finally {
+            database.endTransaction()
+        }
     }
 
     fun save(conversation: LocalConversation) {
@@ -399,18 +421,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
     }
 
     fun delete(id: String) {
-        val encodedMessages = readableDatabase.query(
-            TABLE_NAME,
-            arrayOf("messages_json"),
-            "id = ?",
-            arrayOf(id),
-            null,
-            null,
-            null,
-        ).use { cursor -> if (cursor.moveToFirst()) cursor.getString(0) else null }
-        encodedMessages?.let { encoded ->
-            decodeMessages(encoded).flatMap { it.attachments }.forEach { discardLocalAttachment(appContext, it) }
-        }
+        decodeMessages(readMessagesJson(id)).flatMap { it.attachments }.forEach { discardLocalAttachment(appContext, it) }
         writableDatabase.delete(TABLE_NAME, "id = ?", arrayOf(id))
     }
 
@@ -556,5 +567,6 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
         const val DATABASE_NAME = "natter_chats.db"
         const val DATABASE_VERSION = 4
         const val TABLE_NAME = "conversations"
+        const val JSON_SLICE_CHARS = 400_000
     }
 }

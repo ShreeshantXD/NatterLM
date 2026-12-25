@@ -237,7 +237,7 @@ class OllamaBackend(
                                         val callObj = calls.optJSONObject(index) ?: continue
                                         val function = callObj.optJSONObject("function") ?: continue
                                         val args = function.opt("arguments")
-                                        val callId = callObj.optNonNullString("id")?.takeIf(String::isNotBlank) ?: "ollama-$index"
+                                        val callId = callObj.optNonNullString("id")?.takeIf(String::isNotBlank) ?: "call-${java.util.UUID.randomUUID()}"
                                         val callName = function.optNonNullString("name").orEmpty()
                                         if (callName.isBlank()) continue
                                         add(BackendToolCall(
