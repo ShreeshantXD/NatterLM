@@ -34,7 +34,9 @@ The user wants all three stages eventually; current development is not a commitm
 - Streaming assistant replies with a native Kotlin adaptation of AI SDK `smoothStream`: word-boundary buffering, visible-chat pacing, and faster completion when the chat is in the background.
 - Assistant reasoning disclosure, thinking effort controls where the provider/model supports them, and a thinking-mode toggle where supported.
 - Markdown rendering including code blocks and phone-width tables with horizontal scroll when needed.
-- Image and text-file attachments, camera capture, image preview, and per-model/provider multimodal capability errors.
+- Image and text-file attachments, camera capture, image preview, and per-model/provider multimodal capability errors. PDF and `.docx` attachments are read into chat context (legacy `.doc` is rejected with guidance to save as `.docx` or PDF).
+- `create_document` tool creates files from chat; mutation tools that need approval render a real approval dialog and otherwise wait for the user's decision.
+- NatterCode (on-device coding agent): built-in agent screen plus NatterCode runtime/service backing it, with per-project Documents/SAF workspaces and in-app approvals. User-facing naming is NatterCode; internal provider/package identifiers remain unchanged.
 - Custom OpenAI-compatible provider profiles; API keys are stored encrypted on device.
 - Background replies can continue across chats; notifications are intended for background or non-visible-chat completion.
 
@@ -51,14 +53,18 @@ Check source before relying on this list; it summarizes behavior, not a test rep
 - Auto-scroll should chase the latest line while follow mode is active; touching or scrolling upward disables follow mode.
 - Assistant Copy is hidden while generation is in progress. Completed replies use an icon-only regenerate action; failed/stopped replies retain Retry text.
 - Model picker order: models first, sources/providers below.
+- Brand mark is drawn from code/vector path data (no PNG placement). Launcher uses the handoff adaptive icon with charcoal `#17181C`; the in-chat logo uses a pure-black tile so it blends into the dark chat background.
+- Launch/opening: the logo is visible from the app tap (splash logo matches the in-app start pose), then a single in-place logo layer scales/glides from screen centre into the empty-chat slot on pure black with no blink, crop, or snap. Current timing: logo 1500 ms on Material 3 emphasized `cubic-bezier(0.2, 0, 0, 1)` (1.45× → 1×); hint text starts only after the logo lands, 650 ms on emphasized decelerate `cubic-bezier(0.05, 0.7, 0.1, 1)` with a 10 dp rise and 0.96× → 1× settle. All per-frame properties are draw-phase `graphicsLayer` reads.
+- Fonts: settings offers a Font picker with live preview, applied to both chat and NatterCode. Current options: Manrope (default), Inter, Geist, Plus Jakarta Sans, Hanken Grotesk, DM Sans, and System (phone default). Variable fonts carry the full weight range; only fonts licensed for commercial use and redistribution may be bundled (ZT Nature was removed for this reason); OFL license texts are bundled under `assets/font_licenses/`. Manrope confirmed by the user as the default on 2026-12-25.
+- Code agent reopen: project listing/lock contention must not block runtime startup after the app is reopened; Documents sync runs in the background.
 - User asked for Mono icon theme assets. They approved bundling converted Mono artwork with its GPL-3.0 notices. The work is not implemented yet; do not treat this as complete.
 
 ## Planned product areas (not implemented unless source confirms)
 
-- **Active feature work on `codex/on-device-search-agent` (incomplete):** optional web search in normal chat and a separate native Kotlin coding/task agent panel. See the user-provided phase specification in the task conversation and `WORK_STATUS.md`; do not treat the feature as shipped until all phases are wired, tested, and documented.
+- **Active feature work on `feat/on-device-opencode` (in-progress verification):** optional web search in normal chat and the native Kotlin NatterCode coding/task agent. See the user-provided phase specification in the task conversation and `WORK_STATUS.md`; do not treat every phase as verified until tested and documented.
 - Web search requirements: off by default; disclose that queries leave the phone; app-controlled search-then-answer first, then model-directed search; SSRF-safe page reading only after verified DNS/redirect checks; no CAPTCHA bypass; provider failures/cooldowns visible; 15-minute in-memory cache bypassed entirely in incognito; persist sources only on regular chats; treat web content as untrusted.
-- Agent requirements: explicitly enabled and separate from ordinary chat; native Kotlin only, no shell or process execution; user-selected SAF workspace and persisted tree permission; tools share runtime with normal chat; default read-only operations may run, mutations ask first with a diff; bounded loop/context/output, undo, stale-write protection, cancellation and background support; Agent sessions stored separately. Agent mode remains off unless enabled.
-- The branch currently has tool/search infrastructure and an unconnected loop. There is no user-visible functioning search or agent workflow yet.
+- Agent requirements: explicitly enabled and separate from ordinary chat; native Kotlin only, no shell or process execution; user-selected SAF workspace and persisted tree permission; tools share runtime with normal chat; default read-only operations may run, mutations ask first with a diff; bounded loop/context/output, undo, stale-write protection, cancellation and background support; Agent sessions stored separately.
+- NatterCode is now present in app/runtime source; remaining open question is on-device verification of reopen speed and full background-service lifecycle.
 - Agent mode with controlled tool calling and permissions (implementation requirements above).
 - GitHub integration as an early plugin/tool integration.
 - Projects, library, customization, plugins, memory, personality, contacts/email/calendar, and scheduled tasks.
