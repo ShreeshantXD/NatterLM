@@ -1707,11 +1707,12 @@ private fun NatterScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
+                // Measured before the keyboard padding, so the logo overlay follows its slot when the keyboard opens.
+                .onGloballyPositioned { launchLogoRootCenter = it.boundsInWindow().center }
                 // Keep the floating controls below system icons and keep the composer
                 // above the keyboard without reserving a toolbar row.
                 .windowInsetsPadding(WindowInsets.safeDrawing)
-                .imePadding()
-                .onGloballyPositioned { launchLogoRootCenter = it.boundsInWindow().center },
+                .imePadding(),
         ) {
             Column(Modifier.fillMaxSize()) {
             AnimatedVisibility(
