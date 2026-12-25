@@ -528,7 +528,7 @@ private fun FeatureSwitchRow(
             Text(title, fontWeight = FontWeight.Medium, color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
             Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange)
+        Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange, colors = natterSwitchColors())
     }
 }
 
@@ -813,7 +813,7 @@ fun ScheduledTasksSheet(
                                     if (runningTaskId == task.id) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
                                     else Icon(Icons.Default.PlayArrow, contentDescription = "Run now", tint = MaterialTheme.colorScheme.primary)
                                 }
-                                Switch(checked = task.enabled, onCheckedChange = { onToggleTask(task, it) })
+                                Switch(checked = task.enabled, onCheckedChange = { onToggleTask(task, it) }, colors = natterSwitchColors())
                                 IconButton(onClick = { onDeleteTask(task.id) }) {
                                     Icon(Icons.Default.Delete, contentDescription = "Delete task", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
                                 }

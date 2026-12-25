@@ -31,6 +31,6 @@ class ActivityFormattingTest {
         assertEquals("Worked for 1m 0s", formatCompletedActivityHeader(60, 0))
         assertEquals("Used 1 tool", formatCompletedActivityHeader(0, 1))
         assertEquals("Used 3 tools", formatCompletedActivityHeader(0, 3))
-        assertEquals("Thinking", formatCompletedActivityHeader(0, 0))
+        assertEquals("Finished", formatCompletedActivityHeader(0, 0))
     }
 }

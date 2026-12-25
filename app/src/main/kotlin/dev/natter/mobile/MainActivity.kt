@@ -253,6 +253,8 @@ internal fun natterColorScheme(isDark: Boolean, themeName: String) = if (isDark)
         background = if (defaultTheme) Color(0xFF000000) else Color(0xFF101113),
         surface = if (defaultTheme) Color(0xFF000000) else Color(0xFF191A1D),
         surfaceVariant = if (defaultTheme) Color(0xFF16181C) else Color(0xFF26282C),
+        surfaceContainerHigh = if (defaultTheme) Color(0xFF16181C) else Color(0xFF26282C),
+        surfaceContainerHighest = if (defaultTheme) Color(0xFF16181C) else Color(0xFF26282C),
         onSurface = if (defaultTheme) Color(0xFFE7E9EA) else Color(0xFFE9E9EB),
         onSurfaceVariant = if (defaultTheme) Color(0xFF8B98A5) else Color(0xFFA9AAAF),
         secondary = if (defaultTheme) Color(0xFF8B98A5) else Color(0xFFA9AAAF),
@@ -269,6 +271,8 @@ internal fun natterColorScheme(isDark: Boolean, themeName: String) = if (isDark)
         background = if (defaultTheme) Color.White else Color(0xFFF7F7F8),
         surface = Color.White,
         surfaceVariant = if (defaultTheme) Color(0xFFF7F9F9) else Color(0xFFECEDEF),
+        surfaceContainerHigh = Color.White,
+        surfaceContainerHighest = if (defaultTheme) Color(0xFFF7F9F9) else Color(0xFFECEDEF),
         onSurface = if (defaultTheme) Color(0xFF0F1419) else Color(0xFF1B1C1F),
         onSurfaceVariant = if (defaultTheme) Color(0xFF536471) else Color(0xFF62646A),
         secondary = if (defaultTheme) Color(0xFF536471) else Color(0xFF62646A),
@@ -308,10 +312,23 @@ internal fun android.view.Window.requestHighestRefreshRate() {
 internal fun NatterBottomSheet(
     onDismissRequest: () -> Unit,
     containerColor: Color,
-    dragHandle: @Composable (() -> Unit)? = { androidx.compose.material3.BottomSheetDefaults.DragHandle() },
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismissRequest, containerColor = containerColor, dragHandle = dragHandle) {
+    val outline = MaterialTheme.colorScheme.outline
+    ModalBottomSheet(
+        onDismissRequest = onDismissRequest,
+        containerColor = containerColor,
+        dragHandle = {
+            // The outline marks where a black sheet starts on a black screen.
+            Box(
+                Modifier.fillMaxWidth().height(28.dp)
+                    .border(1.dp, Brush.verticalGradient(listOf(outline, Color.Transparent)), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)),
+                contentAlignment = Alignment.Center,
+            ) {
+                Box(Modifier.size(width = 32.dp, height = 4.dp).background(outline, CircleShape))
+            }
+        },
+    ) {
         val view = androidx.compose.ui.platform.LocalView.current
         LaunchedEffect(view) {
             (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.requestHighestRefreshRate()
@@ -319,6 +336,12 @@ internal fun NatterBottomSheet(
         content()
     }
 }
+
+@Composable
+internal fun natterSwitchColors() = androidx.compose.material3.SwitchDefaults.colors(
+    uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+)
 
 class MainActivity : ComponentActivity() {
     override fun onStart() {
@@ -1723,19 +1746,6 @@ private fun NatterScreen(
                 exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 24 },
             ) {
                 Column(Modifier.fillMaxSize()) {
-                    if (incognitoChat) {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
-                            shape = natterShape(14.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant,
-                        ) {
-                            Row(Modifier.padding(horizontal = 12.dp, vertical = 9.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(17.dp))
-                                Spacer(Modifier.width(8.dp))
-                                Text("Incognito chat · not saved or used for memory", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                            }
-                        }
-                    }
                     if (chatIsEmpty) {
                         Column(
                             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 28.dp),
@@ -1749,7 +1759,7 @@ private fun NatterScreen(
                             )
                             Spacer(Modifier.height(14.dp))
                             Text(
-                                "How can I help you today?",
+                                if (incognitoChat) "This chat is not saved or used for memory" else "How can I help you today?",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.graphicsLayer {
@@ -2258,7 +2268,7 @@ private fun FloatingChatControls(
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     Row(
-        modifier = modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp),
+        modifier = modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background, Color.Transparent))).height(52.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -2270,6 +2280,15 @@ private fun FloatingChatControls(
         ) {
             Box(contentAlignment = Alignment.Center) {
                 Icon(Icons.Default.Menu, contentDescription = "Open chat sidebar", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
+            }
+        }
+        if (incognito) {
+            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
+                Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
+                    Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
+                    Spacer(Modifier.width(6.dp))
+                    Text("Incognito", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                }
             }
         }
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
@@ -3541,7 +3560,7 @@ internal fun formatCompletedActivityHeader(elapsedSeconds: Long, toolCount: Int)
         elapsedSeconds > 0 && toolPart.isNotEmpty() -> "Worked for $elapsed · $toolPart"
         elapsedSeconds > 0 -> "Worked for $elapsed"
         toolPart.isNotEmpty() -> "Used $toolPart"
-        else -> "Thinking"
+        else -> "Finished"
     }
 }
 
@@ -4085,7 +4104,7 @@ private fun MemorySheet(
                     Text("Use saved memories", fontWeight = FontWeight.SemiBold)
                     Text("Include relevant details in model requests", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
                 }
-                androidx.compose.material3.Switch(checked = enabled, onCheckedChange = onEnabledChange)
+                androidx.compose.material3.Switch(checked = enabled, onCheckedChange = onEnabledChange, colors = natterSwitchColors())
             }
             Spacer(Modifier.height(12.dp))
             OutlinedTextField(
@@ -4317,6 +4336,7 @@ private fun Composer(
                         DropdownMenu(
                             expanded = attachmentsExpanded,
                             onDismissRequest = { attachmentsExpanded = false },
+                            offset = androidx.compose.ui.unit.DpOffset(0.dp, (-52).dp),
                             modifier = Modifier
                                 .widthIn(min = 236.dp, max = 272.dp)
                                 .clip(natterShape(22.dp))
@@ -4464,7 +4484,6 @@ private fun ModelPickerSheet(
     NatterBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        dragHandle = null,
     ) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState())
@@ -4891,7 +4910,6 @@ private fun ModelSettingsSheet(
     NatterBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        dragHandle = null,
     ) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 18.dp, bottom = 28.dp)) {
             Row(verticalAlignment = Alignment.CenterVertically) {
@@ -4926,6 +4944,7 @@ private fun ModelSettingsSheet(
                         modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
                         color = usageColor,
                         trackColor = MaterialTheme.colorScheme.surfaceVariant,
+                        drawStopIndicator = {},
                     )
                 }
             }

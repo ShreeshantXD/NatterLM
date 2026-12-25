@@ -577,7 +577,7 @@ internal fun CodeTopControls(
 ) {
     val colors = MaterialTheme.colorScheme
     Row(
-        modifier = modifier.fillMaxWidth().height(52.dp).padding(horizontal = 12.dp),
+        modifier = modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background, Color.Transparent))).height(52.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
@@ -1221,7 +1221,6 @@ internal fun RuntimeSheet(
     NatterBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
-        dragHandle = null,
     ) {
         Column(
             Modifier
@@ -1303,7 +1302,6 @@ internal fun AgentSettingsSheet(
     NatterBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
-        dragHandle = null,
     ) {
         Column(
             Modifier
@@ -1456,7 +1454,6 @@ internal fun CodeModelPickerSheet(
     NatterBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
-        dragHandle = null,
     ) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
@@ -1920,7 +1917,6 @@ internal fun CodeProjectsSheet(
     NatterBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
-        dragHandle = null,
     ) {
         Column(
             Modifier
@@ -2049,7 +2045,6 @@ internal fun CodeWorkspaceSheet(
     NatterBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
-        dragHandle = null,
     ) {
         Column(
             Modifier

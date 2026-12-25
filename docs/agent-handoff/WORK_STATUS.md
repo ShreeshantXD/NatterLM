@@ -54,6 +54,12 @@ Measured on the Realme P3 (Android 16, 120 Hz) with `dumpsys gfxinfo`, same scri
 - Streaming a reply went from about 100% to 65% of one CPU core (release build, before and after the redraw fixes). Word pacing and the follow-latest cadence are unchanged.
 - Not tested on the release build: PDF import, protected PDFs, camera, and a full NatterCode reply.
 
+## UI cleanup (2026-12-25)
+
+- Shared pieces: `NatterBottomSheet` draws every sheet's outline and handle, `natterSwitchColors()` covers every switch, and `natterColorScheme` sets the dialog colours.
+- Incognito is a pill between the top buttons; the full explanation is on the empty incognito chat.
+- "Worked for 8s" is not stored with the message, so a reopened chat shows "Finished" (or the tool count) instead.
+
 ## Known pending work
 
 1. **On-device search + Kotlin agent (active task):** continue through end-to-end integration. Search is opt-in, off by default, and its query leaves the phone. Incognito must never persist or reuse query/source/page cache. Add SSRF-safe page retrieval only after validating resolved addresses and redirect hops. Agent mode stays disabled unless explicitly enabled; no shell/command tool. Persist sources and agent sessions compatibly and test older chat records.

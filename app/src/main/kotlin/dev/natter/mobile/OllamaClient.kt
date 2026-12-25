@@ -183,7 +183,7 @@ class OllamaBackend(
                 supported = supported,
                 options = options,
                 defaultValue = default,
-                defaultLabel = default?.let { "Model default ($it)" } ?: "Model default",
+                defaultLabel = default?.let { "Model default (${when (it) { "true" -> "on"; "false" -> "off"; else -> it }})" } ?: "Model default",
             )
         } catch (_: Exception) {
             ThinkingControls()

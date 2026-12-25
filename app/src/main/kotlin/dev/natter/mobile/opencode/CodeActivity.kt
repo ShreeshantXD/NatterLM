@@ -1037,6 +1037,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                                     },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = colors.onSurfaceVariant,
+                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
                                 )
                             }
                         }
