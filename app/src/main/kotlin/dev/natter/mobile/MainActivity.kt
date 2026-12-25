@@ -1557,8 +1557,9 @@ private fun NatterScreen(
 
     // Launch hero: the empty-chat logo itself starts larger at screen centre and eases into its slot.
     // Animating the real logo in place (no overlay/swap and no full-screen fade) avoids any black blink.
-    // CSS-style transition: all 1.5s cubic-bezier(0.47, 0, 0.17, 0.99)
-    val launchLogoEase = remember { CubicBezierEasing(0.47f, 0f, 0.17f, 0.99f) }
+    // Material 3 emphasized curve: soft start, long silky deceleration into the slot.
+    val launchLogoEase = remember { CubicBezierEasing(0.2f, 0f, 0f, 1f) }
+    val launchHintEase = remember { CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f) }
     var launchLogoRootCenter by remember { mutableStateOf<Offset?>(null) }
     var launchLogoSlotCenter by remember { mutableStateOf<Offset?>(null) }
     val launchLogoProgress = remember { Animatable(0f) }
@@ -1576,7 +1577,7 @@ private fun NatterScreen(
         val slot = launchLogoSlotCenter ?: return@LaunchedEffect
         if (root == Offset.Zero && slot == Offset.Zero) return@LaunchedEffect
         launchLogoProgress.animateTo(1f, tween(durationMillis = 1500, easing = launchLogoEase))
-        launchHintAlpha.animateTo(1f, tween(durationMillis = 1500, easing = launchLogoEase))
+        launchHintAlpha.animateTo(1f, tween(durationMillis = 650, easing = launchHintEase))
         launchHeroDone = true
     }
     ModalNavigationDrawer(
@@ -1707,7 +1708,7 @@ private fun NatterScreen(
                                             val progress = launchLogoProgress.value
                                             val anchored = rootCenter != null && slotCenter != null
                                             alpha = if (anchored) 1f else 0f
-                                            val scale = 1.55f - 0.55f * progress
+                                            val scale = 1.45f - 0.45f * progress
                                             scaleX = scale
                                             scaleY = scale
                                             if (anchored) {
@@ -1727,7 +1728,11 @@ private fun NatterScreen(
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.graphicsLayer {
                                     alpha = launchHintAlpha.value
-                                    translationY = (1f - launchHintAlpha.value) * 8.dp.toPx()
+                                    val settle = 1f - launchHintAlpha.value
+                                    translationY = settle * 10.dp.toPx()
+                                    val textScale = 1f - settle * 0.04f
+                                    scaleX = textScale
+                                    scaleY = textScale
                                 },
                             )
                         }
