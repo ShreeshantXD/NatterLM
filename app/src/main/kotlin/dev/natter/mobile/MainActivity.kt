@@ -1694,7 +1694,6 @@ private fun NatterScreen(
                             Box(
                                 modifier = Modifier
                                     .size(96.dp)
-                                    .clip(RoundedCornerShape(24.dp))
                                     .onGloballyPositioned { launchLogoSlotCenter = it.boundsInWindow().center },
                                 contentAlignment = Alignment.Center,
                             ) {
@@ -1714,8 +1713,10 @@ private fun NatterScreen(
                                                 translationX = (rootCenter.x - slotCenter.x) * (1f - progress)
                                                 translationY = (rootCenter.y - slotCenter.y) * (1f - progress)
                                             }
-                                        }
-                                        .clip(RoundedCornerShape(24.dp)),
+                                            // Clip the transformed layer itself; clipping the parent Box cropped the flying logo.
+                                            shape = RoundedCornerShape(24.dp)
+                                            clip = true
+                                        },
                                 )
                             }
                             Spacer(Modifier.height(14.dp))
