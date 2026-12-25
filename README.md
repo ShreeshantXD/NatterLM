@@ -1,6 +1,6 @@
 # NatterLM
 
-**A local-first Android chat client for the models you choose.** Start with Ollama on your laptop over trusted local Wi-Fi; on-device inference and a hybrid experience are planned next.
+**A local-first Android chat client for the models you choose.** Start with Ollama on your laptop over trusted local Wi-Fi.
 
 [![Android](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](https://www.android.com/)
 [![Release](https://img.shields.io/badge/release-0.1.0--alpha.1-orange)](https://github.com/ShreeshantXD/NatterLM/releases/tag/v0.1.0-alpha.1)
@@ -45,21 +45,11 @@ The Ollama workflow needs no internet once the app and model are available local
 
 ## Limitations
 
-- This alpha targets Android and the first milestone: a phone client for Ollama running on a laptop. It does not yet run models on the phone.
+- This alpha is an Android client for models running elsewhere, such as Ollama on a laptop. It does not yet run models on the phone.
 - API support covers OpenAI-compatible `/models` and `/chat/completions` endpoints, not every vendor's proprietary API.
 - Vision and reasoning depend on the chosen model and backend. Context token counts and compaction are currently Ollama-specific; compatible API providers may not expose the information needed for them.
 - LAN discovery works on the phone's current Wi-Fi subnet. Guest Wi-Fi, client isolation, firewall settings, VPNs, or a sleeping laptop can prevent connection.
 - This is an early project. Please report reproducible issues with device, Android version, provider, and relevant app logs, while removing private prompts, addresses, and API keys.
-
-## Roadmap
-
-The project is planned in three milestones:
-
-1. **Mobile client** — connect to models hosted on a laptop. This is the current alpha.
-2. **On-device engine** — investigate llama.cpp and supported GGUF models on Android.
-3. **Hybrid app** — bring laptop-hosted and on-device models into one experience.
-
-A laptop companion with device pairing, web and Windows clients, agent tools, plugins, and optional web research are longer-term ideas. They are not implemented features or commitments. The project notes and handoff material are in [`docs/`](docs/) and [`DESIGN.md`](DESIGN.md).
 
 ## Build from source
 
