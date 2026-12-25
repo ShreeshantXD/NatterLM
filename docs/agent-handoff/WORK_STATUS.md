@@ -30,12 +30,29 @@ The APK was installed on the connected device at the last code checkpoint. Do no
 
 ## Whole-codebase bug pass (2026-12-25)
 
-Unit tests and `assembleDebug` pass; nothing here has been run on a phone yet. Check these on-device first:
+Checked on the Realme P3: rotation keeps an incognito chat and its running reply, a reply finishes while the app is in the background, a normal chat survives a force-stop, and NatterCode's runtime starts. Still to check on-device:
 - Documents sync (`NatterProjects`): the newer file wins in both directions. A `<slug>.synced` list beside each project records what existed on both sides, and only listed, unmodified files are removed locally when they disappear from Documents. Agent deletions are still not propagated to Documents.
 - NatterCode: event stream reconnects after a drop, and the busy state comes from `/api/session/active` when a session is opened or the stream reconnects.
 - Chat: replies finished in the background are saved by `ReplyViewModel`; `MainActivity` now handles rotation and theme changes itself (`configChanges`).
 - `HubSheets.kt` (projects, library, customise, plugins, scheduled tasks) is not opened from any screen, so the GitHub, device, scheduled-task, and SAF-agent fixes have no UI path to test for new users.
 - `lintDebug` still fails on the machine-local `local.properties` path escaping, which is not app code.
+
+## Smoothness pass (2026-12-25)
+
+Measured on the Realme P3 (Android 16, 120 Hz) with `dumpsys gfxinfo`, same scripted gestures, debug build before and release build after:
+
+| | Before | After |
+|---|---|---|
+| Display rate | 60 Hz | 120 Hz |
+| Cold start | 1.7 s | 0.7 s |
+| Chat scroll, 95th percentile frame | 18 ms | 12 ms |
+| Drawer, 95th percentile frame | 22 ms | 13 ms |
+
+- Use `assembleRelease` for daily use and for any performance check. The debug build is not optimised by Android and always feels slow. Release is R8-shrunk and signed with the debug key, so it updates a debug install in place and keeps its data.
+- The phone holds the app at 60 Hz unless each window asks for more. Use `NatterBottomSheet` instead of `ModalBottomSheet`; alert dialogs still run at 60 Hz.
+- Do not read `retainedReply` text or `messages` directly in the `NatterScreen` body: it rebuilds the whole screen for every streamed word. Use the derived values or `snapshotFlow`.
+- Streaming a reply went from about 100% to 65% of one CPU core (release build, before and after the redraw fixes). Word pacing and the follow-latest cadence are unchanged.
+- Not tested on the release build: PDF import, protected PDFs, camera, and a full NatterCode reply.
 
 ## Known pending work
 

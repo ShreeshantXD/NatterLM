@@ -141,6 +141,7 @@ import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.text.AnnotatedString
@@ -153,6 +154,9 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.graphics.BlendMode
+import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
@@ -216,6 +220,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -286,6 +291,35 @@ internal fun natterMotionDuration(durationMillis: Int): Int =
 internal fun natterShapes() =
     Shapes(small = RoundedCornerShape(6.dp), medium = RoundedCornerShape(10.dp), large = RoundedCornerShape(14.dp))
 
+/** Phones may hold apps at 60 Hz unless they ask for the panel's faster mode. */
+internal fun android.view.Window.requestHighestRefreshRate() {
+    @Suppress("DEPRECATION")
+    val display = windowManager.defaultDisplay
+    val current = display.mode
+    val fastest = display.supportedModes
+        .filter { it.physicalWidth == current.physicalWidth && it.physicalHeight == current.physicalHeight }
+        .maxByOrNull { it.refreshRate } ?: return
+    attributes = attributes.apply { preferredDisplayModeId = fastest.modeId }
+}
+
+/** A sheet is its own window, so the activity's refresh rate request does not cover it. */
+@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
+@Composable
+internal fun NatterBottomSheet(
+    onDismissRequest: () -> Unit,
+    containerColor: Color,
+    dragHandle: @Composable (() -> Unit)? = { androidx.compose.material3.BottomSheetDefaults.DragHandle() },
+    content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
+) {
+    ModalBottomSheet(onDismissRequest = onDismissRequest, containerColor = containerColor, dragHandle = dragHandle) {
+        val view = androidx.compose.ui.platform.LocalView.current
+        LaunchedEffect(view) {
+            (view.parent as? androidx.compose.ui.window.DialogWindowProvider)?.window?.requestHighestRefreshRate()
+        }
+        content()
+    }
+}
+
 class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
@@ -299,6 +333,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.requestHighestRefreshRate()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
             navigationBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -523,7 +558,15 @@ private fun NatterScreen(
     var activeProviderId by rememberSaveable { mutableStateOf(preferences.getString("active_provider_id", "") ?: "") }
     val activeProviderName = apiProviders.firstOrNull { it.id == activeProviderId }?.name ?: "Ollama"
     val compactUi = uiPreferences.spacing == "Compact"
-    val activeReplyForVisibleChat = retainedReply?.takeIf { it.active && it.chatId == conversationId }
+    // Text is left out of these so a streamed word redraws its message, not the whole screen.
+    val activeReplyForVisibleChat by remember {
+        derivedStateOf {
+            retainedReply?.takeIf { it.active && it.chatId == conversationId }
+                ?.copy(content = "", thinkingContent = "", activitySteps = emptyList())
+        }
+    }
+    val replyPhase by remember { derivedStateOf { retainedReply?.requestId to retainedReply?.active } }
+    val chatIsEmpty by remember { derivedStateOf { messages.isEmpty() } }
 
     val cameraCaptureLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.TakePicture(),
@@ -918,22 +961,19 @@ private fun NatterScreen(
         if (index >= 0) messages[index] = update(messages[index])
     }
 
-    LaunchedEffect(retainedReply, conversationId, messages.size) {
-        val reply = retainedReply
-        if (reply == null) {
-            generating = false
-            return@LaunchedEffect
-        }
-        if (conversationId == reply.chatId) {
-            updateMessage(reply.messageId, reply::applyTo)
-            generating = reply.active
-            if (!reply.active) contextUsage = reply.contextUsage
-        } else {
-            generating = false
+    LaunchedEffect(Unit) {
+        snapshotFlow { Triple(retainedReply, conversationId, messages.size) }.collect { (reply, chatId, _) ->
+            if (reply != null && chatId == reply.chatId) {
+                updateMessage(reply.messageId, reply::applyTo)
+                generating = reply.active
+                if (!reply.active) contextUsage = reply.contextUsage
+            } else {
+                generating = false
+            }
         }
     }
 
-    LaunchedEffect(retainedReply?.requestId, retainedReply?.active) {
+    LaunchedEffect(replyPhase) {
         val reply = retainedReply?.takeIf { !it.active && it.status == MessageStatus.COMPLETE } ?: return@LaunchedEffect
         if (incognitoChat || !featureSettings.tokenHeatmapEnabled) return@LaunchedEffect
         val loggedPromptTokens = reply.contextUsage?.promptTokens ?: 0
@@ -946,7 +986,7 @@ private fun NatterScreen(
         }
     }
 
-    LaunchedEffect(retainedReply?.requestId, retainedReply?.active, conversationId) {
+    LaunchedEffect(replyPhase, conversationId) {
         val reply = retainedReply?.takeIf { !it.active && it.chatId != conversationId } ?: return@LaunchedEffect
         val saved = withContext(Dispatchers.IO) { chatStore.loadAll(onlyId = reply.chatId).firstOrNull() } ?: return@LaunchedEffect
         val updatedMessages = saved.messages.map { message ->
@@ -1229,27 +1269,31 @@ private fun NatterScreen(
         }
     }
 
-    LaunchedEffect(conversationId, conversationTitle, conversationUpdatedAt, selectedModel, messages.toList(), contextUsage, compactedSummary, compactedThroughMessageId, incognitoChat, featureSettings.activeProjectId, featureSettings.agentModeEnabled) {
-        if (incognitoChat) return@LaunchedEffect
-        val id = conversationId ?: return@LaunchedEffect
-        if (messages.none { it.role == "user" }) return@LaunchedEffect
-        delay(650)
-        val conversation = LocalConversation(
-            id = id,
-            title = conversationTitle.ifBlank { "New chat" },
-            model = selectedModel,
-            updatedAt = conversationUpdatedAt,
-            messages = messages.toList(),
-            promptTokens = contextUsage?.promptTokens,
-            contextLength = contextUsage?.contextLength,
-            compactedSummary = compactedSummary,
-            compactedThroughMessageId = compactedThroughMessageId,
-            projectId = featureSettings.activeProjectId,
-            isAgentSession = featureSettings.agentModeEnabled && !featureSettings.liteMode,
-            workspaceUri = workspaceSession?.workspaceUri?.toString(),
-        )
-        withContext(Dispatchers.IO) { chatStore.save(conversation) }
-        conversations = (conversations.filterNot { it.id == id } + conversation).sortedByDescending { it.updatedAt }
+    LaunchedEffect(Unit) {
+        snapshotFlow {
+            listOf(conversationId, conversationTitle, conversationUpdatedAt, selectedModel, messages.toList(), contextUsage, compactedSummary, compactedThroughMessageId, incognitoChat, featureSettings.activeProjectId, featureSettings.agentModeEnabled)
+        }.collectLatest {
+            if (incognitoChat) return@collectLatest
+            val id = conversationId ?: return@collectLatest
+            if (messages.none { it.role == "user" }) return@collectLatest
+            delay(650)
+            val conversation = LocalConversation(
+                id = id,
+                title = conversationTitle.ifBlank { "New chat" },
+                model = selectedModel,
+                updatedAt = conversationUpdatedAt,
+                messages = messages.toList(),
+                promptTokens = contextUsage?.promptTokens,
+                contextLength = contextUsage?.contextLength,
+                compactedSummary = compactedSummary,
+                compactedThroughMessageId = compactedThroughMessageId,
+                projectId = featureSettings.activeProjectId,
+                isAgentSession = featureSettings.agentModeEnabled && !featureSettings.liteMode,
+                workspaceUri = workspaceSession?.workspaceUri?.toString(),
+            )
+            withContext(Dispatchers.IO) { chatStore.save(conversation) }
+            conversations = (conversations.filterNot { it.id == id } + conversation).sortedByDescending { it.updatedAt }
+        }
     }
 
     fun connectTo(profile: ApiProviderProfile?, rediscoverOllamaOnFailure: Boolean = false) {
@@ -1571,7 +1615,7 @@ private fun NatterScreen(
     val launchLogoProgress = remember { Animatable(0f) }
     val launchHintAlpha = remember { Animatable(0f) }
     var launchHeroDone by remember { mutableStateOf(false) }
-    LaunchedEffect(launchLogoSlotCenter, messages.isEmpty()) {
+    LaunchedEffect(launchLogoSlotCenter, chatIsEmpty) {
         if (launchHeroDone) return@LaunchedEffect
         if (!messages.isEmpty()) {
             launchLogoProgress.snapTo(1f)
@@ -1692,7 +1736,7 @@ private fun NatterScreen(
                             }
                         }
                     }
-                    if (messages.isEmpty()) {
+                    if (chatIsEmpty) {
                         Column(
                             modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 28.dp),
                             horizontalAlignment = Alignment.CenterHorizontally,
@@ -2056,7 +2100,7 @@ private fun NatterScreen(
         // Launch logo overlay in a full-window layer: it is visible on the very first frame at
         // window centre (no hidden-alpha frame, no dependence on measured layout), then eases
         // into the measured empty-chat slot.
-        if (messages.isEmpty() && !showSettings) {
+        if (chatIsEmpty && !showSettings) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
@@ -2170,19 +2214,18 @@ internal fun NatterMenuDivider() {
 
 @Composable
 internal fun ThinkingStatusIndicator(status: MessageStatus, thinking: Boolean) {
-    val active = thinking
     val primary = MaterialTheme.colorScheme.primary
-    val transition = rememberInfiniteTransition(label = "thinking live dot")
-    val pulse by transition.animateFloat(
-        initialValue = 0.15f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(
-            animation = tween(760, easing = FastOutSlowInEasing),
-            repeatMode = RepeatMode.Reverse,
-        ),
-        label = "thinking dot pulse",
-    )
-    if (active) {
+    if (thinking) {
+        val transition = rememberInfiniteTransition(label = "thinking live dot")
+        val pulse by transition.animateFloat(
+            initialValue = 0.15f,
+            targetValue = 1f,
+            animationSpec = infiniteRepeatable(
+                animation = tween(760, easing = FastOutSlowInEasing),
+                repeatMode = RepeatMode.Reverse,
+            ),
+            label = "thinking dot pulse",
+        )
         Canvas(Modifier.size(16.dp)) {
             val radius = 2.2.dp.toPx() + pulse * 1.3.dp.toPx()
             drawCircle(primary.copy(alpha = 0.7f + pulse * 0.3f), radius = radius)
@@ -2843,6 +2886,11 @@ private sealed interface MarkdownPart {
     data object Divider : MarkdownPart
 }
 
+private val dividerPattern = Regex("^(---+|___+|\\*\\*\\*+)$")
+private val headingPattern = Regex("^(#{1,6})\\s+(.*)$")
+private val bulletPattern = Regex("^\\s*[-*+]\\s+(.*)$")
+private val numberPattern = Regex("^\\s*(\\d+[.)])\\s+(.*)$")
+
 private fun parseMarkdownParts(content: String): List<MarkdownPart> {
     val parts = mutableListOf<MarkdownPart>()
     val lines = content.split('\n')
@@ -2873,7 +2921,7 @@ private fun parseMarkdownParts(content: String): List<MarkdownPart> {
             continue
         }
 
-        if (line.trim().matches(Regex("^(---+|___+|\\*\\*\\*+)$"))) {
+        if (line.trim().matches(dividerPattern)) {
             parts += MarkdownPart.Divider
         } else {
             parts += MarkdownPart.TextLine(line)
@@ -2898,8 +2946,9 @@ internal fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
     val Muted = MaterialTheme.colorScheme.onSurfaceVariant
     val Mint = MaterialTheme.colorScheme.primary
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        parseMarkdownParts(content).forEach { part ->
-            when (part) {
+        remember(content) { parseMarkdownParts(content) }.forEach { part ->
+            // Own layer per block: while a reply grows, finished blocks are not drawn again.
+            Box(Modifier.graphicsLayer()) { when (part) {
                 is MarkdownPart.Code -> {
                     Surface(color = SoftPanel, shape = natterShape(12.dp), modifier = Modifier.fillMaxWidth()) {
                         Column(Modifier.padding(10.dp)) {
@@ -2925,7 +2974,7 @@ internal fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
                 is MarkdownPart.TextLine -> MarkdownTextLine(part.value)
                 is MarkdownPart.Table -> MarkdownTable(part.header, part.rows)
                 MarkdownPart.Divider -> HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), modifier = Modifier.padding(vertical = 6.dp))
-            }
+            } }
         }
     }
 }
@@ -2938,9 +2987,9 @@ private fun MarkdownTextLine(line: String) {
         Spacer(Modifier.height(3.dp))
         return
     }
-    val headingMatch = Regex("^(#{1,6})\\s+(.*)$").matchEntire(line)
-    val bulletMatch = Regex("^\\s*[-*+]\\s+(.*)$").matchEntire(line)
-    val numberMatch = Regex("^\\s*(\\d+[.)])\\s+(.*)$").matchEntire(line)
+    val headingMatch = headingPattern.matchEntire(line)
+    val bulletMatch = bulletPattern.matchEntire(line)
+    val numberMatch = numberPattern.matchEntire(line)
     val quote = line.trimStart().startsWith(">")
     val text = when {
         headingMatch != null -> headingMatch.groupValues[2]
@@ -2953,7 +3002,7 @@ private fun MarkdownTextLine(line: String) {
     val size = if (headingMatch != null) (20 - headingMatch.groupValues[1].length).coerceAtLeast(15).sp else MaterialTheme.typography.bodyLarge.fontSize
     val content: @Composable () -> Unit = {
         Text(
-            text = inlineMarkdown(text, MaterialTheme.colorScheme.surfaceVariant, MaterialTheme.colorScheme.primary),
+            text = rememberInlineMarkdown(text, MaterialTheme.colorScheme.surfaceVariant),
             style = MaterialTheme.typography.bodyLarge.copy(
                 fontWeight = weight,
                 fontSize = size,
@@ -2968,6 +3017,12 @@ private fun MarkdownTextLine(line: String) {
             Box(Modifier.weight(1f)) { content() }
         }
     } else content()
+}
+
+@Composable
+private fun rememberInlineMarkdown(text: String, codeBackground: Color): AnnotatedString {
+    val linkColor = MaterialTheme.colorScheme.primary
+    return remember(text, codeBackground, linkColor) { inlineMarkdown(text, codeBackground, linkColor) }
 }
 
 private fun inlineMarkdown(text: String, codeBackground: Color, linkColor: Color): AnnotatedString = buildAnnotatedString {
@@ -3025,7 +3080,7 @@ private fun MarkdownTable(header: List<String>, rows: List<List<String>>) {
                                 .padding(horizontal = 12.dp, vertical = 10.dp),
                         ) {
                             Text(
-                                inlineMarkdown(cellText, headerColor, MaterialTheme.colorScheme.primary),
+                                rememberInlineMarkdown(cellText, headerColor),
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = if (rowIndex == 0) FontWeight.SemiBold else FontWeight.Normal),
                                 color = MaterialTheme.colorScheme.onSurface,
                             )
@@ -3055,7 +3110,7 @@ private fun syntaxHighlightedCode(code: String, language: String): AnnotatedStri
     val strings = MaterialTheme.colorScheme.tertiary
     val keywords = MaterialTheme.colorScheme.primary
     val numbers = MaterialTheme.colorScheme.secondary
-    return buildAnnotatedString {
+    return remember(code, comments, strings, keywords, numbers) { buildAnnotatedString {
         var cursor = 0
         codeTokenPattern.findAll(code).forEach { match ->
             append(code.substring(cursor, match.range.first))
@@ -3071,7 +3126,7 @@ private fun syntaxHighlightedCode(code: String, language: String): AnnotatedStri
             cursor = match.range.last + 1
         }
         append(code.substring(cursor))
-    }
+    } }
 }
 
 @OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
@@ -3093,7 +3148,7 @@ private fun ChatHistorySheet(
     var deletingChat by remember { mutableStateOf<LocalConversation?>(null) }
     var editedTitle by rememberSaveable { mutableStateOf("") }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = Panel) {
+    NatterBottomSheet(onDismissRequest = onDismiss, containerColor = Panel) {
         Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
             Row(
                 modifier = Modifier.fillMaxWidth(),
@@ -3422,7 +3477,7 @@ private fun AppearanceSheet(
     onDismiss: () -> Unit,
     onChange: (NatterUiPreferences) -> Unit,
 ) {
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+    NatterBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         Column(
             modifier = Modifier
                 .fillMaxWidth()
@@ -3498,6 +3553,7 @@ internal fun ActiveShimmerLabel(
     fontWeight: FontWeight = FontWeight.Medium,
 ) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val highlight = MaterialTheme.colorScheme.onSurface
     val transition = rememberInfiniteTransition(label = "activity label shimmer")
     val shimmerProgress by transition.animateFloat(
         initialValue = 0f,
@@ -3506,28 +3562,30 @@ internal fun ActiveShimmerLabel(
         label = "activity shimmer progress",
     )
     var labelWidth by remember(text) { mutableStateOf(120f) }
-    val shimmerSpread = (labelWidth * 0.35f).coerceAtLeast(34f)
-    val shimmerStart = shimmerProgress * (labelWidth + shimmerSpread * 2f) - shimmerSpread
-    val shimmerBrush = Brush.linearGradient(
-        colorStops = arrayOf(
-            0f to muted,
-            0.43f to muted,
-            0.5f to MaterialTheme.colorScheme.onSurface,
-            0.57f to muted,
-            1f to muted,
-        ),
-        start = Offset(shimmerStart, 0f),
-        end = Offset(shimmerStart + shimmerSpread, 0f),
-    )
     Text(
         text,
-        modifier = modifier,
+        // The sweep is read only while drawing, so each frame repaints the label without laying out the text again.
+        modifier = modifier
+            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
+            .drawWithContent {
+                drawContent()
+                val shimmerSpread = (labelWidth * 0.35f).coerceAtLeast(34f)
+                val shimmerStart = shimmerProgress * (labelWidth + shimmerSpread * 2f) - shimmerSpread
+                drawRect(
+                    Brush.linearGradient(
+                        colorStops = arrayOf(0f to muted, 0.43f to muted, 0.5f to highlight, 0.57f to muted, 1f to muted),
+                        start = Offset(shimmerStart, 0f),
+                        end = Offset(shimmerStart + shimmerSpread, 0f),
+                    ),
+                    blendMode = BlendMode.SrcIn,
+                )
+            },
         onTextLayout = { layout ->
             val measuredWidth = layout.size.width.toFloat()
             if (measuredWidth > 0f && measuredWidth != labelWidth) labelWidth = measuredWidth
         },
-        color = Color.Unspecified,
-        style = style.copy(brush = shimmerBrush),
+        color = muted,
+        style = style,
         fontWeight = fontWeight,
         maxLines = 1,
         overflow = TextOverflow.Ellipsis,
@@ -3917,7 +3975,7 @@ private fun SystemPromptSheet(
     }
     var showWebPrompt by remember { mutableStateOf(false) }
 
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+    NatterBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
         ) {
@@ -4016,7 +4074,7 @@ private fun MemorySheet(
     onDismiss: () -> Unit,
 ) {
     var draft by rememberSaveable { mutableStateOf("") }
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+    NatterBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
         ) {
@@ -4403,7 +4461,7 @@ private fun ModelPickerSheet(
         val query = modelQuery.trim()
         if (query.isEmpty()) models else models.filter { it.contains(query, ignoreCase = true) }
     }
-    ModalBottomSheet(
+    NatterBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
         dragHandle = null,
@@ -4644,7 +4702,7 @@ private fun ApiProviderSheet(
     var apiKey by remember { mutableStateOf("") }
     var supportsReasoningEffort by rememberSaveable { mutableStateOf(false) }
     val canSave = name.isNotBlank() && endpoint.isNotBlank()
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+    NatterBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState())
                 .padding(horizontal = 20.dp).padding(bottom = 26.dp),
@@ -4830,7 +4888,7 @@ private fun ModelSettingsSheet(
     val percent = fraction?.let { (it * 100).toInt() }
     val highUsage = (fraction ?: 0f) >= 0.8f
     val usageColor = if (highUsage) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
-    ModalBottomSheet(
+    NatterBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
         dragHandle = null,

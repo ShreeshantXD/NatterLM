@@ -50,6 +50,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -60,6 +61,7 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
+import dev.natter.mobile.requestHighestRefreshRate
 import dev.natter.mobile.ApiProviderProfile
 import dev.natter.mobile.ApiProviderStore
 import dev.natter.mobile.FilePreviewDialog
@@ -82,6 +84,7 @@ import org.json.JSONObject
 class CodeActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        window.requestHighestRefreshRate()
         enableEdgeToEdge()
         val prefs = getSharedPreferences("natter_appearance", Context.MODE_PRIVATE)
         setContent {
@@ -150,6 +153,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     var sessionId by rememberSaveable { mutableStateOf("") }
     var messages by remember { mutableStateOf(emptyList<OpencodeMessage>()) }
     var streamingText by remember { mutableStateOf("") }
+    val isStreaming by remember { derivedStateOf { streamingText.isNotEmpty() } }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var infoLine by remember { mutableStateOf("") }
@@ -1007,7 +1011,7 @@ private fun CodeScreen(onBack: () -> Unit) {
         ) {
             Column(Modifier.fillMaxSize()) {
                 if (runtime.phase == OpencodeRuntimePhase.RUNNING) {
-                    val hasConversationContent = messages.isNotEmpty() || streamingText.isNotEmpty() || pendingPermissions.isNotEmpty() || busy
+                    val hasConversationContent = messages.isNotEmpty() || isStreaming || pendingPermissions.isNotEmpty() || busy
                     if (!hasConversationContent) {
                         Box(
                             modifier = Modifier
@@ -1067,7 +1071,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                                     },
                                 )
                             }
-                            if (streamingText.isNotEmpty()) {
+                            if (isStreaming) {
                                 item(key = "streaming") {
                                     CodeStreamingCard(
                                         text = streamingText,

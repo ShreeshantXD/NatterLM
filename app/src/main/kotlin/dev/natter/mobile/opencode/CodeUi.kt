@@ -69,7 +69,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalBottomSheet
+import dev.natter.mobile.NatterBottomSheet
 import androidx.compose.material3.NavigationDrawerItem
 import androidx.compose.material3.NavigationDrawerItemDefaults
 import androidx.compose.material3.OutlinedButton
@@ -1218,7 +1218,7 @@ internal fun RuntimeSheet(
     onStart: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    ModalBottomSheet(
+    NatterBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
         dragHandle = null,
@@ -1300,7 +1300,7 @@ internal fun AgentSettingsSheet(
     onDismiss: () -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    ModalBottomSheet(
+    NatterBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
         dragHandle = null,
@@ -1453,7 +1453,7 @@ internal fun CodeModelPickerSheet(
         val query = modelQuery.trim()
         if (query.isEmpty()) models else models.filter { it.contains(query, ignoreCase = true) }
     }
-    ModalBottomSheet(
+    NatterBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = MaterialTheme.colorScheme.surface,
         dragHandle = null,
@@ -1809,7 +1809,7 @@ internal fun CodeApiProviderSheet(
     var apiKey by remember { mutableStateOf("") }
     var supportsReasoningEffort by rememberSaveable { mutableStateOf(false) }
     val canSave = name.isNotBlank() && endpoint.isNotBlank()
-    ModalBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
+    NatterBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
         Column(
             Modifier.fillMaxWidth().verticalScroll(rememberScrollState())
                 .padding(horizontal = 20.dp).padding(bottom = 26.dp),
@@ -1917,7 +1917,7 @@ internal fun CodeProjectsSheet(
     onSwitchProject: (CodeProject) -> Unit,
 ) {
     val colors = MaterialTheme.colorScheme
-    ModalBottomSheet(
+    NatterBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
         dragHandle = null,
@@ -2046,7 +2046,7 @@ internal fun CodeWorkspaceSheet(
         project?.let { NatterProjects.workspaceFiles(it) }.orEmpty()
     }
     val root = project?.directory ?: File("/")
-    ModalBottomSheet(
+    NatterBottomSheet(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
         dragHandle = null,
