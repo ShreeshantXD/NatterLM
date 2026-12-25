@@ -1555,28 +1555,25 @@ private fun NatterScreen(
         }
     }
 
-    val launchEntry = remember { Animatable(0f) }
-    LaunchedEffect(Unit) {
-        launchEntry.animateTo(1f, tween(durationMillis = 240, easing = FastOutSlowInEasing))
-    }
-    // Launch hero: the logo starts larger at screen centre and flies/scales into its empty-chat slot.
+    // Launch hero: the empty-chat logo itself starts larger at screen centre and eases into its slot.
+    // Animating the real logo in place (no overlay/swap and no full-screen fade) avoids any black blink.
     val launchLogoEase = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
     var launchLogoRootCenter by remember { mutableStateOf<Offset?>(null) }
     var launchLogoSlotCenter by remember { mutableStateOf<Offset?>(null) }
     val launchLogoProgress = remember { Animatable(0f) }
-    var launchLogoLanded by remember { mutableStateOf(false) }
+    var launchHeroDone by remember { mutableStateOf(false) }
     LaunchedEffect(launchLogoRootCenter, launchLogoSlotCenter, messages.isEmpty()) {
-        if (launchLogoLanded) return@LaunchedEffect
+        if (launchHeroDone) return@LaunchedEffect
         if (!messages.isEmpty()) {
             launchLogoProgress.snapTo(1f)
-            launchLogoLanded = true
+            launchHeroDone = true
             return@LaunchedEffect
         }
         val root = launchLogoRootCenter ?: return@LaunchedEffect
         val slot = launchLogoSlotCenter ?: return@LaunchedEffect
         if (root == Offset.Zero && slot == Offset.Zero) return@LaunchedEffect
         launchLogoProgress.animateTo(1f, tween(durationMillis = 380, easing = launchLogoEase))
-        launchLogoLanded = true
+        launchHeroDone = true
     }
     ModalNavigationDrawer(
         drawerState = drawerState,
@@ -1616,9 +1613,7 @@ private fun NatterScreen(
         },
     ) {
     Surface(
-        modifier = Modifier
-            .fillMaxSize()
-            .graphicsLayer { alpha = launchEntry.value },
+        modifier = Modifier.fillMaxSize(),
         color = Ink,
     ) {
         Box(
@@ -1691,6 +1686,8 @@ private fun NatterScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
+                            val rootCenter = launchLogoRootCenter
+                            val slotCenter = launchLogoSlotCenter
                             Box(
                                 modifier = Modifier
                                     .size(96.dp)
@@ -1698,21 +1695,34 @@ private fun NatterScreen(
                                     .onGloballyPositioned { launchLogoSlotCenter = it.boundsInWindow().center },
                                 contentAlignment = Alignment.Center,
                             ) {
-                                if (launchLogoLanded) {
-                                    Image(
-                                        imageVector = NatterLogo,
-                                        contentDescription = "NatterLM",
-                                        modifier = Modifier.fillMaxSize(),
-                                    )
-                                }
+                                Image(
+                                    imageVector = NatterLogo,
+                                    contentDescription = "NatterLM",
+                                    modifier = Modifier
+                                        .fillMaxSize()
+                                        .graphicsLayer {
+                                            val progress = launchLogoProgress.value
+                                            val anchored = rootCenter != null && slotCenter != null
+                                            alpha = if (anchored) 1f else 0f
+                                            val scale = 1.55f - 0.55f * progress
+                                            scaleX = scale
+                                            scaleY = scale
+                                            if (anchored) {
+                                                translationX = (rootCenter.x - slotCenter.x) * (1f - progress)
+                                                translationY = (rootCenter.y - slotCenter.y) * (1f - progress)
+                                            }
+                                        }
+                                        .clip(RoundedCornerShape(24.dp)),
+                                )
                             }
                             Spacer(Modifier.height(14.dp))
-                            val hintAlpha = ((launchLogoProgress.value - 0.35f) / 0.4f).coerceIn(0f, 1f)
                             Text(
                                 "How can I help you today?",
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.graphicsLayer { alpha = hintAlpha },
+                                modifier = Modifier.graphicsLayer {
+                                    alpha = ((launchLogoProgress.value - 0.35f) / 0.4f).coerceIn(0f, 1f)
+                                },
                             )
                         }
                     } else {
@@ -1886,28 +1896,6 @@ private fun NatterScreen(
                 onShowConnection = { chatActionMenu = false; showSettings = true },
                 onDeleteChat = { conversationId?.let(::deleteChat) },
             )
-            if (messages.isEmpty() && !launchLogoLanded) {
-                val root = launchLogoRootCenter
-                val slot = launchLogoSlotCenter
-                if (root != null && slot != null) {
-                    val progress = launchLogoProgress.value
-                    val scale = 1.55f - 0.55f * progress
-                    Image(
-                        imageVector = NatterLogo,
-                        contentDescription = null,
-                        modifier = Modifier
-                            .align(Alignment.Center)
-                            .size(96.dp)
-                            .graphicsLayer {
-                                scaleX = scale
-                                scaleY = scale
-                                translationX = (slot.x - root.x) * progress
-                                translationY = (slot.y - root.y) * progress
-                            }
-                            .clip(RoundedCornerShape(24.dp)),
-                    )
-                }
-            }
         }
         if (contextDetailsVisible) {
             ModelSettingsSheet(
