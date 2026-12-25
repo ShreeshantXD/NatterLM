@@ -81,7 +81,7 @@ On Windows:
 .\gradlew.bat assembleDebug
 ```
 
-The APK is written to `app/build/outputs/apk/debug/`. Debug builds are for development and are not release-signed. For everyday use on a phone, build `assembleRelease` instead: it runs much more smoothly.
+The APK is written to `app/build/outputs/apk/debug/`. Debug builds are for development and are not release-signed. For everyday use on a phone, connect it and run `scripts/install-phone.ps1` instead: it installs the optimised build, which is much smoother.
 
 ## Contributing
 
