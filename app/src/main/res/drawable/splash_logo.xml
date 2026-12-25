@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Launch logo sized to match the in-app launch start pose: 139.2dp logo inside a 288dp splash canvas. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="288dp" android:height="288dp"
+    android:viewportWidth="288" android:viewportHeight="288">
+    <group android:scaleX="0.2338125" android:scaleY="0.2338125"
+        android:translateX="89.0531" android:translateY="77.1296">
+        <path android:pathData="M130 396C162 386 176 362 176 326V176L336 332V262"
+            android:strokeColor="#FFFFFF" android:strokeWidth="44"
+            android:strokeLineCap="round" android:strokeLineJoin="round" />
+        <path android:pathData="M305 176a31 31 0 1 0 62 0a31 31 0 1 0-62 0z" android:fillColor="#1B9BF2" />
+    </group>
+</vector>

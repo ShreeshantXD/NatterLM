@@ -1701,33 +1701,7 @@ private fun NatterScreen(
                                 modifier = Modifier
                                     .size(96.dp)
                                     .onGloballyPositioned { launchLogoSlotCenter = it.boundsInWindow().center },
-                                contentAlignment = Alignment.Center,
-                            ) {
-                                Image(
-                                    imageVector = NatterLogo,
-                                    contentDescription = "NatterLM",
-                                    modifier = Modifier
-                                        .fillMaxSize()
-                                        .graphicsLayer {
-                                            // Read measured anchors at draw time (draw-phase only, no recomposition
-                                            // per frame) so even the very first frame is placed at the start pose.
-                                            val progress = launchLogoProgress.value
-                                            val slot = launchLogoSlotCenter
-                                            val root = launchLogoRootCenter ?: launchWindowCenter
-                                            alpha = if (slot == null) 0f else 1f
-                                            val scale = 1.45f - 0.45f * progress
-                                            scaleX = scale
-                                            scaleY = scale
-                                            if (slot != null) {
-                                                translationX = (root.x - slot.x) * (1f - progress)
-                                                translationY = (root.y - slot.y) * (1f - progress)
-                                            }
-                                            // Clip the transformed layer itself; clipping the parent Box cropped the flying logo.
-                                            shape = RoundedCornerShape(24.dp)
-                                            clip = true
-                                        },
-                                )
-                            }
+                            )
                             Spacer(Modifier.height(14.dp))
                             Text(
                                 "How can I help you today?",
@@ -2070,10 +2044,41 @@ private fun NatterScreen(
             ToolApprovalDialog(
                 approval = pending.request,
                 onApprove = { replyViewModel.resolveToolApproval(true) },
-                onDeny = { replyViewModel.resolveToolApproval(false) },
-            )
+                    onDeny = { replyViewModel.resolveToolApproval(false) },
+                )
+            }
         }
-    }
+        // Launch logo overlay in a full-window layer: it is visible on the very first frame at
+        // window centre (no hidden-alpha frame, no dependence on measured layout), then eases
+        // into the measured empty-chat slot.
+        if (messages.isEmpty() && !showSettings) {
+            Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
+                Box(
+                    modifier = Modifier
+                        .size(96.dp)
+                        .graphicsLayer {
+                            val progress = launchLogoProgress.value
+                            val slot = launchLogoSlotCenter
+                            val root = launchLogoRootCenter ?: launchWindowCenter
+                            val scale = 1.45f - 0.45f * progress
+                            scaleX = scale
+                            scaleY = scale
+                            if (slot != null) {
+                                translationX = (slot.x - root.x) * progress
+                                translationY = (slot.y - root.y) * progress
+                            }
+                            shape = RoundedCornerShape(24.dp)
+                            clip = true
+                        },
+                ) {
+                    Image(
+                        imageVector = NatterLogo,
+                        contentDescription = "NatterLM",
+                        modifier = Modifier.fillMaxSize(),
+                    )
+                }
+            }
+        }
     }
 }
 

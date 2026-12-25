@@ -7,8 +7,8 @@
         <item name="android:navigationBarColor">@android:color/transparent</item>
         <item name="android:windowLightStatusBar">false</item>
         <item name="android:windowSplashScreenBackground">@android:color/black</item>
-        <!-- Hide the system splash icon: the in-app logo is the only launch logo, so there is no icon-to-logo snap. -->
-        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_blank</item>
+        <!-- Logo shown from the tap: matches the in-app launch start pose, then the in-app logo animates. -->
+        <item name="android:windowSplashScreenAnimatedIcon">@drawable/splash_logo</item>
         <item name="android:windowSplashScreenAnimationDuration">0</item>
     </style>
 </resources>
