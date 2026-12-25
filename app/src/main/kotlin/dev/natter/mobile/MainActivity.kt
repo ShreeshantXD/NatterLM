@@ -1557,7 +1557,7 @@ private fun NatterScreen(
 
     // Launch hero: the empty-chat logo itself starts larger at screen centre and eases into its slot.
     // Animating the real logo in place (no overlay/swap and no full-screen fade) avoids any black blink.
-    val launchLogoEase = remember { CubicBezierEasing(0.16f, 1f, 0.3f, 1f) }
+    val launchLogoEase = remember { CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f) }
     var launchLogoRootCenter by remember { mutableStateOf<Offset?>(null) }
     var launchLogoSlotCenter by remember { mutableStateOf<Offset?>(null) }
     val launchLogoProgress = remember { Animatable(0f) }
