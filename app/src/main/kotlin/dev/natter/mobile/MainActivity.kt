@@ -163,6 +163,7 @@ import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.platform.LocalWindowInfo
 import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
@@ -1560,12 +1561,17 @@ private fun NatterScreen(
     // Material 3 emphasized curve: soft start, long silky deceleration into the slot.
     val launchLogoEase = remember { CubicBezierEasing(0.2f, 0f, 0f, 1f) }
     val launchHintEase = remember { CubicBezierEasing(0.05f, 0.7f, 0.1f, 1f) }
+    // Window centre is known before first layout, so the first drawn frame already shows the logo
+    // at its exact animation start position/size instead of snapping there after measurement.
+    val launchWindowCenter = with(LocalWindowInfo.current) {
+        Offset(containerSize.width / 2f, containerSize.height / 2f)
+    }
     var launchLogoRootCenter by remember { mutableStateOf<Offset?>(null) }
     var launchLogoSlotCenter by remember { mutableStateOf<Offset?>(null) }
     val launchLogoProgress = remember { Animatable(0f) }
     val launchHintAlpha = remember { Animatable(0f) }
     var launchHeroDone by remember { mutableStateOf(false) }
-    LaunchedEffect(launchLogoRootCenter, launchLogoSlotCenter, messages.isEmpty()) {
+    LaunchedEffect(launchLogoSlotCenter, messages.isEmpty()) {
         if (launchHeroDone) return@LaunchedEffect
         if (!messages.isEmpty()) {
             launchLogoProgress.snapTo(1f)
@@ -1573,9 +1579,9 @@ private fun NatterScreen(
             launchHeroDone = true
             return@LaunchedEffect
         }
-        val root = launchLogoRootCenter ?: return@LaunchedEffect
         val slot = launchLogoSlotCenter ?: return@LaunchedEffect
-        if (root == Offset.Zero && slot == Offset.Zero) return@LaunchedEffect
+        val root = launchLogoRootCenter ?: launchWindowCenter
+        if (slot == Offset.Zero || root == Offset.Zero) return@LaunchedEffect
         launchLogoProgress.animateTo(1f, tween(durationMillis = 1500, easing = launchLogoEase))
         launchHintAlpha.animateTo(1f, tween(durationMillis = 650, easing = launchHintEase))
         launchHeroDone = true
@@ -1691,8 +1697,6 @@ private fun NatterScreen(
                             horizontalAlignment = Alignment.CenterHorizontally,
                             verticalArrangement = Arrangement.Center,
                         ) {
-                            val rootCenter = launchLogoRootCenter
-                            val slotCenter = launchLogoSlotCenter
                             Box(
                                 modifier = Modifier
                                     .size(96.dp)
@@ -1705,15 +1709,18 @@ private fun NatterScreen(
                                     modifier = Modifier
                                         .fillMaxSize()
                                         .graphicsLayer {
+                                            // Read measured anchors at draw time (draw-phase only, no recomposition
+                                            // per frame) so even the very first frame is placed at the start pose.
                                             val progress = launchLogoProgress.value
-                                            val anchored = rootCenter != null && slotCenter != null
-                                            alpha = if (anchored) 1f else 0f
+                                            val slot = launchLogoSlotCenter
+                                            val root = launchLogoRootCenter ?: launchWindowCenter
+                                            alpha = if (slot == null) 0f else 1f
                                             val scale = 1.45f - 0.45f * progress
                                             scaleX = scale
                                             scaleY = scale
-                                            if (anchored) {
-                                                translationX = (rootCenter.x - slotCenter.x) * (1f - progress)
-                                                translationY = (rootCenter.y - slotCenter.y) * (1f - progress)
+                                            if (slot != null) {
+                                                translationX = (root.x - slot.x) * (1f - progress)
+                                                translationY = (root.y - slot.y) * (1f - progress)
                                             }
                                             // Clip the transformed layer itself; clipping the parent Box cropped the flying logo.
                                             shape = RoundedCornerShape(24.dp)
