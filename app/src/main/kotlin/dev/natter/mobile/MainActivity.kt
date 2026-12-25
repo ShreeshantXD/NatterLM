@@ -1561,11 +1561,13 @@ private fun NatterScreen(
     var launchLogoRootCenter by remember { mutableStateOf<Offset?>(null) }
     var launchLogoSlotCenter by remember { mutableStateOf<Offset?>(null) }
     val launchLogoProgress = remember { Animatable(0f) }
+    val launchHintAlpha = remember { Animatable(0f) }
     var launchHeroDone by remember { mutableStateOf(false) }
     LaunchedEffect(launchLogoRootCenter, launchLogoSlotCenter, messages.isEmpty()) {
         if (launchHeroDone) return@LaunchedEffect
         if (!messages.isEmpty()) {
             launchLogoProgress.snapTo(1f)
+            launchHintAlpha.snapTo(1f)
             launchHeroDone = true
             return@LaunchedEffect
         }
@@ -1573,6 +1575,7 @@ private fun NatterScreen(
         val slot = launchLogoSlotCenter ?: return@LaunchedEffect
         if (root == Offset.Zero && slot == Offset.Zero) return@LaunchedEffect
         launchLogoProgress.animateTo(1f, tween(durationMillis = 380, easing = launchLogoEase))
+        launchHintAlpha.animateTo(1f, tween(durationMillis = 240, easing = FastOutSlowInEasing))
         launchHeroDone = true
     }
     ModalNavigationDrawer(
@@ -1721,7 +1724,8 @@ private fun NatterScreen(
                                 style = MaterialTheme.typography.bodyMedium,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant,
                                 modifier = Modifier.graphicsLayer {
-                                    alpha = ((launchLogoProgress.value - 0.35f) / 0.4f).coerceIn(0f, 1f)
+                                    alpha = launchHintAlpha.value
+                                    translationY = (1f - launchHintAlpha.value) * 8.dp.toPx()
                                 },
                             )
                         }
