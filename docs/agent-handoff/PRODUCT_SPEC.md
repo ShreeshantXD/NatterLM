@@ -2,7 +2,7 @@
 
 ## Product goal
 
-NatterLM is a practical local-first AI client. The first usable path is an Android phone chatting with models hosted by Ollama on a laptop over the same local Wi-Fi. The long-term goal is to make local AI useful for everyday work across different hardware capabilities, with Android, web, and Windows clients considered over time.
+NatterLM is a practical local-first AI client. The first usable path is an Android phone chatting with models hosted by Ollama on a laptop over the same local Wi-Fi. The long-term goal is to make local AI useful for everyday work across different hardware capabilities. Android is the only planned client; the user dropped web and Windows versions on 2026-12-25.
 
 The project is intended as a personal highlight and open-source project. Usefulness is the primary goal; monetization is undecided.
 
