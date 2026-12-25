@@ -53,7 +53,7 @@ object OpencodeRuntime {
 
     private lateinit var appContext: Context
     private var process: java.lang.Process? = null
-    private var generation = 0
+    @Volatile private var generation = 0
     @Volatile private var cancelStart = false
 
     private val tools = mapOf(
@@ -78,6 +78,7 @@ object OpencodeRuntime {
         val nativeDir = File(ctx.applicationInfo.nativeLibraryDir)
         val binary = File(nativeDir, "libopencode.so")
         if (_state.value.phase == OpencodeRuntimePhase.RUNNING || _state.value.phase == OpencodeRuntimePhase.STARTING) return
+        val requestedGen = generation
         // Fetch `/models` for providers that have no cached list yet before writing opencode.json.
         // Runs outside the runtime lock so stop() is never blocked on network I/O.
         runCatching {
@@ -92,6 +93,8 @@ object OpencodeRuntime {
         synchronized(lock) {
             val phase = _state.value.phase
             if (phase == OpencodeRuntimePhase.RUNNING || phase == OpencodeRuntimePhase.STARTING) return
+            // stop() was called while the provider lists were loading.
+            if (generation != requestedGen) return
             generation += 1
             myGen = generation
             cancelStart = false

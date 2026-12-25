@@ -74,6 +74,22 @@ class WorkspaceFileToolsTest {
     }
 
     @Test
+    fun syncKeepsTheNewerFile() {
+        assertEquals(false, NatterProjects.shouldReplace(targetLength = 5, targetModified = 200, sourceLength = 9, sourceModified = 100))
+        assertEquals(true, NatterProjects.shouldReplace(targetLength = 5, targetModified = 100, sourceLength = 5, sourceModified = 200))
+        assertEquals(true, NatterProjects.shouldReplace(targetLength = 5, targetModified = 100, sourceLength = 9, sourceModified = 100))
+        assertEquals(false, NatterProjects.shouldReplace(targetLength = 5, targetModified = 0, sourceLength = 5, sourceModified = 100))
+    }
+
+    @Test
+    fun longToolInputStaysValidJson() {
+        val state = JSONObject().put("input", JSONObject().put("filePath", "a.kt").put("content", "x".repeat(9_000)))
+        val input = JSONObject(OpencodeClient("http://127.0.0.1", "").toolInput(state))
+        assertEquals("a.kt", input.getString("filePath"))
+        assertEquals(1_500, input.getString("content").length)
+    }
+
+    @Test
     fun credentialFilesAreNeverSyncedBetweenPhoneAndLaptop() {
         listOf(".env", ".env.local", "auth.json", "opencode.json", ".npmrc", ".netrc", ".pypirc", "server.pem", "tls.key", "id_rsa", "id_ed25519.pub")
             .forEach { assert(NatterProjects.isCredentialFile(it)) { "expected $it to be credential-like" } }

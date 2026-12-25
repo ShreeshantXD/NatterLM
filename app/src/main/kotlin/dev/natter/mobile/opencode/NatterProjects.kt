@@ -141,7 +141,20 @@ object NatterProjects {
             ?: throw IOException("\"${project.name}\" is no longer in ${treeName(ctx).ifBlank { "Documents" }}.")
         if (!folder.canRead()) throw IOException("Natter cannot read \"${project.name}\".")
         project.directory.mkdirs()
-        syncDirDown(ctx, folder, project.directory, SyncBudget())
+        val present = mutableSetOf<String>()
+        syncDirDown(ctx, folder, project.directory, SyncBudget(), "", present)
+        // Only files that were in Documents at the last sync count as deleted there; anything else is new, unsynced work.
+        // An empty listing is ignored because Android also returns one when Documents cannot be read.
+        val manifest = manifestFile(project)
+        if (present.isNotEmpty() && manifest.isFile) {
+            manifest.readLines().filter { it.isNotEmpty() && it !in present }.forEach { path ->
+                val local = File(project.directory, path)
+                if (!local.isFile || local.lastModified() > manifest.lastModified() || !local.delete()) return@forEach
+                var parent = local.parentFile
+                while (parent != null && parent != project.directory && parent.delete()) parent = parent.parentFile
+            }
+        }
+        manifest.writeText(present.joinToString("\n"))
     }
 
     @Synchronized
@@ -155,7 +168,9 @@ object NatterProjects {
         val folder = root.findFile(project.name)?.takeIf { it.isDirectory }
             ?: root.createDirectory(project.name)
             ?: throw IOException("Could not recreate the \"${project.name}\" folder in Documents.")
-        syncDirUp(ctx, project.directory, folder, SyncBudget())
+        val present = mutableSetOf<String>()
+        syncDirUp(ctx, project.directory, folder, SyncBudget(), "", present)
+        manifestFile(project).writeText(present.joinToString("\n"))
     }
 
     /** Lists workspace files (newest listing is cheap enough for the in-app workspace browser). */
@@ -197,6 +212,14 @@ object NatterProjects {
         return CodeProject(slug, name, folderUri, dir)
     }
 
+    /** Relative paths that existed both on the phone and in Documents after the last sync. */
+    private fun manifestFile(project: CodeProject) = File(project.directory.parentFile, "${project.slug}.synced")
+
+    /** Newer wins; the length decides only when the times are equal or unknown. */
+    internal fun shouldReplace(targetLength: Long, targetModified: Long, sourceLength: Long, sourceModified: Long): Boolean =
+        if (targetModified <= 0 || sourceModified <= 0 || targetModified == sourceModified) targetLength != sourceLength
+        else sourceModified > targetModified
+
     private fun homeDir(ctx: Context): File = File(ctx.filesDir, "opencode/home")
     private fun projectsDir(ctx: Context): File = File(homeDir(ctx), "projects").apply { mkdirs() }
 
@@ -218,41 +241,31 @@ object NatterProjects {
         return name
     }
 
-    private fun syncDirDown(ctx: Context, docDir: DocumentFile, destDir: File, budget: SyncBudget) {
+    private fun syncDirDown(ctx: Context, docDir: DocumentFile, destDir: File, budget: SyncBudget, prefix: String, present: MutableSet<String>) {
         val children = runCatching { docDir.listFiles() }.getOrElse {
             throw IOException("Cannot list a folder in Documents: ${it.message ?: "permission denied"}")
         }
-        val keep = mutableSetOf<String>()
         for (doc in children) {
             val name = safeName(doc.name) ?: continue
             if (isCredentialFile(name)) continue
             if (doc.isDirectory) {
                 if (name in SKIP_DIRS) continue
-                keep += name
                 val subDir = File(destDir, name)
                 if (!subDir.isDirectory && subDir.exists()) subDir.delete()
                 subDir.mkdirs()
-                syncDirDown(ctx, doc, subDir, budget)
+                syncDirDown(ctx, doc, subDir, budget, "$prefix$name/", present)
             } else if (doc.isFile) {
-                keep += name
+                present += prefix + name
                 budget.addFile(doc.length())
                 copyDocToFile(ctx, doc, File(destDir, name))
             }
-        }
-        destDir.listFiles()?.forEach { local ->
-            if (local.name !in keep && local.name !in SKIP_DIRS) local.deleteRecursively()
         }
         budget.check()
     }
 
     private fun copyDocToFile(ctx: Context, doc: DocumentFile, dest: File) {
-        val docLength = doc.length()
         val docModified = doc.lastModified()
-        if (dest.isFile && docLength >= 0 && dest.length() == docLength &&
-            (docModified <= 0 || dest.lastModified() >= docModified)
-        ) {
-            return
-        }
+        if (dest.isFile && !shouldReplace(dest.length(), dest.lastModified(), doc.length(), docModified)) return
         val parent = dest.parentFile ?: return
         val tmp = File(parent, ".${dest.name}.natter-tmp")
         val input = ctx.contentResolver.openInputStream(doc.uri)
@@ -271,7 +284,7 @@ object NatterProjects {
         if (docModified > 0) dest.setLastModified(docModified)
     }
 
-    private fun syncDirUp(ctx: Context, localDir: File, docDir: DocumentFile, budget: SyncBudget) {
+    private fun syncDirUp(ctx: Context, localDir: File, docDir: DocumentFile, budget: SyncBudget, prefix: String, present: MutableSet<String>) {
         val entries = localDir.listFiles()?.sortedBy { it.name } ?: return
         for (local in entries) {
             val name = safeName(local.name) ?: continue
@@ -280,20 +293,20 @@ object NatterProjects {
                 val subDoc = docDir.findFile(name)?.takeIf { it.isDirectory }
                     ?: docDir.createDirectory(name)
                     ?: throw IOException("Could not create folder $name in Documents.")
-                syncDirUp(ctx, local, subDoc, budget)
+                syncDirUp(ctx, local, subDoc, budget, "$prefix$name/", present)
             } else if (local.isFile) {
                 budget.addFile(local.length())
                 var doc = docDir.findFile(name)?.takeIf { it.isFile }
+                val created = doc == null || doc.name != name
                 if (doc == null || doc.name != name) {
                     if (doc != null) runCatching { doc.delete() }
                     doc = createNamedFile(ctx, docDir, name)
                         ?: throw IOException("Could not create $name in Documents.")
                 }
-                val localModified = local.lastModified()
-                val docModified = doc.lastModified()
-                val same = doc.length() == local.length() &&
-                    (localModified <= 0 || docModified <= 0 || docModified >= localModified)
-                if (!same) writeFileToDoc(ctx, doc, local)
+                if (created || shouldReplace(doc.length(), doc.lastModified(), local.length(), local.lastModified())) {
+                    writeFileToDoc(ctx, doc, local)
+                }
+                present += prefix + name
                 budget.check()
             }
         }
@@ -317,8 +330,14 @@ object NatterProjects {
         val output = runCatching { ctx.contentResolver.openOutputStream(doc.uri, "wt") }.getOrNull()
             ?: runCatching { ctx.contentResolver.openOutputStream(doc.uri, "w") }.getOrNull()
             ?: throw IOException("Cannot write ${local.name} to Documents.")
-        output.use { dst ->
-            local.inputStream().use { src -> src.copyTo(dst, 64 * 1024) }
+        try {
+            output.use { dst ->
+                local.inputStream().use { src -> src.copyTo(dst, 64 * 1024) }
+            }
+        } catch (failure: IOException) {
+            // Keep the complete phone copy newer than the half-written one, or the next sync would pull that down.
+            local.setLastModified(System.currentTimeMillis() + 2_000)
+            throw failure
         }
         val writtenModified = runCatching { doc.lastModified() }.getOrDefault(0L)
         if (writtenModified > 0) local.setLastModified(writtenModified)

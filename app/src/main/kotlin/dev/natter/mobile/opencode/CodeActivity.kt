@@ -135,6 +135,8 @@ class CodeActivity : ComponentActivity() {
     }
 }
 
+private const val STREAM_LOST = "Event stream disconnected:"
+
 @Composable
 private fun CodeScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -272,6 +274,11 @@ private fun CodeScreen(onBack: () -> Unit) {
     suspend fun loadPermissions(c: OpencodeClient, id: String) {
         val loaded = c.permissions(id)
         if (sessionId == id) pendingPermissions = loaded
+    }
+
+    suspend fun loadBusy(c: OpencodeClient, id: String) {
+        val active = id in c.activeSessions()
+        if (sessionId == id) busy = active
     }
 
     fun syncProjectUp() {
@@ -434,6 +441,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                 }
                 runCatching { loadMessages(c, sessionId) }
                 runCatching { loadPermissions(c, sessionId) }
+                runCatching { loadBusy(c, sessionId) }
             }
             if (models.none { it.providerID == providerIDForSource(activeProviderId) }) {
                 launch {
@@ -452,61 +460,74 @@ private fun CodeScreen(onBack: () -> Unit) {
             error = "Runtime is up, but /api/info failed: ${t.message ?: t.javaClass.simpleName}"
         }
 
-        try {
-            c.events().collect { event ->
-                val type = event.data.optString("type").ifBlank { event.event }
-                val payload = event.data.optJSONObject("data") ?: JSONObject()
-                val sid = payload.optString("sessionID")
-                when (type) {
-                    "session.created", "session.renamed", "session.deleted", "session.model.selected", "session.agent.selected" -> {
-                        sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(sessions)
-                    }
-                    "session.text.delta" -> {
-                        if (sid == activeSessionId) streamingText += payload.optString("delta")
-                    }
-                    "session.text.ended" -> {
-                        if (sid == activeSessionId) {
-                            streamingText = ""
-                            runCatching { loadMessages(c, sid) }.onFailure { error = it.message ?: "Refresh failed" }
+        while (true) {
+            try {
+                c.events().collect { event ->
+                    val type = event.data.optString("type").ifBlank { event.event }
+                    val payload = event.data.optJSONObject("data") ?: JSONObject()
+                    val sid = payload.optString("sessionID")
+                    when (type) {
+                        "session.created", "session.renamed", "session.deleted", "session.model.selected", "session.agent.selected" -> {
+                            sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(sessions)
                         }
-                    }
-                    "session.tool.called", "session.tool.success", "session.tool.failed" -> {
-                        if (sid == activeSessionId) {
-                            runCatching { loadMessages(c, sid) }.onFailure { error = it.message ?: "Refresh failed" }
+                        "session.text.delta" -> {
+                            if (sid == activeSessionId) streamingText += payload.optString("delta")
                         }
-                        if (type != "session.tool.called") syncProjectUp()
-                    }
-                    "session.execution.started" -> {
-                        if (sid == activeSessionId) {
-                            busy = true
-                            streamingText = ""
-                        }
-                    }
-                    "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted" -> {
-                        if (sid == activeSessionId) {
-                            busy = false
-                            streamingText = ""
-                            if (type == "session.execution.failed") {
-                                error = payload.opt("error")?.toString()?.takeIf { it != "null" } ?: "Agent execution failed"
+                        "session.text.ended" -> {
+                            if (sid == activeSessionId) {
+                                streamingText = ""
+                                runCatching { loadMessages(c, sid) }.onFailure { error = it.message ?: "Refresh failed" }
                             }
-                            runCatching { loadMessages(c, sid) }.onFailure { error = it.message ?: "Refresh failed" }
-                            runCatching { loadPermissions(c, sid) }
                         }
-                        syncProjectUp()
-                    }
-                    "permission.asked", "permission.replied" -> {
-                        if (sid == activeSessionId) {
-                            runCatching { loadPermissions(c, sid) }
+                        "session.tool.called", "session.tool.success", "session.tool.failed" -> {
+                            if (sid == activeSessionId) {
+                                runCatching { loadMessages(c, sid) }.onFailure { error = it.message ?: "Refresh failed" }
+                            }
+                            if (type != "session.tool.called") syncProjectUp()
                         }
-                    }
-                    "model.updated", "config.updated" -> {
-                        runCatching { loadModelSnapshot(c) }.getOrNull()?.let { applyModelSnapshot(it) }
+                        "session.execution.started" -> {
+                            if (sid == activeSessionId) {
+                                busy = true
+                                streamingText = ""
+                            }
+                        }
+                        "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted" -> {
+                            if (sid == activeSessionId) {
+                                busy = false
+                                streamingText = ""
+                                if (type == "session.execution.failed") {
+                                    error = payload.opt("error")?.toString()?.takeIf { it != "null" } ?: "Agent execution failed"
+                                }
+                                runCatching { loadMessages(c, sid) }.onFailure { error = it.message ?: "Refresh failed" }
+                                runCatching { loadPermissions(c, sid) }
+                            }
+                            syncProjectUp()
+                        }
+                        "permission.asked", "permission.replied" -> {
+                            if (sid == activeSessionId) {
+                                runCatching { loadPermissions(c, sid) }
+                            }
+                        }
+                        "model.updated", "config.updated" -> {
+                            runCatching { loadModelSnapshot(c) }.getOrNull()?.let { applyModelSnapshot(it) }
+                        }
                     }
                 }
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                error = "$STREAM_LOST ${t.message ?: t.javaClass.simpleName}"
             }
-        } catch (t: Throwable) {
-            if (t is CancellationException) throw t
-            error = "Event stream disconnected: ${t.message ?: t.javaClass.simpleName}"
+            // Reconnect, and catch up on whatever happened while disconnected.
+            delay(1_500)
+            streamingText = ""
+            val sid = sessionId
+            runCatching {
+                if (sid.isNotBlank()) {
+                    loadMessages(c, sid)
+                    loadPermissions(c, sid)
+                    loadBusy(c, sid)
+                }
+            }.onSuccess { if (error.startsWith(STREAM_LOST)) error = "" }
         }
     }
 
@@ -551,6 +572,7 @@ private fun CodeScreen(onBack: () -> Unit) {
         scope.launch {
             runCatching { loadMessages(c, session.id) }.onFailure { error = it.message ?: "Failed to load messages" }
             runCatching { loadPermissions(c, session.id) }
+            runCatching { loadBusy(c, session.id) }
         }
     }
 
@@ -583,70 +605,43 @@ private fun CodeScreen(onBack: () -> Unit) {
         val c = client ?: return
         val text = prompt.trim()
         if (text.isBlank() || busy) return
-        if (text.startsWith("/")) {
+        val command = if (text.startsWith("/")) {
             val slashName = text.removePrefix("/").substringBefore(" ").trim()
-            val slashArgs = text.removePrefix("/").let { body ->
-                if (body.contains(" ")) body.substringAfter(" ").trim() else ""
-            }
             if (slashName.equals("new", true)) {
                 prompt = ""
                 createNewSession()
                 return
             }
-            val serverCommand = commands.firstOrNull { it.name.equals(slashName, ignoreCase = true) }
-            if (serverCommand == null) {
+            commands.firstOrNull { it.name.equals(slashName, ignoreCase = true) } ?: run {
                 error = "Unknown slash command /$slashName"
                 return
             }
-            scope.launch {
-                error = ""
-                try {
-                    var id = sessionId
-                    if (id.isBlank()) {
-                        val created = c.createSession(agent = selectedAgent.ifBlank { null }, model = selectedModel)
-                        id = created.id
-                        sessionId = id
-                        pendingPermissions = emptyList()
-                        sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(sessions)
-                    } else {
-                        selectedModel?.let { runCatching { c.setModel(id, it) } }
-                    }
-                    prompt = ""
-                    busy = true
-                    streamingText = ""
-                    c.runCommand(id, serverCommand.name, slashArgs)
-                    messages = c.messages(id)
-                } catch (t: Throwable) {
-                    if (t is CancellationException) throw t
-                    busy = false
-                    error = t.message ?: t.javaClass.simpleName
-                }
-            }
-            return
-        }
+        } else null
+        // Set before the first network call, so a second tap cannot send twice.
+        prompt = ""
+        busy = true
+        streamingText = ""
+        error = ""
         scope.launch {
-            error = ""
+            var id = sessionId
             try {
-                var id = sessionId
                 if (id.isBlank()) {
-                    val created = c.createSession(agent = selectedAgent.ifBlank { null }, model = selectedModel)
-                    id = created.id
+                    id = c.createSession(agent = selectedAgent.ifBlank { null }, model = selectedModel).id
                     sessionId = id
                     pendingPermissions = emptyList()
                     sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(sessions)
                 } else {
                     selectedModel?.let { runCatching { c.setModel(id, it) } }
                 }
-                prompt = ""
-                busy = true
-                streamingText = ""
-                c.prompt(id, text)
-                messages = c.messages(id)
+                if (command != null) c.runCommand(id, command.name, text.substringAfter(" ", "").trim()) else c.prompt(id, text)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                busy = false
+                if (sessionId == id) busy = false
+                if (prompt.isBlank()) prompt = text
                 error = t.message ?: t.javaClass.simpleName
+                return@launch
             }
+            runCatching { loadMessages(c, id) }.onFailure { error = it.message ?: "Refresh failed" }
         }
     }
 
@@ -658,8 +653,8 @@ private fun CodeScreen(onBack: () -> Unit) {
             error = ""
             try {
                 c.replyPermission(sid, permission.id, decision)
-                pendingPermissions = c.permissions(sid)
-                if (sid == sessionId) messages = c.messages(sid)
+                loadPermissions(c, sid)
+                loadMessages(c, sid)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
                 error = t.message ?: t.javaClass.simpleName

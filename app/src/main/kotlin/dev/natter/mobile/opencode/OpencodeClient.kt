@@ -1,10 +1,10 @@
 package dev.natter.mobile.opencode
 
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
+import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
-import kotlinx.coroutines.flow.flow
-import kotlinx.coroutines.flow.flowOn
+import kotlinx.coroutines.flow.callbackFlow
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import okhttp3.Credentials
 import okhttp3.MediaType.Companion.toMediaType
@@ -16,7 +16,6 @@ import org.json.JSONObject
 import java.io.IOException
 import java.net.URLEncoder
 import java.util.concurrent.TimeUnit
-import kotlin.coroutines.coroutineContext
 
 data class OpencodeSession(
     val id: String,
@@ -204,14 +203,14 @@ class OpencodeClient(baseUrl: String, password: String) {
         }
 
     suspend fun messages(sessionId: String): List<OpencodeMessage> = withContext(Dispatchers.IO) {
-        val array = getJson("/api/session/${enc(sessionId)}/message?order=asc&limit=200")
+        val array = getJson("/api/session/${enc(sessionId)}/message?order=desc&limit=200")
             .optJSONArray("data") ?: JSONArray()
         buildList {
             for (i in 0 until array.length()) {
                 val item = array.optJSONObject(i) ?: continue
                 parseMessage(item)?.let { add(it) }
             }
-        }
+        }.asReversed()
     }
 
     suspend fun prompt(sessionId: String, text: String) {
@@ -263,7 +262,7 @@ class OpencodeClient(baseUrl: String, password: String) {
         }
     }
 
-    fun events(): Flow<OpencodeEvent> = flow {
+    fun events(): Flow<OpencodeEvent> = callbackFlow {
         val request = Request.Builder()
             .url("$cleanBase/api/event")
             .header("Authorization", auth)
@@ -272,40 +271,41 @@ class OpencodeClient(baseUrl: String, password: String) {
             .get()
             .build()
         val call = sseClient.newCall(request)
-        val job = coroutineContext[Job]
-        val handle = job?.invokeOnCompletion { call.cancel() }
-        try {
-            call.execute().use { response ->
-                if (!response.isSuccessful) throw IOException("Event stream returned HTTP ${response.code}")
-                val source = response.body?.source() ?: return@flow
-                var eventName = "message"
-                val data = StringBuilder()
-                while (true) {
-                    val line = source.readUtf8Line() ?: break
-                    when {
-                        line.isEmpty() -> {
-                            if (data.isNotEmpty()) {
-                                parseEventData(data.toString())?.let { emit(OpencodeEvent(eventName, it)) }
-                                data.clear()
+        launch(Dispatchers.IO) {
+            try {
+                call.execute().use { response ->
+                    if (!response.isSuccessful) throw IOException("Event stream returned HTTP ${response.code}")
+                    val source = response.body?.source() ?: throw IOException("Event stream was empty")
+                    var eventName = "message"
+                    val data = StringBuilder()
+                    while (true) {
+                        val line = source.readUtf8Line() ?: break
+                        when {
+                            line.isEmpty() -> {
+                                if (data.isNotEmpty()) {
+                                    parseEventData(data.toString())?.let { send(OpencodeEvent(eventName, it)) }
+                                    data.clear()
+                                }
+                                eventName = "message"
                             }
-                            eventName = "message"
+                            line.startsWith(":") -> Unit
+                            line.startsWith("event:") -> eventName = line.removePrefix("event:").trim()
+                            line.startsWith("data:") -> {
+                                if (data.isNotEmpty()) data.append('\n')
+                                data.append(line.removePrefix("data:").trimStart())
+                            }
+                            line.startsWith("id:") -> Unit
                         }
-                        line.startsWith(":") -> Unit
-                        line.startsWith("event:") -> eventName = line.removePrefix("event:").trim()
-                        line.startsWith("data:") -> {
-                            if (data.isNotEmpty()) data.append('\n')
-                            data.append(line.removePrefix("data:").trimStart())
-                        }
-                        line.startsWith("id:") -> Unit
                     }
                 }
+                close()
+            } catch (e: IOException) {
+                close(e)
             }
-        } catch (e: IOException) {
-            if (coroutineContext[Job]?.isActive == true) throw e
-        } finally {
-            handle?.dispose()
         }
-    }.flowOn(Dispatchers.IO)
+        // Cancelling the call is the only way to end a read that is waiting for the next event.
+        awaitClose { call.cancel() }
+    }
 
     private fun parseEventData(raw: String): JSONObject? {
         runCatching { return JSONObject(raw) }
@@ -399,7 +399,7 @@ class OpencodeClient(baseUrl: String, password: String) {
                                         type = "tool",
                                         name = part.optString("name").ifBlank { "tool" },
                                         status = state.optString("status"),
-                                        input = state.opt("input")?.toString().orEmpty().take(1_500),
+                                        input = toolInput(state),
                                         output = toolOutput(state).take(4_000),
                                     ),
                                 )
@@ -424,6 +424,14 @@ class OpencodeClient(baseUrl: String, password: String) {
             }
             else -> null
         }
+    }
+
+    /** Shortens long values, not the JSON text, so the result still parses. */
+    internal fun toolInput(state: JSONObject): String {
+        val input = state.optJSONObject("input") ?: return state.opt("input")?.toString().orEmpty().take(1_500)
+        return JSONObject().apply {
+            input.keys().forEach { key -> put(key, input.get(key).let { if (it is String) it.take(1_500) else it }) }
+        }.toString()
     }
 
     private fun toolOutput(state: JSONObject): String {

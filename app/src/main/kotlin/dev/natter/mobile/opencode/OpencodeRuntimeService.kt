@@ -12,6 +12,8 @@ import android.content.IntentFilter
 import android.content.pm.ServiceInfo
 import android.os.Build
 import android.os.IBinder
+import android.util.Log
+import androidx.core.content.ContextCompat
 import org.json.JSONObject
 import java.net.HttpURLConnection
 import java.net.URL
@@ -39,12 +41,12 @@ class OpencodeRuntimeService : Service() {
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL_ID, "Code agent runtime", NotificationManager.IMPORTANCE_LOW),
         )
-        val filter = IntentFilter(OpencodeRuntime.ACTION_RUNTIME_EXITED)
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            registerReceiver(exitReceiver, filter, Context.RECEIVER_NOT_EXPORTED)
-        } else {
-            registerReceiver(exitReceiver, filter)
-        }
+        ContextCompat.registerReceiver(
+            this,
+            exitReceiver,
+            IntentFilter(OpencodeRuntime.ACTION_RUNTIME_EXITED),
+            ContextCompat.RECEIVER_NOT_EXPORTED,
+        )
         watchdog.scheduleAtFixedRate(
             { checkIdle() },
             IDLE_CHECK_INTERVAL_MS,
@@ -212,8 +214,9 @@ class OpencodeRuntimeService : Service() {
 
         fun start(context: Context) {
             val intent = Intent(context, OpencodeRuntimeService::class.java).setAction(ACTION_START)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) context.startForegroundService(intent)
-            else context.startService(intent)
+            // Android refuses this once the app is in the background; the screen starts the runtime again when it returns.
+            runCatching { context.startForegroundService(intent) }
+                .onFailure { Log.w("OpencodeRuntime", "runtime service not started: ${it.message}") }
         }
 
         fun stop(context: Context) {
