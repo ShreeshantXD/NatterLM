@@ -20,6 +20,7 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.FastOutSlowInEasing
@@ -151,6 +152,8 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Shape
@@ -1550,6 +1553,10 @@ private fun NatterScreen(
         }
     }
 
+    val launchEntry = remember { Animatable(0f) }
+    LaunchedEffect(Unit) {
+        launchEntry.animateTo(1f, tween(durationMillis = 560, easing = FastOutSlowInEasing))
+    }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
@@ -1587,7 +1594,18 @@ private fun NatterScreen(
             }
         },
     ) {
-    Surface(modifier = Modifier.fillMaxSize(), color = Ink) {
+    Surface(
+        modifier = Modifier
+            .fillMaxSize()
+            .graphicsLayer {
+                alpha = launchEntry.value
+                val scale = 0.97f + 0.03f * launchEntry.value
+                scaleX = scale
+                scaleY = scale
+                transformOrigin = TransformOrigin.Center
+            },
+        color = Ink,
+    ) {
         Box(
             modifier = Modifier
                 .fillMaxSize()

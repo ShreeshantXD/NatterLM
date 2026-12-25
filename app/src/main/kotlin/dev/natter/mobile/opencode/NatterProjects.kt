@@ -83,7 +83,6 @@ object NatterProjects {
             ?: uri.lastPathSegment?.substringAfterLast(':')?.substringAfterLast('/').orEmpty()
     }
 
-    @Synchronized
     fun listProjects(context: Context): List<CodeProject> {
         val ctx = context.applicationContext
         val projects = mutableListOf(localProject(ctx))
@@ -101,7 +100,6 @@ object NatterProjects {
         return projects
     }
 
-    @Synchronized
     fun active(context: Context): CodeProject {
         val ctx = context.applicationContext
         val projects = listProjects(ctx)

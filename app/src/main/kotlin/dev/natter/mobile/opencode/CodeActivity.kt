@@ -231,12 +231,11 @@ private fun CodeScreen(onBack: () -> Unit) {
         val active = withContext(Dispatchers.IO) { runCatching { NatterProjects.active(context) }.getOrNull() }
         projects = loadedProjects
         activeProject = active
-        if (active?.folderUri != null) {
-            withContext(Dispatchers.IO) {
-                runCatching { NatterProjects.syncDown(context, active) }
-            }
-        }
         bootstrapped = true
+        // Never hold runtime startup behind Documents sync: a slow SAF copy or a sync still finishing from onStop used to block reopening.
+        if (active?.folderUri != null) {
+            launch(Dispatchers.IO) { runCatching { NatterProjects.syncDown(context, active) } }
+        }
     }
 
     LaunchedEffect(bootstrapped, uiActive, runtime.phase, stoppedByUser) {
