@@ -7,7 +7,8 @@ The current client is a single native Android application using Kotlin, Jetpack 
 Important source files:
 
 - `app/src/main/kotlin/dev/natter/mobile/MainActivity.kt` — Compose screen, chat state orchestration, model/provider picker, composer, message rendering, settings, attachment UI, and follow-latest behavior.
-- `app/src/main/kotlin/dev/natter/mobile/ReplyViewModel.kt` — long-lived reply stream, status/state updates, notification decisions, and native `SmoothStream`.
+- `app/src/main/kotlin/dev/natter/mobile/ReplyViewModel.kt` — long-lived reply stream, status/state updates, and notification decisions.
+- `app/src/main/kotlin/dev/natter/mobile/ReplyMotion.kt` — how a reply appears in both chats: word pacing, soft fade, and gliding follow-latest scroll.
 - `app/src/main/kotlin/dev/natter/mobile/OllamaClient.kt` — Ollama REST and streaming client, discovery support, model operations, and backend abstraction.
 - `app/src/main/kotlin/dev/natter/mobile/OpenAiCompatibleBackend.kt` — OpenAI-compatible provider requests and stream parsing.
 - `app/src/main/kotlin/dev/natter/mobile/ApiProviderStore.kt` — saved custom API provider profiles and encrypted API key handling.
@@ -18,7 +19,7 @@ Important source files:
 
 ## Reply flow
 
-`MainActivity` starts a request through the selected `InferenceBackend`. `ReplyViewModel.start` owns the long-lived coroutine and publishes a `ReplyProgress` state flow keyed by chat and message. Provider text and reasoning callbacks pass through separate native `SmoothStream` instances. The visible chat uses a 55 ms default delay between word chunks; background/non-visible-chat replies skip that delay. The current follow-latest loop targets the bottom anchor while the user remains in follow mode.
+`MainActivity` starts a request through the selected `InferenceBackend`. `ReplyViewModel.start` owns the long-lived coroutine and publishes a `ReplyProgress` state flow keyed by chat and message. Provider text and reasoning are published as they arrive. On screen, `ReplyReveal` paces the text word by word and `followEnd` glides to the end while the user remains in follow mode.
 
 When changing stream pacing, keep stop/flush behavior intact: pending text must be flushed on success, failure, cancellation, and stop. Avoid delaying work for chats the user is not viewing.
 

@@ -69,6 +69,27 @@ data class OpencodeMessage(
     val created: Long = 0L,
 )
 
+/** Text the agent is writing now, which the message list does not hold until that part has ended. */
+internal data class OpencodeLiveText(val messageId: String, val text: String)
+
+internal fun assistantText(parts: List<OpencodeMessagePart>): String =
+    parts.filter { it.type == "text" }.joinToString("\n") { it.text }.trim()
+
+/** Puts the live text into its own message, so nothing moves when the finished message replaces it. */
+internal fun List<OpencodeMessage>.withLiveText(live: OpencodeLiveText?): List<OpencodeMessage> {
+    if (live == null || live.text.isBlank()) return this
+    val livePart = OpencodeMessagePart(type = "text", text = live.text)
+    val index = indexOfLast { it.id == live.messageId }
+    if (index < 0) {
+        return this + OpencodeMessage(id = live.messageId, role = "assistant", text = live.text.trim(), parts = listOf(livePart))
+    }
+    val message = this[index]
+    // The runtime adds an empty text part when it starts writing one.
+    val started = message.parts.indexOfLast { it.type == "text" }.takeIf { it >= 0 && live.text.startsWith(message.parts[it].text) }
+    val parts = if (started == null) message.parts + livePart else message.parts.toMutableList().apply { this[started] = livePart }
+    return toMutableList().apply { this[index] = message.copy(text = assistantText(parts), parts = parts) }
+}
+
 data class OpencodeEvent(val event: String, val data: JSONObject)
 
 class OpencodeClient(baseUrl: String, password: String) {
@@ -416,7 +437,7 @@ class OpencodeClient(baseUrl: String, password: String) {
                 OpencodeMessage(
                     id = id,
                     role = "assistant",
-                    text = parts.filter { it.type == "text" }.joinToString("\n") { it.text }.trim(),
+                    text = assistantText(parts),
                     parts = parts,
                     error = error,
                     created = created,

@@ -10,6 +10,7 @@
 - Font picker, and a new logo and opening animation
 
 ### Changed
+- Replies fade in word by word at a steady pace, and the chat glides along, in both chats
 - Runs at the phone's highest refresh rate, and streams replies with less work
 - An optimised release build
 - One consistent style for menus and sheets

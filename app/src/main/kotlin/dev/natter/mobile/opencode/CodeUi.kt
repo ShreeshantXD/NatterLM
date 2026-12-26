@@ -106,6 +106,8 @@ import dev.natter.mobile.ActivityWaitingRow
 import dev.natter.mobile.ApiProviderProfile
 import dev.natter.mobile.ChatActivityStep
 import dev.natter.mobile.MarkdownMessage
+import dev.natter.mobile.ReplyPartVisibility
+import dev.natter.mobile.rememberReplyReveal
 import dev.natter.mobile.MessageStatus
 import dev.natter.mobile.NatterMenu
 import dev.natter.mobile.NatterMenuDivider
@@ -263,6 +265,7 @@ internal fun CodeWaitingRow(label: String, modifier: Modifier = Modifier) {
 internal fun CodeMessageCard(
     message: OpencodeMessage,
     active: Boolean,
+    writing: Boolean = false,
     showAuthorLabel: Boolean = true,
     workspaceDir: File? = null,
     onCopy: () -> Unit,
@@ -309,7 +312,13 @@ internal fun CodeMessageCard(
     }
     val toolCount = steps.count { it.kind == ActivityStepKind.TOOL }
     val activeToolName = message.parts.lastOrNull { it.isActiveTool() }?.name?.takeIf { active }
-    val waitingLabel = activeToolName?.let { toolProgressLabel(it) } ?: "Thinking..."
+    val reveal = rememberReplyReveal(message.id, message.text, active)
+    val replySettled = !active && reveal.visible == message.text
+    val waitingLabel = when {
+        activeToolName != null -> toolProgressLabel(activeToolName)
+        writing -> "Writing..."
+        else -> "Thinking..."
+    }
     var thinkingStartedAt by remember(message.id) { mutableStateOf<Long?>(null) }
     var thinkingElapsedSeconds by remember(message.id) { mutableStateOf(0L) }
 
@@ -338,7 +347,7 @@ internal fun CodeMessageCard(
                     modifier = Modifier.padding(start = 2.dp, bottom = 5.dp),
                 )
             }
-            if (active && steps.isEmpty()) {
+            ReplyPartVisibility(active && steps.isEmpty()) {
                 ActivityWaitingRow(label = waitingLabel)
             }
             if (steps.isNotEmpty()) {
@@ -380,7 +389,7 @@ internal fun CodeMessageCard(
             }
             if (message.text.isNotBlank()) {
                 SelectionContainer {
-                    MarkdownMessage(message.text, onCopyCode)
+                    MarkdownMessage(message.text, onCopyCode, reveal)
                 }
             }
             if (message.error.isNotBlank()) {
@@ -394,7 +403,7 @@ internal fun CodeMessageCard(
             if (message.text.isBlank() && message.error.isBlank() && steps.isEmpty() && !active) {
                 Text("…", style = MaterialTheme.typography.bodyMedium, color = muted)
             }
-            if (message.text.isNotBlank()) {
+            ReplyPartVisibility(message.text.isNotBlank() && replySettled) {
                 Row(
                     modifier = Modifier.fillMaxWidth().padding(start = 2.dp, top = 2.dp),
                     horizontalArrangement = Arrangement.Start,
@@ -403,40 +412,6 @@ internal fun CodeMessageCard(
                     IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Default.ContentCopy, contentDescription = "Copy message", tint = muted, modifier = Modifier.size(18.dp))
                     }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-internal fun CodeStreamingCard(
-    text: String,
-    activeToolName: String?,
-    showAuthorLabel: Boolean = true,
-    onCopyCode: (String) -> Unit,
-) {
-    val colors = MaterialTheme.colorScheme
-    val muted = colors.onSurfaceVariant
-    val label = when {
-        activeToolName != null -> toolProgressLabel(activeToolName)
-        text.isNotBlank() -> "Writing..."
-        else -> "Thinking..."
-    }
-    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.Start) {
-        Column(Modifier.fillMaxWidth()) {
-            if (showAuthorLabel) {
-                Text(
-                    "NatterCode",
-                    color = muted,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(start = 2.dp, bottom = 5.dp),
-                )
-            }
-            ActivityWaitingRow(label = label)
-            if (text.isNotBlank()) {
-                SelectionContainer {
-                    MarkdownMessage(text, onCopyCode)
                 }
             }
         }

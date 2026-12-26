@@ -17,8 +17,10 @@ import androidx.lifecycle.ViewModelProvider
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.shrinkVertically
 import androidx.compose.animation.slideInVertically
 import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
@@ -217,7 +219,6 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import kotlinx.coroutines.Dispatchers
-import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
@@ -512,8 +513,6 @@ private fun NatterScreen(
     var jumpButtonVisible by remember { mutableStateOf(false) }
     var jumpButtonTimer by remember { mutableStateOf(0) }
     var scrollInteractionVersion by remember { mutableStateOf(0) }
-    var autoScrollJob by remember { mutableStateOf<Job?>(null) }
-    var autoScrollJobToken by remember { mutableStateOf(0) }
 
     var endpoint by rememberSaveable { mutableStateOf(preferences.getString("endpoint", "") ?: "") }
     var selectedModel by rememberSaveable { mutableStateOf(preferences.getString("model", "") ?: "") }
@@ -736,32 +735,9 @@ private fun NatterScreen(
         pendingAttachments = emptyList()
     }
 
-    fun cancelAutoScroll() {
-        autoScrollJobToken++
-        autoScrollJob?.cancel()
-        autoScrollJob = null
-    }
-
-    fun startAutoScrollIfNeeded() {
-        if (!followLatest || !listState.canScrollForward || autoScrollJob?.isActive == true) return
-        val token = ++autoScrollJobToken
-        autoScrollJob = scope.launch {
-            try {
-                delay(45)
-                while (followLatest && listState.canScrollForward) {
-                    listState.animateScrollToItem(messages.size)
-                    if (followLatest && listState.canScrollForward) delay(45)
-                }
-            } finally {
-                if (autoScrollJobToken == token) autoScrollJob = null
-            }
-        }
-    }
-
     fun noteManualChatInteraction() {
         followLatest = false
         scrollInteractionVersion++
-        cancelAutoScroll()
         if (messages.isNotEmpty()) {
             jumpButtonVisible = true
             jumpButtonTimer++
@@ -769,10 +745,8 @@ private fun NatterScreen(
     }
 
     fun jumpToLatest() {
-        cancelAutoScroll()
         followLatest = true
         jumpButtonVisible = false
-        startAutoScrollIfNeeded()
     }
 
     fun setThinkingEffort(value: String?) {
@@ -844,17 +818,7 @@ private fun NatterScreen(
                 }
             }
         }
-        launch {
-            snapshotFlow {
-                val latest = messages.lastOrNull()
-                val contentKey = latest?.let {
-                    "${messages.size}:${it.id}:${it.content.length}:${it.thinkingContent?.length ?: 0}:$followLatest:$scrollInteractionVersion"
-                }
-                contentKey to listState.canScrollForward
-            }.collect { (contentKey, canScrollForward) ->
-                if (contentKey != null && followLatest && canScrollForward) startAutoScrollIfNeeded()
-            }
-        }
+        launch { listState.followEnd { followLatest } }
     }
 
     fun persistCurrentChat() {
@@ -1184,7 +1148,6 @@ private fun NatterScreen(
 
     fun startNewChat(incognito: Boolean = false) {
         persistCurrentChat()
-        cancelAutoScroll()
         followLatest = true
         jumpButtonVisible = false
         leaveIncognitoChat()
@@ -1203,7 +1166,6 @@ private fun NatterScreen(
 
     fun openChat(conversation: LocalConversation) {
         persistCurrentChat()
-        cancelAutoScroll()
         followLatest = true
         jumpButtonVisible = false
         leaveIncognitoChat()
@@ -1251,7 +1213,6 @@ private fun NatterScreen(
     fun deleteChat(id: String) {
         replyViewModel.discard(id)
         if (conversationId == id) {
-            cancelAutoScroll()
             followLatest = true
             jumpButtonVisible = false
             messages.flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
@@ -2576,6 +2537,11 @@ private fun MessageBubble(
     val Muted = MaterialTheme.colorScheme.onSurfaceVariant
     val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
     val isUser = message.role == "user"
+    val isLiveMessage = message.status == MessageStatus.WAITING || message.status == MessageStatus.STREAMING
+    val reveal = if (isUser) null else rememberReplyReveal(message.id, message.content, isLiveMessage)
+    val replyStarted = if (reveal == null) message.content.isNotBlank() else reveal.visible.isNotBlank()
+    // The last words may still be appearing after the model has finished.
+    val replySettled = !isLiveMessage && (reveal == null || reveal.visible == message.content)
     var errorDetailsExpanded by remember(message.id) { mutableStateOf(false) }
     var thinkingStartedAt by remember(message.id) { mutableStateOf<Long?>(null) }
     var thinkingElapsedSeconds by remember(message.id) { mutableStateOf(0L) }
@@ -2583,7 +2549,7 @@ private fun MessageBubble(
         if (message.activitySteps.isNotEmpty()) {
             message.activitySteps
         } else if (!message.thinkingContent.isNullOrBlank()) {
-            val activeFallback = (message.status == MessageStatus.WAITING || message.status == MessageStatus.STREAMING) && message.content.isBlank()
+            val activeFallback = isLiveMessage && message.content.isBlank()
             listOf(
                 ChatActivityStep(
                     id = "fallback-thinking-${message.id}",
@@ -2597,11 +2563,10 @@ private fun MessageBubble(
             emptyList()
         }
     }
-    val isLiveMessage = message.status == MessageStatus.WAITING || message.status == MessageStatus.STREAMING
     val activityInProgress = isLiveMessage && (
         effectiveSteps.any { it.status == ActivityStepStatus.RUNNING } ||
             !toolStatus.isNullOrBlank() ||
-            (message.content.isBlank() && effectiveSteps.isEmpty())
+            (!replyStarted && effectiveSteps.isEmpty())
         )
     LaunchedEffect(isLiveMessage, activityInProgress) {
         if (activityInProgress) {
@@ -2628,7 +2593,7 @@ private fun MessageBubble(
                     maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
                 )
-                if (activityInProgress && effectiveSteps.isEmpty()) {
+                ReplyPartVisibility(activityInProgress && effectiveSteps.isEmpty()) {
                     ActivityWaitingRow(toolStatus?.takeIf { it.isNotBlank() } ?: "Thinking...")
                 }
             }
@@ -2639,8 +2604,7 @@ private fun MessageBubble(
             ) {
                 Column(
                     Modifier
-                        .padding(horizontal = if (isUser) 15.dp else 2.dp, vertical = if (isUser) { if (compact) 9.dp else 12.dp } else 3.dp)
-                        .animateContentSize(animationSpec = androidx.compose.animation.core.spring(stiffness = 900f)),
+                        .padding(horizontal = if (isUser) 15.dp else 2.dp, vertical = if (isUser) { if (compact) 9.dp else 12.dp } else 3.dp),
                 ) {
                     if (message.attachments.isNotEmpty()) {
                         AttachmentStrip(
@@ -2658,6 +2622,7 @@ private fun MessageBubble(
                         Column(
                             modifier = Modifier
                                 .fillMaxWidth()
+                                .animateContentSize(animationSpec = androidx.compose.animation.core.spring(stiffness = 900f))
                                 .padding(bottom = if (message.content.isNotBlank()) 10.dp else 0.dp),
                         ) {
                             Row(
@@ -2690,18 +2655,17 @@ private fun MessageBubble(
                     }
                     if (message.content.isNotBlank()) {
                         SelectionContainer {
-                            MarkdownMessage(message.content, onCopyCode)
+                            MarkdownMessage(message.content, onCopyCode, reveal)
                         }
                     }
-                    if (!isUser && message.sources.isNotEmpty()) {
+                    ReplyPartVisibility(!isUser && replySettled && message.sources.isNotEmpty()) {
                         SourceChipsRow(
                             sources = message.sources,
                             onOpenSource = onOpenSource,
                             modifier = Modifier.padding(top = 10.dp),
                         )
                     }
-                    when (message.status) {
-                        MessageStatus.WAITING, MessageStatus.STREAMING -> Unit
+                    if (replySettled) when (message.status) {
                         MessageStatus.STOPPED -> Text("Stopped · partial reply kept.", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp))
                         MessageStatus.FAILED -> Column(Modifier.fillMaxWidth().padding(top = 8.dp)) {
                             Text(message.error ?: "Reply failed. Your prompt is still here.", color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodyMedium)
@@ -2735,42 +2699,54 @@ private fun MessageBubble(
                     }
                 }
             }
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(start = 2.dp, top = 2.dp),
-                horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                if (message.content.isNotBlank() && (isUser || message.status == MessageStatus.COMPLETE)) {
-                    IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Default.ContentCopy, contentDescription = "Copy message", tint = Muted, modifier = Modifier.size(18.dp))
-                    }
-                }
-                if (isUser && !generating) {
-                    IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
-                        Icon(Icons.Default.Edit, contentDescription = "Edit and resend message", tint = Muted, modifier = Modifier.size(18.dp))
-                    }
-                    if (!incognito) {
-                        IconButton(onClick = onRemember, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Default.BookmarkBorder, contentDescription = "Remember this", tint = Muted, modifier = Modifier.size(18.dp))
+            ReplyPartVisibility(isUser || replySettled) {
+                Row(
+                    modifier = Modifier.fillMaxWidth().padding(start = 2.dp, top = 2.dp),
+                    horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start,
+                    verticalAlignment = Alignment.CenterVertically,
+                ) {
+                    if (message.content.isNotBlank() && (isUser || message.status == MessageStatus.COMPLETE)) {
+                        IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.ContentCopy, contentDescription = "Copy message", tint = Muted, modifier = Modifier.size(18.dp))
                         }
                     }
-                }
-                if (!isUser && !generating && message.status in setOf(MessageStatus.COMPLETE, MessageStatus.STOPPED, MessageStatus.FAILED)) {
-                    if (message.status == MessageStatus.COMPLETE) {
-                        IconButton(onClick = onRetry, modifier = Modifier.size(36.dp)) {
-                            Icon(Icons.Default.Refresh, contentDescription = "Regenerate reply", tint = Muted, modifier = Modifier.size(18.dp))
+                    if (isUser && !generating) {
+                        IconButton(onClick = onEdit, modifier = Modifier.size(36.dp)) {
+                            Icon(Icons.Default.Edit, contentDescription = "Edit and resend message", tint = Muted, modifier = Modifier.size(18.dp))
                         }
-                    } else {
-                        TextButton(onClick = onRetry, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
-                            Icon(Icons.Default.Refresh, contentDescription = null, tint = Muted, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(4.dp))
-                            Text("Retry", color = Muted, style = MaterialTheme.typography.labelSmall)
+                        if (!incognito) {
+                            IconButton(onClick = onRemember, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.BookmarkBorder, contentDescription = "Remember this", tint = Muted, modifier = Modifier.size(18.dp))
+                            }
+                        }
+                    }
+                    if (!isUser && !generating && message.status in setOf(MessageStatus.COMPLETE, MessageStatus.STOPPED, MessageStatus.FAILED)) {
+                        if (message.status == MessageStatus.COMPLETE) {
+                            IconButton(onClick = onRetry, modifier = Modifier.size(36.dp)) {
+                                Icon(Icons.Default.Refresh, contentDescription = "Regenerate reply", tint = Muted, modifier = Modifier.size(18.dp))
+                            }
+                        } else {
+                            TextButton(onClick = onRetry, contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp)) {
+                                Icon(Icons.Default.Refresh, contentDescription = null, tint = Muted, modifier = Modifier.size(16.dp))
+                                Spacer(Modifier.width(4.dp))
+                                Text("Retry", color = Muted, style = MaterialTheme.typography.labelSmall)
+                            }
                         }
                     }
                 }
             }
         }
     }
+}
+
+/** A part above or below a reply that comes and goes without making the text jump. */
+@Composable
+internal fun ReplyPartVisibility(visible: Boolean, content: @Composable () -> Unit) {
+    AnimatedVisibility(
+        visible = visible,
+        enter = fadeIn(tween(180)) + expandVertically(tween(180), expandFrom = Alignment.Top),
+        exit = fadeOut(tween(120)) + shrinkVertically(tween(180), shrinkTowards = Alignment.Top),
+    ) { content() }
 }
 
 @Composable
@@ -2978,15 +2954,18 @@ internal fun splitMarkdownTableRow(line: String): List<String> = line.trim().rem
     .map { it.trim().replace("\\|", "|") }
 
 @Composable
-internal fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
+internal fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit, reveal: ReplyReveal? = null) {
     val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
     val Muted = MaterialTheme.colorScheme.onSurfaceVariant
     val Mint = MaterialTheme.colorScheme.primary
     Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        remember(content) { parseMarkdownParts(content) }.forEach { part ->
+        val shown = reveal?.visible ?: content
+        val parts = remember(shown) { parseMarkdownParts(shown) }
+        parts.forEachIndexed { index, part ->
             when (part) {
                 is MarkdownPart.Code -> {
-                    Surface(color = SoftPanel, shape = natterShape(12.dp), modifier = Modifier.fillMaxWidth().graphicsLayer()) {
+                    val fade = rememberGlyphFade(reveal)
+                    Surface(color = SoftPanel, shape = natterShape(12.dp), modifier = Modifier.fillMaxWidth().graphicsLayer().blockFade(reveal)) {
                         Column(Modifier.padding(10.dp)) {
                             Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
                                 Text(part.language.ifBlank { "Code" }, color = Muted, style = MaterialTheme.typography.labelSmall)
@@ -2999,6 +2978,8 @@ internal fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
                             Row(Modifier.fillMaxWidth().horizontalScroll(androidx.compose.foundation.rememberScrollState())) {
                                 Text(
                                     syntaxHighlightedCode(part.value, part.language),
+                                    modifier = Modifier.glyphFade(fade),
+                                    onTextLayout = { fade?.onTextLayout(it) },
                                     color = MaterialTheme.colorScheme.onSurface,
                                     fontFamily = FontFamily.Monospace,
                                     style = MaterialTheme.typography.bodySmall,
@@ -3007,9 +2988,12 @@ internal fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
                         }
                     }
                 }
-                is MarkdownPart.TextLine -> MarkdownTextLine(part.value)
-                is MarkdownPart.Table -> MarkdownTable(part.header, part.rows)
-                MarkdownPart.Divider -> HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), modifier = Modifier.padding(vertical = 6.dp))
+                is MarkdownPart.TextLine -> {
+                    val unfinished = index == parts.lastIndex && shown.length < content.length
+                    MarkdownTextLine(if (unfinished) closeOpenMarkdown(part.value) else part.value, reveal)
+                }
+                is MarkdownPart.Table -> MarkdownTable(part.header, part.rows, reveal)
+                MarkdownPart.Divider -> HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f), modifier = Modifier.padding(vertical = 6.dp).blockFade(reveal))
             }
         }
     }
@@ -3018,7 +3002,7 @@ internal fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit) {
 private val inlineMarkdownPattern = Regex("""(\[([^\]]+)\]\((https?://[^ )]+)\)|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|`([^`]+)`|\*(?![\s*])(.+?)(?<!\s)\*)""")
 
 @Composable
-private fun MarkdownTextLine(line: String) {
+private fun MarkdownTextLine(line: String, reveal: ReplyReveal?) {
     if (line.isBlank()) {
         Spacer(Modifier.height(3.dp))
         return
@@ -3036,11 +3020,13 @@ private fun MarkdownTextLine(line: String) {
     }
     val weight = if (headingMatch != null) FontWeight.Bold else FontWeight.Normal
     val size = if (headingMatch != null) (20 - headingMatch.groupValues[1].length).coerceAtLeast(15).sp else MaterialTheme.typography.bodyLarge.fontSize
+    val fade = rememberGlyphFade(reveal)
     val content: @Composable () -> Unit = {
         Text(
             text = rememberInlineMarkdown(text, MaterialTheme.colorScheme.surfaceVariant),
             // Own layer per block: while a reply grows, finished blocks are not drawn again.
-            modifier = Modifier.graphicsLayer(),
+            modifier = Modifier.graphicsLayer().glyphFade(fade),
+            onTextLayout = { fade?.onTextLayout(it) },
             style = MaterialTheme.typography.bodyLarge.copy(
                 fontWeight = weight,
                 fontSize = size,
@@ -3051,7 +3037,7 @@ private fun MarkdownTextLine(line: String) {
     }
     if (quote) {
         Row(horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
-            Surface(Modifier.width(3.dp).height(24.dp), shape = CircleShape, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)) {}
+            Surface(Modifier.width(3.dp).height(24.dp).blockFade(reveal), shape = CircleShape, color = MaterialTheme.colorScheme.primary.copy(alpha = 0.7f)) {}
             Box(Modifier.weight(1f)) { content() }
         }
     } else content()
@@ -3091,7 +3077,7 @@ private fun inlineMarkdown(text: String, codeBackground: Color, linkColor: Color
 }
 
 @Composable
-private fun MarkdownTable(header: List<String>, rows: List<List<String>>) {
+private fun MarkdownTable(header: List<String>, rows: List<List<String>>, reveal: ReplyReveal?) {
     val outline = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
     val headerColor = MaterialTheme.colorScheme.surfaceVariant
     val cells = listOf(header) + rows
@@ -3101,14 +3087,14 @@ private fun MarkdownTable(header: List<String>, rows: List<List<String>>) {
         (longest * 7 + 32).coerceIn(72, 240).dp
     }
     Surface(
-        modifier = Modifier.fillMaxWidth().graphicsLayer().horizontalScroll(androidx.compose.foundation.rememberScrollState()),
+        modifier = Modifier.fillMaxWidth().graphicsLayer().blockFade(reveal).horizontalScroll(androidx.compose.foundation.rememberScrollState()),
         shape = natterShape(14.dp),
         color = MaterialTheme.colorScheme.surface,
         border = BorderStroke(1.dp, outline),
     ) {
         Column {
             cells.forEachIndexed { rowIndex, row ->
-                Row(verticalAlignment = Alignment.Top) {
+                Row(Modifier.blockFade(reveal), verticalAlignment = Alignment.Top) {
                     (0 until columnCount).forEach { columnIndex ->
                         val cellText = row.getOrElse(columnIndex) { "" }
                         Box(
