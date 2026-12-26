@@ -233,7 +233,7 @@ class ReplyViewModel : ViewModel() {
                 if (exception is CancellationException && !isActive) throw exception
                 mutableReply.update { current ->
                     if (current?.requestId == id && current.active) {
-                        val failure = formatGenerationFailure(exception, model, summarizedErrorsEnabled)
+                        val failure = ErrorSummarizer.summarize(exception, model, summarizedErrorsEnabled)
                         current.copy(
                             status = MessageStatus.FAILED,
                             active = false,
@@ -401,16 +401,3 @@ private fun appendThinkingContent(current: String, part: String, limit: Int = 32
     val combined = current + part
     return if (combined.length <= limit) combined else combined.takeLast(limit)
 }
-
-internal fun formatOllamaHttpFailure(
-    statusCode: Int,
-    responseBody: String,
-    model: String,
-    summarizedEnabled: Boolean = true,
-): GenerationFailureMessage = ErrorSummarizer.formatOllamaHttp(statusCode, responseBody, model, summarizedEnabled)
-
-private fun formatGenerationFailure(
-    exception: Exception,
-    model: String,
-    summarizedEnabled: Boolean = true,
-): GenerationFailureMessage = ErrorSummarizer.summarize(exception, model, summarizedEnabled)

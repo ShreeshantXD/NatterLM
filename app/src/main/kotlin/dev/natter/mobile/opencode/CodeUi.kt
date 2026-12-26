@@ -73,6 +73,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import dev.natter.mobile.plainError
 import dev.natter.mobile.ComposerField
 import dev.natter.mobile.ActivityStepKind
 import dev.natter.mobile.ActivityStepStatus
@@ -344,7 +345,7 @@ internal fun CodeMessageCard(
             }
             if (message.error.isNotBlank()) {
                 Text(
-                    message.error,
+                    plainError(message.error),
                     color = colors.error,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(top = 8.dp),
@@ -430,7 +431,7 @@ internal fun ErrorBanner(message: String, onDismiss: () -> Unit, modifier: Modif
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Text(
-                message,
+                plainError(message),
                 modifier = Modifier.weight(1f).padding(vertical = 6.dp),
                 color = colors.error,
                 style = MaterialTheme.typography.labelSmall,

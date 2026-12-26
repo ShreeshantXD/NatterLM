@@ -56,6 +56,7 @@ import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
+import dev.natter.mobile.plainError
 import dev.natter.mobile.ActiveShimmerLabel
 import dev.natter.mobile.ContextMeter
 import dev.natter.mobile.ContextUsage
@@ -326,7 +327,7 @@ internal fun AddOnsPanel(client: OpencodeClient, onUseSkill: (String) -> Unit, o
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                problem = failure.message ?: "That did not work."
+                problem = plainError(failure.message ?: "That did not work.")
             } finally {
                 working = false
             }
@@ -441,7 +442,7 @@ internal fun StoragePanel(
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                problem = failure.message ?: "That did not work."
+                problem = plainError(failure.message ?: "That did not work.")
             } finally {
                 runCatching { measure() }
                 working = false

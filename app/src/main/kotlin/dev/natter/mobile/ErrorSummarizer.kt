@@ -8,91 +8,57 @@ import javax.net.ssl.SSLException
 
 internal data class GenerationFailureMessage(val message: String, val details: String?)
 
+/** One plain sentence, and a short code to search for or report. */
+internal fun plainError(error: Throwable): String = when {
+    error is OllamaHttpException -> plainError(error.responseBody, error.statusCode)
+    error is ConnectException || error is UnknownHostException -> OFFLINE
+    error is SocketTimeoutException -> TIMEOUT
+    error is SSLException -> INSECURE
+    else -> plainError(error.message.orEmpty())
+}
+
+private const val OFFLINE = "Can't reach the model. Check your connection. (Code: OFFLINE)"
+private const val TIMEOUT = "The model took too long to answer. Try again. (Code: TIMEOUT)"
+private const val INSECURE = "Couldn't make a safe connection. Check the address. (Code: SECURE)"
+private val httpStatus = Regex("""(?i)\b(?:http|status|status code)[ :]+([45]\d\d)\b""")
+
+/** [text] is whatever a server or library said. It is shown only when it is already short and readable. */
+internal fun plainError(text: String, status: Int? = httpStatus.find(text)?.groupValues?.get(1)?.toInt()): String {
+    val lower = text.lowercase()
+    fun has(vararg words: String) = words.any(lower::contains)
+    val code = status?.toString()
+    return when {
+        "(Code: " in text -> text
+        has("out of memory", "out-of-memory", "unable to allocate", "failed to allocate", "allocation failed", "cuda_host buffer", "not enough memory", "more system memory") ->
+            "Not enough memory for this model. Try a smaller one. (Code: ${code ?: "MEMORY"})"
+        has("support tools", "tools is not supported", "tools are not supported", "tool use is not supported") ->
+            "This model can't use tools. Turn on Lite mode or pick another model. (Code: ${code ?: "TOOLS"})"
+        has("support vision", "vision is not supported") || has("image") && has("not support") ->
+            "This model can't see pictures. Remove them or pick another model. (Code: ${code ?: "PICTURE"})"
+        has("context length", "context window", "prompt is too long", "maximum context") || status == 413 ->
+            "This chat is too long for the model. Start a new chat. (Code: ${code ?: "TOO-LONG"})"
+        status == 401 || status == 403 || has("invalid api key", "unauthorized") -> "The service said no. Check your API key. (Code: ${code ?: "KEY"})"
+        status == 402 -> "Your account with this service is out of credit. (Code: 402)"
+        status == 404 -> "This model or address wasn't found. Refresh the list and pick again. (Code: 404)"
+        status == 429 || has("rate limit") -> "Too many messages for now. Wait a bit, then try again. (Code: ${code ?: "429"})"
+        status != null && status >= 500 -> "The model's server has a problem. Try again soon. (Code: $status)"
+        status != null -> "The service couldn't read this request. Try again or pick another model. (Code: $status)"
+        has("failed to connect", "connection refused", "unable to resolve host", "connection reset", "connection abort", "unexpected end of stream") -> OFFLINE
+        has("timeout", "timed out") -> TIMEOUT
+        has("ssl", "certificate") -> INSECURE
+        text.isBlank() || text.length > 160 || '\n' in text.trim() || has("{", "exception", "null", "/data/") ->
+            "Something went wrong. Try again. (Code: UNKNOWN)"
+        else -> text.trim()
+    }
+}
+
 internal object ErrorSummarizer {
-    fun summarize(
-        exception: Exception,
-        model: String,
-        summarizedEnabled: Boolean = true,
-    ): GenerationFailureMessage {
-        if (exception is OllamaHttpException) {
-            return formatOllamaHttpFailure(exception.statusCode, exception.responseBody, model, summarizedEnabled)
-        }
-        val rawDetails = exception.message?.take(4_000)
-        if (!summarizedEnabled) {
-            return GenerationFailureMessage(
-                message = rawDetails?.take(240) ?: exception.javaClass.simpleName,
-                details = rawDetails,
-            )
-        }
-
-        val normalized = rawDetails.orEmpty().lowercase()
-        val summary = when {
-            isMemoryError(normalized) ->
-                "Out of memory loading $model. Try a smaller model/quantization or lower Context length."
-            exception is ConnectException || normalized.contains("failed to connect") || normalized.contains("connection refused") ->
-                "Could not reach the model server. Check that Ollama or your provider is running on the same Wi-Fi."
-            exception is SocketTimeoutException || normalized.contains("timeout") ->
-                "The request timed out waiting for $model. Retry or use a smaller prompt/model."
-            exception is UnknownHostException || normalized.contains("unable to resolve host") ->
-                "Host address could not be resolved. Check your Wi-Fi connection or server URL."
-            exception is SSLException || normalized.contains("ssl") || normalized.contains("certificate") ->
-                "Secure HTTPS connection failed. Verify the provider URL and TLS certificate."
-            normalized.contains("401") || normalized.contains("unauthorized") || normalized.contains("invalid api key") ->
-                "Authentication failed (HTTP 401). Check your API key in Model sources."
-            normalized.contains("429") || normalized.contains("rate limit") ->
-                "Rate limited by the provider (HTTP 429). Wait a moment and retry."
-            normalized.contains("does not support tools") || normalized.contains("tools is not supported") ->
-                "$model does not support native tool calls. Turn on Lite mode or switch to a tool-capable model."
-            normalized.contains("does not support vision") || normalized.contains("image") && normalized.contains("not support") ->
-                "$model cannot read image attachments. Remove the image or pick a vision model."
-            else ->
-                rawDetails?.take(220) ?: "The model couldn't complete this reply. Retry or open server details."
-        }
-        return GenerationFailureMessage(summary, rawDetails)
+    /** With [summarizedEnabled] off (a setting for finding faults) the server's own words are kept. */
+    fun summarize(exception: Exception, model: String, summarizedEnabled: Boolean = true): GenerationFailureMessage {
+        if (summarizedEnabled) return GenerationFailureMessage(plainError(exception), null)
+        val http = exception as? OllamaHttpException
+        val raw = (http?.let { "HTTP ${it.statusCode}\n${it.responseBody}" } ?: exception.message)?.take(4_000)
+        val said = http?.let { runCatching { JSONObject(it.responseBody).optString("error") }.getOrNull() }?.takeIf(String::isNotBlank)
+        return GenerationFailureMessage((said ?: raw)?.take(240) ?: exception.javaClass.simpleName, raw)
     }
-
-    fun formatOllamaHttp(
-        statusCode: Int,
-        responseBody: String,
-        model: String,
-        summarizedEnabled: Boolean = true,
-    ): GenerationFailureMessage {
-        val raw = responseBody.take(4_000)
-        val details = "HTTP $statusCode\n$raw".take(4_100)
-        val bodyMessage = runCatching { JSONObject(raw).optString("error") }.getOrNull()?.takeIf(String::isNotBlank)
-        if (!summarizedEnabled) {
-            return GenerationFailureMessage(bodyMessage?.take(220) ?: "HTTP $statusCode", details)
-        }
-        val normalized = raw.lowercase()
-        val friendly = when {
-            isMemoryError(normalized) ->
-                "Ollama ran out of memory for $model. Try a smaller model/quantization or reduce Context length."
-            statusCode == 404 || normalized.contains("not found") ->
-                "Model '$model' was not found on the server. Refresh the model list or pull it in Ollama."
-            statusCode == 400 && (normalized.contains("does not support tools") || normalized.contains("tools")) ->
-                "$model does not support tool calling. Turn off tools/agent or choose a tool-capable model."
-            statusCode == 400 && normalized.contains("vision") ->
-                "$model does not support image input. Remove attached images or switch to a vision model."
-            statusCode == 401 || statusCode == 403 ->
-                "Server rejected the request (HTTP $statusCode). Check credentials or firewall permissions."
-            statusCode == 429 ->
-                "Too many requests (HTTP 429). Wait briefly and retry."
-            statusCode >= 500 ->
-                "Server error (HTTP $statusCode) while running $model. Check server logs in details."
-            else -> bodyMessage?.takeIf { it.length <= 180 }
-                ?.let { "Model server error: $it" }
-                ?: "Ollama returned HTTP $statusCode. Open server details for more information."
-        }
-        return GenerationFailureMessage(friendly, details)
-    }
-
-    private fun isMemoryError(normalized: String): Boolean = listOf(
-        "out-of-memory",
-        "out of memory",
-        "unable to allocate",
-        "failed to allocate",
-        "cuda_host buffer",
-        "allocation failed",
-        "not enough memory",
-    ).any(normalized::contains)
 }

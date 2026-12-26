@@ -931,7 +931,7 @@ private fun NatterScreen(
             try {
                 compactCurrentConversation()
             } catch (exception: Exception) {
-                compactionError = exception.message ?: "Could not compact this conversation."
+                compactionError = plainError(exception)
             } finally {
                 compacting = false
             }
@@ -1153,7 +1153,7 @@ private fun NatterScreen(
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
             } catch (failure: Exception) {
-                android.widget.Toast.makeText(context, failure.message ?: "Could not extract memories.", android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(context, plainError(failure), android.widget.Toast.LENGTH_LONG).show()
             } finally {
                 generatingMemories = false
             }
@@ -1350,8 +1350,7 @@ private fun NatterScreen(
                 }
             } catch (exception: Exception) {
                 connected = false
-                if (!quiet) error = exception.message ?: if (profile == null) "Could not connect to Ollama. Check the address and laptop network settings."
-                else "Could not connect to ${profile.name}. Check its base URL, API key, and network access."
+                if (!quiet) error = plainError(exception)
                 if (profile == null && rediscoverOllamaOnFailure) {
                     try {
                         val found = discoverOllamaOnWifi(context)
@@ -1546,7 +1545,7 @@ private fun NatterScreen(
                 try {
                     compactCurrentConversation(previousUsage?.contextLength)
                 } catch (exception: Exception) {
-                    compactionError = exception.message ?: "Automatic compaction failed."
+                    compactionError = plainError(exception)
                     android.widget.Toast.makeText(context, "Could not compact automatically. Trying the full conversation.", android.widget.Toast.LENGTH_LONG).show()
                 } finally {
                     compacting = false

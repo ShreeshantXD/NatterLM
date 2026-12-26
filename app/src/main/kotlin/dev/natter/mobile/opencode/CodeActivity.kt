@@ -198,7 +198,7 @@ private val CODE_STARTERS = listOf(
     Starter("Find and fix a bug", "Find and fix this bug: ", Icons.Default.BugReport),
 )
 
-private const val STREAM_LOST = "Event stream disconnected:"
+private const val STREAM_LOST = "Lost the connection to NatterCode. Trying again. (Code: STREAM)"
 
 /** The id of a message the runtime has not stored yet. */
 private const val SENDING = "sending"
@@ -652,7 +652,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                error = "$STREAM_LOST ${t.message ?: t.javaClass.simpleName}"
+                error = STREAM_LOST
             }
             // Reconnect, and catch up on whatever happened while disconnected.
             delay(1_500)

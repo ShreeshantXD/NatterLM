@@ -190,7 +190,7 @@ internal fun OllamaSetupPanel(onConnected: () -> Unit, onDismiss: () -> Unit) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (exception: Exception) {
-                error = exception.message ?: "Could not connect to Ollama. Check the address and laptop network settings."
+                error = plainError(exception)
             } finally {
                 connecting = false
             }
