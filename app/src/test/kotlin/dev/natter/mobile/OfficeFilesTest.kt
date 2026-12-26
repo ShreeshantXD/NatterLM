@@ -1,15 +1,24 @@
 package dev.natter.mobile
 
 import dev.natter.mobile.integrations.TextEdit
+import dev.natter.mobile.integrations.changeParts
+import dev.natter.mobile.integrations.cleanDocument
+import dev.natter.mobile.integrations.docParts
+import dev.natter.mobile.integrations.docTheme
 import dev.natter.mobile.integrations.editOfficeText
 import dev.natter.mobile.integrations.editText
 import dev.natter.mobile.integrations.editXlsx
+import dev.natter.mobile.integrations.joinParts
 import dev.natter.mobile.integrations.looksSecret
+import dev.natter.mobile.integrations.mergeSlide
+import dev.natter.mobile.integrations.parseChart
 import dev.natter.mobile.integrations.parseXml
+import dev.natter.mobile.integrations.partTitle
 import dev.natter.mobile.integrations.pickMemories
 import dev.natter.mobile.integrations.readPptx
 import dev.natter.mobile.integrations.readXlsx
 import dev.natter.mobile.integrations.sameFact
+import dev.natter.mobile.integrations.withTheme
 import dev.natter.mobile.integrations.writeDocx
 import dev.natter.mobile.integrations.writePptx
 import dev.natter.mobile.integrations.writeXlsx
@@ -17,6 +26,7 @@ import java.io.File
 import java.util.zip.ZipFile
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 
@@ -30,7 +40,7 @@ class OfficeFilesTest {
     private fun file(name: String) = File(folder, name)
 
     private fun assertWellFormed(file: File) = ZipFile(file).use { zip ->
-        zip.entries().asSequence().forEach { parseXml(zip.getInputStream(it).readBytes()) }
+        zip.entries().asSequence().forEach { if (it.name.endsWith(".xml") || it.name.endsWith(".rels")) parseXml(zip.getInputStream(it).readBytes()) }
     }
 
     private val report = """
@@ -108,6 +118,97 @@ class OfficeFilesTest {
         assertTrue(result, result.contains("2\tTea\t30\t007") && result.contains("2\tZoë\tnew & cell") && result.contains("9\tlate row"))
         writeXlsx(file("list.xlsx"), "Name,Note\n\"Smith, J\",\"said \"\"hi\"\"\"")
         assertTrue(readXlsx(file("list.xlsx"), 80_000).contains("2\tSmith, J\tsaid \"hi\""))
+    }
+
+    private val coffee = """
+        # Coffee
+        From cherry to cup
+        ## Why people love it
+        - **2.25B** cups drunk every day
+        - **70+** countries grow it
+        - **95 mg** caffeine in a cup
+        ## Main kinds
+        - **Arabica**: Smooth and sweet, about 60% of the world's coffee
+        - **Robusta**: Strong and bitter, with twice the caffeine
+        - **Liberica**: Rare, smoky and floral
+        ## From bean to cup
+        1. Pick ripe cherries
+        2. Dry and hull the beans
+        3. Roast until brown
+        4. Grind and brew
+        ## Top growers
+        Brazil has led for over 150 years.
+        ```chart
+        type: bar
+        title: Million bags a year
+        Brazil: 66
+        Vietnam: 29
+        Colombia: 12
+        ```
+        ## A picture
+        ![A cup](cup.png)
+        # Part two
+        ## Brewing
+        ### Espresso
+        - 25 seconds
+        - Strong
+        ### Filter
+        - 3 minutes
+        - Clean
+        ## Prices
+        | Shop | Price |
+        |---|---|
+        | Home | $0.40 |
+        | Cafe | $3.50 |
+        ## In short
+        > Coffee is a language in itself.
+        Jackie Chan
+    """.trimIndent()
+
+    // The smallest valid PNG header is enough to place a picture.
+    private val png = java.util.Base64.getDecoder().decode("iVBORw0KGgoAAAANSUhEUgAAAAIAAAABCAIAAAB7QOjdAAAADElEQVR42mNgaGAAAAEEAIFHBJLhAAAAAElFTkSuQmCC")
+
+    @Test
+    fun designedFilesAreWellFormed() {
+        val pictures = dev.natter.mobile.integrations.DocPictures { name -> png.takeIf { name == "cup.png" } }
+        file("coffee.pptx").let { writePptx(it, coffee, pictures); assertWellFormed(it) }
+        file("coffee.docx").let { writeDocx(it, coffee, pictures); assertWellFormed(it) }
+        ZipFile(file("coffee.pptx")).use { zip ->
+            assertEquals(10, zip.entries().asSequence().count { it.name.matches(Regex("ppt/slides/slide\\d+\\.xml")) })
+            assertTrue(zip.getEntry("ppt/charts/chart1.xml") != null && zip.entries().asSequence().any { it.name.startsWith("ppt/media/") })
+        }
+        val sales = file("sales.xlsx")
+        writeXlsx(sales, "# Sales\n| Month | Income | Growth |\n|---|---|---|\n| Jan | $1,200 | 5% |\n| Feb | $1,450.50 | 12.5% |\n| Total | =SUM(B2:B3) | |\n```chart\ntype: line\nJan: 1200\nFeb: 1450.5\n```")
+        assertWellFormed(sales)
+        val text = readXlsx(sales, 9_000)
+        assertTrue(text, text.contains("Jan\t1200\t0.05") && text.contains("Feb\t1450.50\t0.125"))
+    }
+
+    @Test
+    fun partsAreReplacedAddedAndRemovedByTheirFirstNumbers() {
+        val deck = "<!-- theme: warm -->\n# Coffee\nHi\n\n## Kinds\n- a\n\n## End\n- b"
+        fun titles(text: String) = docParts(text, true).map(::partTitle)
+        val changed = changeParts(deck, true, listOf(1 to "", 2 to "- robusta"), "## New\n- c", after = 2)
+        assertEquals(listOf("Kinds", "New", "End"), titles(changed))
+        assertTrue(changed, changed.startsWith("<!-- theme: warm -->") && "- robusta" in changed && "- a" !in changed)
+        assertThrows(IllegalArgumentException::class.java) { changeParts(deck, true, listOf(9 to "x")) }
+        assertThrows(IllegalArgumentException::class.java) { changeParts(deck, true, listOf(1 to "", 2 to "", 3 to "")) }
+        assertEquals(listOf("Coffee", "Kinds", "End", "More"), titles(mergeSlide(deck, "## More\n- d")))
+        assertTrue("- z" in mergeSlide(deck, "## Kinds\n- z") && titles(mergeSlide(deck, "## Kinds\n- z")).size == 3)
+    }
+
+    @Test
+    fun messyModelOutputIsRepaired() {
+        val clean = cleanDocument("pptx", "```markdown\nSlide 1: Coffee\n- a\n\n**Slide 2: Beans**\n- b\nSlide 3\n## Real\n- c\n```")
+        assertEquals(listOf("Coffee", "Beans", "Real"), docParts(clean, true).map(::partTitle))
+        assertEquals("# A\n- b", cleanDocument("docx", "# A\\n- b"))
+        val deck = "# A\ntext\n---\nloose\n## B\n- x\n```\n# not a slide\n```\n## C"
+        assertEquals(listOf("A", "loose", "B", "C"), docParts(deck, true).map(::partTitle))
+        assertEquals(docParts(deck, true), docParts(joinParts(docParts(deck, true)), true))
+        val chart = parseChart("type: pie\nBrazil: 37%\n- Vietnam: 1,700")!!
+        assertEquals(listOf(37.0, 1700.0), chart.series.single().second)
+        assertEquals("warm", docTheme("# All about coffee").name)
+        assertEquals("green", docTheme(withTheme("# All about coffee", "Green")).name)
     }
 
     @Test

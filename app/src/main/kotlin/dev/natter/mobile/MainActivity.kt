@@ -1033,7 +1033,7 @@ private fun NatterScreen(
                 add(SetAlarmTool(context))
             }
             if (!isLite) {
-                val documents = DocumentFiles(context, messages.flatMap { it.attachments })
+                val documents = DocumentFiles(context, messages.flatMap { it.attachments }, messages.flatMap { it.activitySteps }.mapNotNull(::savedDocumentName))
                 add(CreateDocumentTool(documents))
                 add(ReadDocumentTool(documents))
                 add(EditDocumentTool(documents))

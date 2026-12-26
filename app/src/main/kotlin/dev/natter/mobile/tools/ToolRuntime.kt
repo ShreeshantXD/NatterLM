@@ -37,6 +37,9 @@ interface Tool {
     /** Must be confirmed by the user once such text has been read in the same reply. */
     val askAfterOutsideContent: Boolean get() = false
 
+    /** Whether this call must be confirmed by the user first. */
+    fun needsApproval(arguments: JSONObject): Boolean = permission == ToolPermission.ASK
+
     fun describeApproval(context: ToolContext, arguments: JSONObject): ToolApprovalRequest =
         ToolApprovalRequest(name, "Approve $name?", arguments.toString().take(240))
 
@@ -75,7 +78,7 @@ class ToolRuntime(
             return ToolResult(call.id, call.name, "Tool '${tool.name}' is disabled.", true)
         }
         val approved = try {
-            val ask = tool.permission == ToolPermission.ASK || tool.askAfterOutsideContent && readOutsideContent
+            val ask = tool.needsApproval(arguments) || tool.askAfterOutsideContent && readOutsideContent
             !ask || authorize(tool, context, arguments)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -107,6 +110,7 @@ object ToolInputRepair {
         "url" to listOf("link", "href", "uri"),
         "old_text" to listOf("oldText", "old_string", "old_str", "old", "find", "search"),
         "new_text" to listOf("newText", "new_string", "new_str", "new", "replace", "replacement"),
+        "part" to listOf("slide", "slide_number", "section", "page", "number"),
         "start" to listOf("offset"),
         "id" to listOf("memory_id"),
     )
@@ -126,9 +130,11 @@ object ToolInputRepair {
         rename(parsed, properties)
         // One edit sent without its list is still one edit.
         properties.keys().asSequence().filterNot(parsed::has).toList().forEach { key ->
-            val item = properties.optJSONObject(key)?.optJSONObject("items")?.optJSONObject("properties") ?: return@forEach
+            val items = properties.optJSONObject(key)?.optJSONObject("items") ?: return@forEach
+            val item = items.optJSONObject("properties") ?: return@forEach
             rename(parsed, item)
-            if (item.keys().asSequence().all(parsed::has)) parsed.put(key, JSONArray().put(JSONObject().apply { item.keys().forEach { put(it, parsed.get(it)) } }))
+            val needed = items.optJSONArray("required")?.let { list -> List(list.length()) { list.optString(it) } } ?: item.keys().asSequence().toList()
+            if (needed.all(parsed::has)) parsed.put(key, JSONArray().put(JSONObject().apply { item.keys().asSequence().filter(parsed::has).forEach { put(it, parsed.get(it)) } }))
         }
         for (key in properties.keys()) {
             if (!parsed.has(key)) continue

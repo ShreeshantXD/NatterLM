@@ -82,8 +82,8 @@ fun ChatMessage.toChatTurn(): ChatTurn {
             append(attachment.textContent)
             append("\n--- End of attached file ---")
         }
-        // Without names, a model shown several pictures guesses which is which.
-        attachments.filter { it.mimeType.startsWith("image/") }.takeIf { it.size > 1 }?.let { images ->
+        // Without names, a model shown several pictures guesses which is which, and cannot put one in a document.
+        attachments.filter { it.mimeType.startsWith("image/") }.takeIf { it.isNotEmpty() }?.let { images ->
             append("\n\nAttached images, in order: ").append(images.joinToString { it.name.replace(Regex("[\\r\\n]"), " ") })
         }
     }
