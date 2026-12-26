@@ -26,7 +26,10 @@ data class OpencodeSession(
     val updated: Long,
     /** While an undo is in place, the first message it hides. */
     val undoneFrom: String = "",
-)
+) {
+    /** Saved before the app stopped offering OpenCode's free models. */
+    val usedFreeModel: Boolean get() = model.startsWith("opencode/")
+}
 
 data class OpencodeAgent(
     val id: String,
@@ -239,11 +242,6 @@ class OpencodeClient(baseUrl: String, password: String) {
                 JSONObject().put("name", name).put("text", text),
             )
         }
-    }
-
-    suspend fun defaultModel(): OpencodeModel? = withContext(Dispatchers.IO) {
-        val item = getJson("/api/model/default").optJSONObject("data") ?: return@withContext null
-        parseModel(item)
     }
 
     suspend fun models(): List<OpencodeModel> = withContext(Dispatchers.IO) {

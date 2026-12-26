@@ -105,8 +105,10 @@ import dev.natter.mobile.JumpToLatestButton
 import dev.natter.mobile.NatterHero
 import dev.natter.mobile.NatterMark
 import dev.natter.mobile.ModelPanel
-import dev.natter.mobile.ModelSource
+import dev.natter.mobile.MistakesNote
 import dev.natter.mobile.OLLAMA_SOURCE
+import dev.natter.mobile.OllamaSetupPanel
+import dev.natter.mobile.SetupScreen
 import dev.natter.mobile.asModelSources
 import dev.natter.mobile.ApiProviderPanel
 import dev.natter.mobile.NatterDialog
@@ -124,10 +126,12 @@ import dev.natter.mobile.natterTextScale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.filterNotNull
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
+import java.io.IOException
 import org.json.JSONObject
 
 class CodeActivity : ComponentActivity() {
@@ -254,6 +258,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     }
     var showModelPicker by remember { mutableStateOf(false) }
     var showApiProviderSheet by remember { mutableStateOf(false) }
+    var showOllama by remember { mutableStateOf(false) }
     var apiProviderError by remember { mutableStateOf<String?>(null) }
     var projects by remember { mutableStateOf(emptyList<CodeProject>()) }
     var activeProject by remember { mutableStateOf<CodeProject?>(null) }
@@ -278,7 +283,6 @@ private fun CodeScreen(onBack: () -> Unit) {
     }
     val visibleModels = remember(models, activeProviderId) {
         when {
-            activeProviderId == "opencode" -> models.filter { it.providerID == "opencode" }
             activeProviderId.isBlank() -> models.filter { it.providerID == "ollama" }
             else -> models.filter { it.providerID == "natter-$activeProviderId" }
         }
@@ -304,6 +308,9 @@ private fun CodeScreen(onBack: () -> Unit) {
 
     val activeSessionId by rememberUpdatedState(sessionId)
     val visibleModelNow by rememberUpdatedState(selectedModel)
+    val openSession = sessions.firstOrNull { it.id == sessionId }
+    // Read again on return, because the chat can set the Ollama address too.
+    val needsSetup = apiProviders.isEmpty() && remember(uiActive, showOllama) { ollamaAddress(context).isBlank() }
     val client = remember(runtime.baseUrl, runtime.password) {
         runtime.baseUrl?.let { OpencodeClient(it, runtime.password) }
     }
@@ -415,11 +422,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     }
 
     suspend fun loadModelSnapshot(c: OpencodeClient): List<OpencodeModel> {
-        val loaded = c.models().filter { it.isNatterUsable() }.toMutableList()
-        runCatching { c.defaultModel() }.getOrNull()?.takeIf { it.isNatterUsable() }?.let { fallback ->
-            if (loaded.none { it.key == fallback.key }) loaded += fallback
-        }
-        return loaded
+        return c.models().filter { it.isNatterUsable() }
     }
 
     fun persistModelSelection() {
@@ -436,12 +439,9 @@ private fun CodeScreen(onBack: () -> Unit) {
 
     fun applyModelSnapshot(loaded: List<OpencodeModel>, sessionModelKey: String? = null) {
         models = loaded
-        val sourceKnown = when (activeProviderId) {
-            "opencode", "" -> true
-            else -> apiProviders.any { it.id == activeProviderId }
-        }
-        if (!sourceKnown) {
-            activeProviderId = "opencode"
+        // Also moves a saved choice of OpenCode's free models, which the app no longer offers.
+        if (activeProviderId.isNotBlank() && apiProviders.none { it.id == activeProviderId }) {
+            activeProviderId = fallbackSourceId(context, apiProviders)
             codePrefs.edit().putString("provider_source", activeProviderId).apply()
         }
         val sourceModels = loaded.filter { it.providerID == providerIDForSource(activeProviderId) }
@@ -711,6 +711,7 @@ private fun CodeScreen(onBack: () -> Unit) {
         compacting = false
         error = ""
         scope.launch {
+            if (session.usedFreeModel) visibleModelNow?.let { runCatching { c.setModel(session.id, it, variantOf(it)) } }
             runCatching { loadMessages(c, session.id) }.onFailure { error = it.message ?: "Failed to load messages" }
             runCatching { loadPermissions(c, session.id) }
             runCatching { loadBusy(c, session.id) }
@@ -820,6 +821,7 @@ private fun CodeScreen(onBack: () -> Unit) {
 
     fun selectModelSource(sourceId: String) {
         if (busy || projectSwitching) return
+        if (sourceId.isBlank() && ollamaAddress(context).isBlank()) { showOllama = true; return }
         activeProviderId = sourceId
         codePrefs.edit().putString("provider_source", sourceId).apply()
         val candidates = models.filter { it.providerID == providerIDForSource(sourceId) }
@@ -907,7 +909,7 @@ private fun CodeScreen(onBack: () -> Unit) {
         OpencodeModelCatalog.forget(context, profile.id)
         reloadApiProviders()
         if (activeProviderId == profile.id) {
-            activeProviderId = "opencode"
+            activeProviderId = fallbackSourceId(context, apiProviders)
             selectedModelKey = ""
             codePrefs.edit()
                 .putString("provider_source", activeProviderId)
@@ -1209,6 +1211,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                 return
             }
         } else null
+        if (needsSetup) { showModelPicker = true; return }
         // Set before the first network call, so a second tap cannot send twice.
         prompt = ""
         busy = true
@@ -1221,10 +1224,13 @@ private fun CodeScreen(onBack: () -> Unit) {
             var id = sessionId
             try {
                 while (refreshingModels) delay(100)
+                // The list can still be loading just after the start.
+                val model = withTimeoutOrNull(12_000) { snapshotFlow { visibleModelNow }.filterNotNull().first() }
+                    ?: throw IOException("Choose a model first. If you use Ollama, check that it is running.")
                 val known = id.isNotBlank()
                 id = ensureSession(c)
-                matchOllamaContext(c, selectedModel, load = true)
-                if (known) selectedModel?.let { runCatching { c.setModel(id, it, variantOf(it)) } }
+                matchOllamaContext(c, model, load = true)
+                if (known) runCatching { c.setModel(id, model, variantOf(model)) }
                 if (command != null) c.runCommand(id, command.name, text.substringAfter(" ", "").trim()) else c.prompt(id, text)
                 if (sessions.firstOrNull { it.id == id }?.title == UNTITLED) runCatching { c.rename(id, sessionTitle(text)) }
                 loadSessions(c)
@@ -1360,7 +1366,9 @@ private fun CodeScreen(onBack: () -> Unit) {
                             }
                         },
                     ) { messageBox ->
-                    if (!hasConversationContent) {
+                    if (!hasConversationContent && needsSetup) {
+                        SetupScreen({ showOllama = true }, { apiProviderError = null; showApiProviderSheet = true }, Modifier.padding(messageBox), mark = { NatterMark(84.dp, logo) })
+                    } else if (!hasConversationContent) {
                         EmptyChat(CODE_STARTERS, { prompt = it; composerFocus.requestFocus() }, Modifier.padding(messageBox)) {
                             NatterHero("What should we build?", mark = { NatterMark(84.dp, logo) }) {
                                 Row(
@@ -1409,9 +1417,13 @@ private fun CodeScreen(onBack: () -> Unit) {
                                 PermissionCard(permission = permission, onReply = { decision -> replyPermission(permission, decision) })
                             }
                             items(items = pendingForms, key = { "form-${it.id}" }) { form -> FormCard(form) { answer -> replyForm(form, answer) } }
+                            if (openSession?.usedFreeModel == true) item(key = "free-model") {
+                                FreeModelRow(selectedModel?.displayName()) { showModelPicker = true }
+                            }
                             if (undoneFrom.isNotEmpty()) item(key = "undone") {
                                 UndoneRow { runAppCommand(appCommand("redo")!!, "") }
                             }
+                            if (!busy && lastMessage?.role == "assistant") item(key = "mistakes") { MistakesNote("AI can make mistakes. Check its changes before you use them.") }
                             item(key = "bottom-anchor") {
                                 Spacer(Modifier.height(1.dp))
                             }
@@ -1500,7 +1512,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                     ?.let { key -> visibleModels.firstOrNull { it.key == key } }
                     ?.let { pickModel(it) }
             },
-            sources = listOf(ModelSource("opencode", "OpenCode free models", "No laptop needed"), OLLAMA_SOURCE) + apiProviders.asModelSources(),
+            sources = listOf(OLLAMA_SOURCE) + apiProviders.asModelSources(),
             activeSourceId = activeProviderId,
             sourcesEnabled = client != null && !busy && !projectSwitching,
             error = error.takeIf { it.isNotBlank() },
@@ -1513,6 +1525,19 @@ private fun CodeScreen(onBack: () -> Unit) {
             onDeleteProvider = { profile -> deleteCodeApiProvider(profile) },
             onDismiss = { showModelPicker = false },
             onCloseAll = closeAll,
+        )
+    }
+
+    if (showOllama) {
+        OllamaSetupPanel(
+            onConnected = {
+                showOllama = false
+                reloadApiProviders()
+                activeProviderId = ""
+                codePrefs.edit().putString("provider_source", "").apply()
+                refreshModels()
+            },
+            onDismiss = { showOllama = false },
         )
     }
 
@@ -1667,18 +1692,22 @@ private fun sliceShowingSlashSuggestions(commands: List<OpencodeCommand>, client
 
 private fun providerSourceId(providerID: String): String = when {
     providerID == "ollama" -> ""
-    providerID == "opencode" -> "opencode"
     providerID.startsWith("natter-") -> providerID.removePrefix("natter-")
     else -> providerID
 }
 
 private fun providerIDForSource(sourceId: String): String = when (sourceId) {
-    "opencode" -> "opencode"
     "" -> "ollama"
     else -> "natter-$sourceId"
 }
 
 private fun codeSourcePreferenceKey(sourceId: String): String = sourceId.ifBlank { "ollama" }
+
+private fun ollamaAddress(context: Context): String =
+    context.getSharedPreferences("natter", Context.MODE_PRIVATE).getString("endpoint", "").orEmpty()
+
+private fun fallbackSourceId(context: Context, providers: List<ApiProviderProfile>): String =
+    if (ollamaAddress(context).isBlank()) providers.firstOrNull()?.id.orEmpty() else ""
 
 private fun defaultNatterSourceId(context: Context): String =
     context.getSharedPreferences("natter", Context.MODE_PRIVATE).getString("active_provider_id", "").orEmpty()

@@ -1,5 +1,6 @@
 package dev.natter.mobile
 
+import android.content.Context
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,22 +18,22 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Cloud
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Palette
-import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -43,12 +44,14 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -57,6 +60,8 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.natter.mobile.agent.DEFAULT_WEB_TOOLS_PROMPT
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.launch
 
 @Composable
 internal fun SettingsPanel(
@@ -71,6 +76,7 @@ internal fun SettingsPanel(
     onInstructions: () -> Unit,
     chatCount: Int,
     onCleanup: () -> Unit,
+    onAbout: () -> Unit,
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -86,6 +92,9 @@ internal fun SettingsPanel(
         }
         if (chatCount > 0) PanelGroup {
             PanelRow("Clean up chats", subtitle = "Let AI find chats you don't need", icon = Icons.Outlined.CleaningServices, opensPanel = true, onClick = onCleanup)
+        }
+        PanelGroup {
+            PanelRow("About", subtitle = "AI limits, licences and source code", icon = Icons.Default.Info, opensPanel = true, onClick = onAbout)
         }
         if (canDisconnect) PanelGroup {
             PanelRow("Disconnect", icon = Icons.Default.PowerSettingsNew, destructive = true, onClick = onDisconnect)
@@ -141,6 +150,75 @@ internal fun OllamaPanel(
         }
         PanelNote("Keep your phone and laptop on the same Wi-Fi. Chats never leave your network.")
     }
+}
+
+/** Shown instead of an empty chat until there is a model to talk to. */
+@Composable
+internal fun SetupScreen(onOllama: () -> Unit, onApiKey: () -> Unit, modifier: Modifier = Modifier, mark: @Composable () -> Unit) {
+    EmptyChat(emptyList(), {}, modifier) {
+        NatterHero("Connect a model", subtitle = "Natter works with your own models. Use an API key, or Ollama on your computer.", mark = mark) {
+            PanelGroup {
+                PanelRow("Add an API key", subtitle = "From any OpenAI-compatible provider", icon = Icons.Default.Cloud, opensPanel = true, onClick = onApiKey)
+                PanelRow("Use Ollama", subtitle = "Free and private, on your Wi-Fi", icon = Icons.Default.Laptop, opensPanel = true, onClick = onOllama)
+            }
+            PanelNote("AI can make mistakes. Replies come from the model you choose, not from NatterLM.")
+        }
+    }
+}
+
+/** The Ollama panel with its own connection, for screens outside the chat. Saves the address once it works. */
+@Composable
+internal fun OllamaSetupPanel(onConnected: () -> Unit, onDismiss: () -> Unit) {
+    val context = LocalContext.current
+    val scope = rememberCoroutineScope()
+    var endpoint by rememberSaveable { mutableStateOf("") }
+    var connecting by remember { mutableStateOf(false) }
+    var discovering by remember { mutableStateOf(false) }
+    var servers by remember { mutableStateOf(emptyList<DiscoveredOllama>()) }
+    var error by remember { mutableStateOf<String?>(null) }
+    fun connect(address: String) {
+        if (connecting) return
+        connecting = true
+        error = null
+        scope.launch {
+            try {
+                if (OllamaBackend(address).listModels().isEmpty()) error = "Ollama is reachable, but it has no models yet. Install one on your laptop first."
+                else {
+                    context.getSharedPreferences("natter", Context.MODE_PRIVATE).edit().putString("endpoint", address.trim().trimEnd('/')).apply()
+                    onConnected()
+                }
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (exception: Exception) {
+                error = exception.message ?: "Could not connect to Ollama. Check the address and laptop network settings."
+            } finally {
+                connecting = false
+            }
+        }
+    }
+    OllamaPanel(
+        endpoint, { endpoint = it }, connecting, discovering, servers, error, connected = false, modelCount = 0,
+        onConnect = { connect(endpoint) },
+        onDiscover = {
+            discovering = true
+            error = null
+            scope.launch {
+                try {
+                    servers = discoverOllamaOnWifi(context)
+                    if (servers.isEmpty()) error = "No Ollama server found on this Wi-Fi. Make sure it is running, or enter the laptop address manually."
+                } catch (cancelled: CancellationException) {
+                    throw cancelled
+                } catch (exception: Exception) {
+                    error = exception.message ?: "Could not search this Wi-Fi network. Enter the laptop address manually."
+                } finally {
+                    discovering = false
+                }
+            }
+        },
+        onUseServer = { endpoint = it.endpoint; connect(it.endpoint) },
+        onDismiss = onDismiss,
+        onCloseAll = null,
+    )
 }
 
 @Composable
@@ -346,8 +424,7 @@ internal fun ModelPanel(
                     subtitle = source.detail,
                     icon = when {
                         source.profile != null -> Icons.Default.Cloud
-                        source.id.isBlank() -> Icons.Default.Laptop
-                        else -> Icons.Default.PhoneAndroid
+                        else -> Icons.Default.Laptop
                     },
                     enabled = sourcesEnabled,
                     chosen = source.id == activeSourceId,

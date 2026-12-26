@@ -580,6 +580,7 @@ private fun NatterScreen(
     var editDraft by rememberSaveable { mutableStateOf("") }
     var error by remember { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
+    var showAbout by rememberSaveable { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
     var showSettingsHub by remember { mutableStateOf(false) }
     var renamingChat by remember { mutableStateOf<HistoryEntry?>(null) }
@@ -1422,8 +1423,11 @@ private fun NatterScreen(
 
     /** Keeps the models ready without anyone opening the model menu. */
     fun refreshConnection() {
+        // NatterCode can add a provider or an Ollama address too.
+        apiProviders = apiProviderStore.load()
+        if (endpoint.isBlank()) endpoint = preferences.getString("endpoint", "").orEmpty()
         if (connecting || discovering || generating || disconnectedByUser) return
-        val profile = apiProviders.firstOrNull { it.id == activeProviderId }
+        val profile = apiProviders.firstOrNull { it.id == activeProviderId } ?: apiProviders.firstOrNull().takeIf { endpoint.isBlank() }
         val current = backend
         if (!connected || current == null) {
             if (profile != null || endpoint.isNotBlank()) connectTo(profile, rediscoverOllamaOnFailure = profile == null, quiet = true)
@@ -1630,6 +1634,7 @@ private fun NatterScreen(
     var launchLogoSlotCenter by remember { mutableStateOf<Offset?>(null) }
     val launchLogoProgress = remember { Animatable(0f) }
     val launchHintAlpha = remember { Animatable(0f) }
+    val needsSetup = !connected && apiProviders.isEmpty() && preferences.getString("endpoint", "").isNullOrBlank()
     var launchHeroDone by remember { mutableStateOf(false) }
     LaunchedEffect(launchLogoSlotCenter, chatIsEmpty) {
         if (launchHeroDone) return@LaunchedEffect
@@ -1782,7 +1787,13 @@ private fun NatterScreen(
                     )
                 },
             ) { messageBox ->
-                    if (chatIsEmpty) {
+                    if (chatIsEmpty && needsSetup) {
+                        SetupScreen(
+                            { error = null; showSettings = true }, { error = null; showApiProviderSheet = true },
+                            Modifier.padding(messageBox).graphicsLayer { alpha = launchHintAlpha.value },
+                            mark = { Box(Modifier.size(84.dp).onGloballyPositioned { launchLogoSlotCenter = it.boundsInWindow().center }) },
+                        )
+                    } else if (chatIsEmpty) {
                         EmptyChat(
                             starters = if (incognitoChat) emptyList() else CHAT_STARTERS,
                             onPick = {
@@ -1844,6 +1855,9 @@ private fun NatterScreen(
                                         },
                                     )
                                 }
+                                if (activeReplyForVisibleChat == null && messages.lastOrNull()?.role == "assistant") {
+                                    item(key = "mistakes") { MistakesNote("AI can make mistakes. Check important replies.") }
+                                }
                                 item(key = "chat-bottom-anchor") { Spacer(Modifier.height(1.dp)) }
                             }
                             JumpToLatestButton(
@@ -1876,7 +1890,7 @@ private fun NatterScreen(
         val closeAll: (() -> Unit)? = if (!showSettingsHub) null else {
             {
                 showSettingsHub = false; showModelPicker = false; showSettings = false
-                showAppearance = false; showMemories = false; showSystemPrompt = false; showApiProviderSheet = false; showCleanup = false
+                showAppearance = false; showMemories = false; showSystemPrompt = false; showApiProviderSheet = false; showCleanup = false; showAbout = false
             }
         }
         if (showSettingsHub) {
@@ -1892,10 +1906,12 @@ private fun NatterScreen(
                 onInstructions = { showSystemPrompt = true },
                 chatCount = conversations.size,
                 onCleanup = { showCleanup = true },
+                onAbout = { showAbout = true },
                 onDisconnect = { stopGeneration(); disconnectedByUser = true; connected = false; models = emptyList(); backend = null },
                 onDismiss = { showSettingsHub = false },
             )
         }
+        if (showAbout) AboutPanel(onDismiss = { showAbout = false }, onCloseAll = closeAll)
         if (showCleanup) {
             ChatCleanupPanel(
                 // The open chat, a chat that is getting a reply and fresh ones are left alone.

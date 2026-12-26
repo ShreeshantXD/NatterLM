@@ -119,7 +119,7 @@ import java.io.File
 internal val OpencodeModel.key: String get() = "$providerID|$id"
 
 internal fun OpencodeModel.isNatterUsable(): Boolean =
-    providerID == "opencode" || providerID == "ollama" || providerID.startsWith("natter-")
+    providerID == "ollama" || providerID.startsWith("natter-")
 
 internal fun OpencodeModel.displayName(): String =
     name.substringAfterLast("/").ifBlank { id }
@@ -365,6 +365,18 @@ internal fun CodeMessageCard(
                 }
             }
         }
+    }
+}
+
+/** For a session saved with one of OpenCode's free models, which the app no longer offers. */
+@Composable
+internal fun FreeModelRow(current: String?, onChoose: () -> Unit) {
+    PanelGroup {
+        PanelRow(
+            "This session's free model is no longer available",
+            subtitle = if (current == null) "Choose a model to go on" else "Your next message uses $current",
+            trailing = { TextButton(onClick = onChoose) { Text(if (current == null) "Choose" else "Change") } },
+        )
     }
 }
 

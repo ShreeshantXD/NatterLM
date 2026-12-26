@@ -411,6 +411,8 @@ object OpencodeRuntime {
             "XDG_STATE_HOME" to File(home, ".local/state").absolutePath,
             "OPENCODE_DISABLE_FFF" to "true",
             "OPENCODE_DISABLE_AUTOUPDATE" to "true",
+            // A project's own config can change the provider policies, but not this.
+            "OPENCODE_DISABLE_FREE_MODELS" to "1",
             "OPENCODE_PASSWORD" to password,
             "NO_PROXY" to "127.0.0.1,localhost,::1",
             "no_proxy" to "127.0.0.1,localhost,::1",
