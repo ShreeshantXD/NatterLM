@@ -34,8 +34,7 @@ import org.junit.Test
 class OfficeFilesTest {
     private val folder = System.getenv("OFFICE_OUT")?.let(::File)?.apply { mkdirs() } ?: createTempDir()
 
-    @Suppress("DEPRECATION")
-    private fun createTempDir() = kotlin.io.createTempDir().apply { deleteOnExit() }
+    private fun createTempDir() = java.nio.file.Files.createTempDirectory("office").toFile().apply { deleteOnExit() }
 
     private fun file(name: String) = File(folder, name)
 
