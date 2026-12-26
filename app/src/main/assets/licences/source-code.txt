@@ -1,0 +1,33 @@
+Source code for the open-source parts of this app
+
+Some programs inside NatterLM have licences that give you the right to their source code, and to change them and use your own version. They are separate programs, or libraries inside those programs. NatterLM itself is under the Apache License 2.0.
+
+Git 2.55.0 (GPL-2.0)
+libiconv and libcharset 1.19 (LGPL-2.1)
+JavaScriptCore and WebKit, inside Bun 1.4.0 and 1.4.2 (LGPL-2.0)
+TinyCC, inside Bun 1.4.0 and 1.4.2 (LGPL-2.1)
+
+Where to get it
+
+The source code, with the build scripts and patches, is attached to the same release as the app:
+https://github.com/ShreeshantXD/NatterLM/releases
+
+Written offer
+
+For at least three years after a version of NatterLM was given out, anyone can ask for a complete copy of this source code for that version, on a medium normally used to exchange software. We charge no more than it costs to send. Ask here:
+https://github.com/ShreeshantXD/NatterLM/issues
+
+Where it comes from
+
+Git: https://mirrors.kernel.org/pub/software/scm/git/git-2.55.0.tar.xz
+Build scripts and patches: https://github.com/termux/termux-packages/tree/956ce7cc5af327846c0e282b898cac276479c8a5/packages/git
+
+libiconv: https://mirrors.kernel.org/gnu/libiconv/libiconv-1.19.tar.gz
+Build script: https://github.com/termux/termux-packages/tree/c29c8a07c1982c640cfed0fda5cf8df95a0a6ec8/packages/libiconv
+
+Bun: https://github.com/oven-sh/bun, tags bun-v1.4.0 and bun-v1.4.2
+WebKit for Bun 1.4.0: https://github.com/oven-sh/WebKit/tree/0f966e81b78c84bb23213e391bc679c4ef83e56b
+WebKit for Bun 1.4.2: https://github.com/oven-sh/WebKit/tree/2e2aa2290fac856d6f451ceacb58f7f5b44dd057
+TinyCC for both: https://github.com/oven-sh/tinycc/tree/05f0fafaa3be31e31d7b4b5c17dc60f62c991171
+
+To build Bun with your own version of WebKit, follow "JavaScriptCore" in the Bun licence. The app starts Git and Bun as separate files, so you can put your own build in the app and sign it again.
