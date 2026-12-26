@@ -6,12 +6,23 @@
 - NatterCode, a coding agent that runs on the phone (beta)
 - Optional web search and page reading, off by default
 - PDF, Word, PowerPoint and Excel attachments
-- Models can make, read and edit PDF, Word, PowerPoint, Excel, Markdown, HTML, CSV and text files. Edits are saved as a new copy, and attached Word and PowerPoint files keep their design
-- Models can save, update and forget facts about you by themselves, never in incognito
+- Models can make, read and edit PDF, Word, PowerPoint, Excel, Markdown, HTML, CSV and text files. Files get a designed layout and real charts, follow-up changes go into the same file, and attached Word and PowerPoint files keep their design
+- Models can save, update and forget facts about you by themselves, never in incognito. You can edit what is saved
+- Clean up chats: the model suggests chats that look useless, and only the ones you confirm are deleted
+- NatterCode commands: type `/` for undo and redo, timeline, fork, compact, diff, side questions, running a command yourself, and more
+- NatterCode plugins, MCP servers and skills, a storage page that shows and frees space, and a context meter
+- Questions from the coding agent appear as a card you can tap to answer
 - Timers, alarms and other phone actions, each with a confirmation
 - Font picker, and a new logo and opening animation
 
 ### Changed
+- The app connects and picks your last model by itself, and looks for new models on its own
+- NatterCode starts answering much sooner with local thinking models: sessions are named by the app instead of the model
+- Every step has an icon and a plain name, and a dot-matrix animation shows when the model is thinking or NatterCode is starting
+- Messages fade out behind the message box, sending closes the keyboard, and the jump-to-latest button is smaller and sits in the corner
+- NatterCode glides from its start screen into your session, without flashing an empty one
+- Saving a NatterCode project to Documents and switching projects is many times faster
+- The two sides of the app are now called Chat and Code
 - Tools work better with small models: shorter prompts, forgiving inputs, clearer errors, and reasoning kept between steps, following [oppi](https://github.com/huggingface/oppi)
 - Replies fade in word by word at a steady pace, and the chat glides along, in both chats
 - Runs at the phone's highest refresh rate, and streams replies with less work

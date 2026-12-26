@@ -22,5 +22,6 @@ jobs:
           distribution: temurin
           java-version: 17
           cache: gradle
+      - run: node scripts/check-natter-tools.mjs
       # NatterCode's runtime binaries are not in git; the app builds and tests without them.
       - run: ./gradlew testDebugUnitTest lintDebug assembleDebug --console=plain

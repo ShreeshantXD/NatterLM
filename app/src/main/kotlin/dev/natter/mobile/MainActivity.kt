@@ -14,6 +14,8 @@ import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.compose.LifecycleStartEffect
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.material3.Scaffold
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -1700,79 +1702,10 @@ private fun NatterScreen(
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .imePadding(),
         ) {
-            Column(Modifier.fillMaxSize()) {
-                    if (chatIsEmpty) {
-                        EmptyChat(
-                            starters = if (incognitoChat) emptyList() else CHAT_STARTERS,
-                            onPick = {
-                                messageText = it
-                                composerFocus.requestFocus()
-                            },
-                            modifier = Modifier.weight(1f).graphicsLayer { alpha = launchHintAlpha.value },
-                        ) {
-                            if (incognitoChat) {
-                                NatterHero(
-                                    "Incognito chat",
-                                    subtitle = "It won't be saved, and Natter won't use your memories.",
-                                    mark = {
-                                        Box(Modifier.size(84.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape), contentAlignment = Alignment.Center) {
-                                            Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = Muted, modifier = Modifier.size(34.dp))
-                                        }
-                                    },
-                                )
-                            } else {
-                                // The logo itself is drawn by the opening animation, which lands on this slot.
-                                NatterHero("How can I help?", mark = { Box(Modifier.size(84.dp).onGloballyPositioned { launchLogoSlotCenter = it.boundsInWindow().center }) })
-                            }
-                        }
-                    } else {
-                        Box(Modifier.weight(1f).fillMaxWidth()) {
-                            LazyColumn(
-                                modifier = Modifier.fillMaxSize().pointerInput(Unit) {
-                                    awaitEachGesture {
-                                        awaitFirstDown(requireUnconsumed = false)
-                                        noteManualChatInteraction()
-                                    }
-                                },
-                                state = listState,
-                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
-                                    start = 12.dp,
-                                    top = if (compactUi) 54.dp else 62.dp,
-                                    end = 12.dp,
-                                    bottom = if (compactUi) 12.dp else 18.dp,
-                                ),
-                                verticalArrangement = Arrangement.spacedBy(if (compactUi) 8.dp else 14.dp),
-                            ) {
-                                itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
-                                    MessageBubble(
-                                        message = message,
-                                        generating = generating,
-                                        toolStatus = activeReplyForVisibleChat?.takeIf { it.messageId == message.id }?.toolStatus,
-                                        compact = compactUi,
-                                        incognito = incognitoChat,
-                                        onCopy = { copyText("Natter message", message.content) },
-                                        onCopyCode = { code -> copyText("Natter code", code) },
-                                        onRemember = { rememberMessage(message) },
-                                        onRetry = {
-                                            if (index < messages.lastIndex) regeneratingMessage = message
-                                            else regenerateReply(message.id)
-                                        },
-                                        onEdit = {
-                                            editingMessage = message
-                                            editDraft = message.content
-                                        },
-                                    )
-                                }
-                                item(key = "chat-bottom-anchor") { Spacer(Modifier.height(1.dp)) }
-                            }
-                            JumpToLatestButton(
-                                visible = !followLatest && listState.canScrollForward && (jumpButtonVisible || activeReplyForVisibleChat != null),
-                                assistantWorking = activeReplyForVisibleChat != null,
-                                modifier = Modifier.align(Alignment.BottomCenter).padding(bottom = 8.dp),
-                                onClick = ::jumpToLatest,
-                            )
-                        }
-                    }
+            Scaffold(
+                containerColor = Color.Transparent,
+                contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                bottomBar = {
                     Composer(
                         focus = composerFocus,
                         compacting = compacting,
@@ -1847,6 +1780,80 @@ private fun NatterScreen(
                         onSend = { sendMessage() },
                         onStop = ::stopGeneration,
                     )
+                },
+            ) { messageBox ->
+                    if (chatIsEmpty) {
+                        EmptyChat(
+                            starters = if (incognitoChat) emptyList() else CHAT_STARTERS,
+                            onPick = {
+                                messageText = it
+                                composerFocus.requestFocus()
+                            },
+                            modifier = Modifier.padding(messageBox).graphicsLayer { alpha = launchHintAlpha.value },
+                        ) {
+                            if (incognitoChat) {
+                                NatterHero(
+                                    "Incognito chat",
+                                    subtitle = "It won't be saved, and Natter won't use your memories.",
+                                    mark = {
+                                        Box(Modifier.size(84.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape), contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = Muted, modifier = Modifier.size(34.dp))
+                                        }
+                                    },
+                                )
+                            } else {
+                                // The logo itself is drawn by the opening animation, which lands on this slot.
+                                NatterHero("How can I help?", mark = { Box(Modifier.size(84.dp).onGloballyPositioned { launchLogoSlotCenter = it.boundsInWindow().center }) })
+                            }
+                        }
+                    } else {
+                        Box(Modifier.fillMaxSize()) {
+                            LazyColumn(
+                                modifier = Modifier.fillMaxSize().pointerInput(Unit) {
+                                    awaitEachGesture {
+                                        awaitFirstDown(requireUnconsumed = false)
+                                        noteManualChatInteraction()
+                                    }
+                                },
+                                state = listState,
+                                contentPadding = androidx.compose.foundation.layout.PaddingValues(
+                                    start = 12.dp,
+                                    top = if (compactUi) 54.dp else 62.dp,
+                                    end = 12.dp,
+                                    bottom = messageBox.calculateBottomPadding() + if (compactUi) 12.dp else 18.dp,
+                                ),
+                                verticalArrangement = Arrangement.spacedBy(if (compactUi) 8.dp else 14.dp),
+                            ) {
+                                itemsIndexed(messages, key = { _, message -> message.id }) { index, message ->
+                                    MessageBubble(
+                                        message = message,
+                                        generating = generating,
+                                        toolStatus = activeReplyForVisibleChat?.takeIf { it.messageId == message.id }?.toolStatus,
+                                        compact = compactUi,
+                                        incognito = incognitoChat,
+                                        onCopy = { copyText("Natter message", message.content) },
+                                        onCopyCode = { code -> copyText("Natter code", code) },
+                                        onRemember = { rememberMessage(message) },
+                                        onRetry = {
+                                            if (index < messages.lastIndex) regeneratingMessage = message
+                                            else regenerateReply(message.id)
+                                        },
+                                        onEdit = {
+                                            editingMessage = message
+                                            editDraft = message.content
+                                        },
+                                    )
+                                }
+                                item(key = "chat-bottom-anchor") { Spacer(Modifier.height(1.dp)) }
+                            }
+                            JumpToLatestButton(
+                                visible = !followLatest && listState.canScrollForward && (jumpButtonVisible || activeReplyForVisibleChat != null),
+                                assistantWorking = activeReplyForVisibleChat != null,
+                                modifier = Modifier.align(Alignment.BottomEnd).padding(messageBox),
+                                onClick = ::jumpToLatest,
+                            )
+                        }
+                    }
             }
             FloatingChatControls(
                 modifier = Modifier.align(Alignment.TopCenter),
@@ -2236,44 +2243,6 @@ private fun FloatingChatControls(
     }
     if (confirmDelete) {
         NatterDialog("Delete this chat?", { confirmDelete = false }, "Delete", { confirmDelete = false; onDeleteChat() }, "It will be removed from this phone. You can't undo this.", destructive = true)
-    }
-}
-
-@Composable
-private fun JumpToLatestButton(
-    visible: Boolean,
-    assistantWorking: Boolean,
-    modifier: Modifier = Modifier,
-    onClick: () -> Unit,
-) {
-    val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
-    val Outline = MaterialTheme.colorScheme.outline
-    val Mint = MaterialTheme.colorScheme.primary
-    AnimatedVisibility(visible = visible, modifier = modifier, enter = fadeIn(tween(180)), exit = fadeOut(tween(240))) {
-        Surface(
-            modifier = Modifier.size(44.dp),
-            shape = CircleShape,
-            color = SoftPanel,
-            border = BorderStroke(1.dp, Outline),
-            tonalElevation = 4.dp,
-        ) {
-            Box(
-                modifier = Modifier.fillMaxSize().clip(CircleShape).clickable(onClick = onClick)
-                    .semantics { contentDescription = if (assistantWorking) "Assistant is replying. Jump to latest" else "Jump to latest" },
-                contentAlignment = Alignment.Center,
-            ) {
-                if (assistantWorking) {
-                    ThinkingMatrix()
-                } else {
-                    Icon(
-                        Icons.Default.ExpandMore,
-                        contentDescription = null,
-                        tint = Mint,
-                        modifier = Modifier.size(25.dp),
-                    )
-                }
-            }
-        }
     }
 }
 
@@ -2977,7 +2946,7 @@ internal fun ThinkingActivityRow(step: ChatActivityStep, modifier: Modifier = Mo
             verticalAlignment = Alignment.CenterVertically,
         ) {
             Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
-                if (running) ThinkingMatrix(size = 16.dp) else Icon(Icons.Outlined.Psychology, contentDescription = null, tint = muted, modifier = Modifier.size(18.dp))
+                Icon(Icons.Outlined.Psychology, contentDescription = null, tint = muted, modifier = Modifier.size(18.dp))
             }
             Spacer(Modifier.width(10.dp))
             if (running) {
@@ -3227,7 +3196,8 @@ private fun Composer(
     val attachmentSlotsAvailable = (MAX_CHAT_ATTACHMENTS - attachments.size).coerceAtLeast(0)
     val canAddTextFile = attachmentSlotsAvailable > 0 && attachments.sumOf { it.textContent?.length ?: 0 } < 80_000
     val hasDraft = value.isNotBlank() || attachments.isNotEmpty()
-    Column {
+    val focusManager = LocalFocusManager.current
+    Column(Modifier.messageBoxShade()) {
         val canSend = !generating && !compacting && !importingAttachments && connected && modelAvailable && hasDraft
         val actionColor by animateColorAsState(
             targetValue = when {
@@ -3361,7 +3331,11 @@ private fun Composer(
                                     generating -> onStop()
                                     compacting || importingAttachments -> Unit
                                     !connected || !modelAvailable -> onConnectionNeeded()
-                                    hasDraft -> onSend()
+                                    hasDraft -> {
+                                        // Closes the keyboard, so the reply has the whole screen.
+                                        focusManager.clearFocus()
+                                        onSend()
+                                    }
                                 }
                             }
                             .padding(4.dp),
@@ -3385,7 +3359,7 @@ private fun Composer(
 }
 
 @Composable
-private fun FloatingModelSettingsButton(usage: ContextUsage?, onClick: () -> Unit) {
+internal fun FloatingModelSettingsButton(usage: ContextUsage?, onClick: () -> Unit) {
     val fraction = usage?.let { (it.promptTokens.toFloat() / it.contextLength.toFloat()).coerceIn(0f, 1f) } ?: 0f
     val animatedFraction by animateFloatAsState(fraction, animationSpec = tween(natterMotionDuration(360)), label = "context usage ring")
     val highUsage = fraction >= 0.8f

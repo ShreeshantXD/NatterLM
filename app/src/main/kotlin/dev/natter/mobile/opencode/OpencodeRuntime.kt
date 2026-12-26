@@ -220,6 +220,25 @@ object OpencodeRuntime {
     fun syncConfig(context: Context): Boolean =
         OpencodeConfig.write(context.applicationContext, homeDir(context.applicationContext))
 
+    fun config(context: Context): JSONObject = JSONObject(File(homeDir(context.applicationContext), ".config/opencode/opencode.json").readText())
+
+    /** Changes the settings the runtime reads; [edit] gets the whole config. */
+    fun changeConfig(context: Context, edit: (JSONObject) -> Unit) = OpencodeConfig.change(homeDir(context.applicationContext), edit)
+
+    /** Gives the space of deleted sessions back to the phone. The database keeps it otherwise. */
+    fun shrinkDatabase(context: Context) {
+        val ctx = context.applicationContext
+        val nativeDir = File(ctx.applicationInfo.nativeLibraryDir)
+        val database = File(homeDir(ctx), ".local/share/opencode/opencode.db")
+        if (!database.isFile) return
+        val script = "const d=new (require('bun:sqlite').Database)(process.argv[1]);d.run('PRAGMA busy_timeout=8000');d.run('VACUUM');d.run('PRAGMA wal_checkpoint(TRUNCATE)')"
+        val builder = ProcessBuilder(File(nativeDir, "libbun.so").absolutePath, "-e", script, database.absolutePath).redirectErrorStream(true)
+        builder.environment().putAll(environment(ctx, nativeDir, ""))
+        val shrink = builder.start()
+        val output = shrink.inputStream.bufferedReader().use { it.readText() }
+        if (shrink.waitFor() != 0) Log.w(TAG, "could not shrink the database: ${output.take(300)}")
+    }
+
     private fun watchProcess(ctx: Context, child: java.lang.Process, myGen: Int) {
         Thread {
             val code = runCatching { child.waitFor() }.getOrDefault(-1)
@@ -428,7 +447,7 @@ object OpencodeRuntime {
 
     private fun canonical(file: File): File = runCatching { file.canonicalFile }.getOrDefault(file)
 
-    private fun homeDir(ctx: Context): File = canonical(File(ctx.filesDir, "opencode/home"))
+    internal fun homeDir(ctx: Context): File = canonical(File(ctx.filesDir, "opencode/home"))
     private fun usrDir(ctx: Context): File = canonical(File(ctx.filesDir, "opencode/usr"))
     private fun binDir(ctx: Context): File = canonical(File(ctx.filesDir, "opencode/bin").apply { mkdirs() })
     private fun workspaceDir(ctx: Context): File = canonical(NatterProjects.active(ctx).directory.apply { mkdirs() })

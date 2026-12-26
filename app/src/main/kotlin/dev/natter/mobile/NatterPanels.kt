@@ -1,10 +1,12 @@
 package dev.natter.mobile
 
-import androidx.compose.animation.core.FastOutSlowInEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.material.icons.filled.ArrowDownward
+import androidx.compose.foundation.border
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
@@ -596,15 +598,29 @@ internal fun TopCircleButton(icon: ImageVector, label: String, onClick: () -> Un
     ) { Icon(icon, contentDescription = label, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp)) }
 }
 
+/** Appears in the corner above the message box when the newest message is out of view. */
+@Composable
+internal fun JumpToLatestButton(visible: Boolean, assistantWorking: Boolean, modifier: Modifier = Modifier, onClick: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    AnimatedVisibility(visible, modifier, enter = fadeIn(tween(180)) + scaleIn(tween(220), 0.7f), exit = fadeOut(tween(160)) + scaleOut(tween(180), 0.7f)) {
+        // The circle is small, the area that can be tapped is not.
+        Box(
+            Modifier.size(56.dp).clickable(interactionSource = null, indication = null, role = Role.Button, onClick = onClick)
+                .semantics { contentDescription = if (assistantWorking) "Assistant is replying. Jump to latest" else "Jump to latest" },
+            contentAlignment = Alignment.Center,
+        ) {
+            Box(
+                Modifier.size(34.dp).clip(CircleShape).background(colors.surfaceVariant).border(1.dp, colors.onSurface.copy(alpha = 0.14f), CircleShape),
+                contentAlignment = Alignment.Center,
+            ) { Icon(Icons.Default.ArrowDownward, contentDescription = null, tint = if (assistantWorking) colors.primary else colors.onSurface, modifier = Modifier.size(17.dp)) }
+        }
+    }
+}
+
 /** The logo without its tile, so it sits on light and dark backgrounds. */
 @Composable
-internal fun NatterMark(size: Dp, modifier: Modifier = Modifier, working: Boolean = false) {
+internal fun NatterMark(size: Dp, modifier: Modifier = Modifier) {
     val ink = MaterialTheme.colorScheme.onBackground
-    val dotAlpha = if (working) {
-        rememberInfiniteTransition(label = "logo dot").animateFloat(
-            1f, 0.3f, infiniteRepeatable(tween(700, easing = FastOutSlowInEasing), RepeatMode.Reverse), label = "logo dot alpha",
-        )
-    } else null
     val stroke = remember {
         Path().apply {
             moveTo(130f, 396f); cubicTo(162f, 386f, 176f, 362f, 176f, 326f); lineTo(176f, 176f); lineTo(336f, 332f); lineTo(336f, 262f)
@@ -617,7 +633,7 @@ internal fun NatterMark(size: Dp, modifier: Modifier = Modifier, working: Boolea
             translate(-90f, -120f)
         }) {
             drawPath(stroke, ink, style = Stroke(44f, cap = StrokeCap.Round, join = StrokeJoin.Round))
-            drawCircle(Color(0xFF1B9BF2), 31f, androidx.compose.ui.geometry.Offset(336f, 176f), alpha = dotAlpha?.value ?: 1f)
+            drawCircle(Color(0xFF1B9BF2), 31f, androidx.compose.ui.geometry.Offset(336f, 176f))
         }
     }
 }

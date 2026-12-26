@@ -8,6 +8,19 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.core.FastOutSlowInEasing
+import androidx.compose.animation.core.spring
+import androidx.compose.animation.core.tween
+import androidx.compose.animation.togetherWith
+import androidx.compose.animation.slideInVertically
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.ExperimentalSharedTransitionApi
+import androidx.compose.animation.SharedTransitionLayout
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.ui.graphics.Color
+import androidx.compose.material3.Scaffold
 import androidx.compose.foundation.background
 import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.isSystemInDarkTheme
@@ -61,6 +74,7 @@ import dev.natter.mobile.ApiProviderProfile
 import dev.natter.mobile.ApiProviderStore
 import dev.natter.mobile.FilePreviewDialog
 import dev.natter.mobile.followEnd
+import dev.natter.mobile.messageBoxShade
 import dev.natter.mobile.natterColorScheme
 import dev.natter.mobile.NATTER_FONT_DEFAULT
 import dev.natter.mobile.NATTER_FONT_OPTIONS
@@ -87,13 +101,23 @@ import dev.natter.mobile.Starter
 import dev.natter.mobile.NatterDrawer
 import dev.natter.mobile.HistoryEntry
 import dev.natter.mobile.EmptyChat
+import dev.natter.mobile.JumpToLatestButton
 import dev.natter.mobile.NatterHero
+import dev.natter.mobile.NatterMark
 import dev.natter.mobile.ModelPanel
 import dev.natter.mobile.ModelSource
 import dev.natter.mobile.OLLAMA_SOURCE
 import dev.natter.mobile.asModelSources
 import dev.natter.mobile.ApiProviderPanel
 import dev.natter.mobile.NatterDialog
+import dev.natter.mobile.NatterMenuItem
+import dev.natter.mobile.ContextUsage
+import dev.natter.mobile.OllamaBackend
+import dev.natter.mobile.RenameDialog
+import dev.natter.mobile.shareLocalFile
+import androidx.compose.material.icons.filled.ContentCopy
+import androidx.compose.material.icons.filled.Delete
+import androidx.compose.material.icons.filled.Edit
 import dev.natter.mobile.PanelField
 import dev.natter.mobile.PanelNote
 import dev.natter.mobile.natterTextScale
@@ -172,6 +196,10 @@ private val CODE_STARTERS = listOf(
 
 private const val STREAM_LOST = "Event stream disconnected:"
 
+/** The id of a message the runtime has not stored yet. */
+private const val SENDING = "sending"
+
+@OptIn(ExperimentalSharedTransitionApi::class)
 @Composable
 private fun CodeScreen(onBack: () -> Unit) {
     val context = LocalContext.current
@@ -185,7 +213,10 @@ private fun CodeScreen(onBack: () -> Unit) {
     var sessionId by rememberSaveable { mutableStateOf("") }
     var messages by remember { mutableStateOf(emptyList<OpencodeMessage>()) }
     var liveText by remember { mutableStateOf<OpencodeLiveText?>(null) }
-    val shownMessages by remember { derivedStateOf { messages.withLiveText(liveText) } }
+    // The runtime whose last session has been read. Until then the start screen stays, so nothing jumps in later.
+    var loadedClient by remember { mutableStateOf<OpencodeClient?>(null) }
+    val undoneFrom by remember { derivedStateOf { sessions.firstOrNull { it.id == sessionId }?.undoneFrom.orEmpty() } }
+    val shownMessages by remember { derivedStateOf { messages.before(undoneFrom).withLiveText(liveText) } }
     var followLatest by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
@@ -194,6 +225,18 @@ private fun CodeScreen(onBack: () -> Unit) {
     var selectedAgent by rememberSaveable { mutableStateOf("") }
     var commands by remember { mutableStateOf(emptyList<OpencodeCommand>()) }
     var pendingPermissions by remember { mutableStateOf(emptyList<OpencodePermission>()) }
+    var pendingForms by remember { mutableStateOf(emptyList<OpencodeForm>()) }
+    var compacting by remember { mutableStateOf(false) }
+    var showContext by remember { mutableStateOf(false) }
+    var showAddOns by remember { mutableStateOf(false) }
+    var showStorage by remember { mutableStateOf(false) }
+    var showTimeline by remember { mutableStateOf(false) }
+    var showEditor by remember { mutableStateOf(false) }
+    // The title of a command's answer, and its text once it is there.
+    var report by remember { mutableStateOf<Pair<String, String?>?>(null) }
+    var renamingSession by remember { mutableStateOf<HistoryEntry?>(null) }
+    var deletingSession by remember { mutableStateOf<HistoryEntry?>(null) }
+    var modelsReadAt by remember { mutableStateOf(0L) }
     var prompt by rememberSaveable { mutableStateOf("") }
     val composerFocus = remember { FocusRequester() }
     var showLog by remember { mutableStateOf(false) }
@@ -251,11 +294,15 @@ private fun CodeScreen(onBack: () -> Unit) {
     val modeList = remember(agents) { opencodeModeAgents(agents) }
     val selectedMode = modeList.firstOrNull { it.id == selectedAgent } ?: modeList.firstOrNull()
     val allCommands = remember(commands) {
-        val local = listOf(OpencodeCommand("new", "Start a new session"))
-        local + commands.filter { cmd -> local.none { it.name.equals(cmd.name, ignoreCase = true) } }
+        APP_COMMANDS + commands.filter { appCommand(it.name) == null }
     }
 
+    var thinkingLevels by remember { mutableStateOf(emptyMap<String, String>()) }
+    fun variantOf(model: OpencodeModel) = thinkingLevels[model.key] ?: codePrefs.getString("variant_${model.key}", "").orEmpty()
+    val contextUsed = remember(messages) { contextInUse(messages) }
+
     val activeSessionId by rememberUpdatedState(sessionId)
+    val visibleModelNow by rememberUpdatedState(selectedModel)
     val client = remember(runtime.baseUrl, runtime.password) {
         runtime.baseUrl?.let { OpencodeClient(it, runtime.password) }
     }
@@ -313,6 +360,45 @@ private fun CodeScreen(onBack: () -> Unit) {
     suspend fun loadPermissions(c: OpencodeClient, id: String) {
         val loaded = c.permissions(id)
         if (sessionId == id) pendingPermissions = loaded
+        val asked = runCatching { c.forms(id) }.getOrDefault(emptyList())
+        if (sessionId == id) pendingForms = asked
+    }
+
+    suspend fun loadSessions(c: OpencodeClient) {
+        sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(sessions)
+    }
+
+    /**
+     * The runtime believes every Ollama model reads as much as it was built for. Ollama loads it with less and drops the
+     * start of what does not fit, so the real length goes into the config. With [load] the model is loaded to find out.
+     */
+    suspend fun matchOllamaContext(c: OpencodeClient, model: OpencodeModel?, load: Boolean) {
+        if (model?.providerID != "ollama") return
+        val endpoint = context.getSharedPreferences("natter", Context.MODE_PRIVATE).getString("endpoint", null).orEmpty().trim().trimEnd('/').removeSuffix("/v1")
+        runCatching {
+            val backend = OllamaBackend(endpoint)
+            if (load) backend.warmUp(model.id)
+            val length = backend.contextTokens(model.id) ?: return
+            if (length == model.context) return
+            val changed = withContext(Dispatchers.IO) {
+                var changed = false
+                OpencodeRuntime.changeConfig(context) { changed = OpencodeConfig.setOllamaContext(it, model.id, length) }
+                changed
+            }
+            if (changed) c.call("POST", "location/reload")
+            models = models.map { if (it.key == model.key) it.copy(context = length) else it }
+        }.onFailure { if (it is CancellationException) throw it }
+    }
+
+    /** Undo and /diff need a Git repository. Projects from Documents have none, so the app's copy gets one. */
+    suspend fun prepareHistory(c: OpencodeClient) {
+        val folder = activeProject?.directory ?: return
+        runCatching {
+            if (java.io.File(folder, ".git").exists()) return
+            c.call("POST", "vcs/init")
+            withContext(Dispatchers.IO) { NatterProjects.ignoreGenerated(folder) }
+            c.call("POST", "location/reload")
+        }.onFailure { if (it is CancellationException) throw it }
     }
 
     suspend fun loadBusy(c: OpencodeClient, id: String) {
@@ -389,12 +475,6 @@ private fun CodeScreen(onBack: () -> Unit) {
         return snapshot
     }
 
-    LaunchedEffect(showModelPicker) {
-        if (showModelPicker) {
-            apiProviders = runCatching { apiProviderStore.load() }.getOrDefault(emptyList())
-        }
-    }
-
     LaunchedEffect(showLog, runtime.phase, runtime.error, logTick) {
         if (showLog) logText = OpencodeRuntime.logTail(context)
     }
@@ -439,6 +519,8 @@ private fun CodeScreen(onBack: () -> Unit) {
             infoLine = ""
             models = emptyList()
             commands = emptyList()
+            pendingForms = emptyList()
+            compacting = false
             error = ""
             return@LaunchedEffect
         }
@@ -447,12 +529,15 @@ private fun CodeScreen(onBack: () -> Unit) {
         error = ""
         try {
             applyInfo(c.info())
+            prepareHistory(c)
             agents = runCatching { c.agents() }.getOrDefault(emptyList())
             commands = runCatching { c.commands() }.getOrDefault(emptyList())
             sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(emptyList())
             if (sessionId.isBlank() && sessions.isNotEmpty()) {
                 sessionId = sessions.first().id
             }
+            if (sessionId.isNotBlank()) runCatching { loadMessages(c, sessionId) }
+            loadedClient = c
             val validModes = opencodeModeAgents(agents).map { it.id }
             val currentSessionAgent = sessions.firstOrNull { it.id == sessionId }?.agent
             selectedAgent = when {
@@ -463,11 +548,11 @@ private fun CodeScreen(onBack: () -> Unit) {
             val currentSessionModelKey = sessions.firstOrNull { it.id == sessionId }?.model?.toModelKey()
             val snapshot = runCatching { loadModelSnapshot(c) }.getOrDefault(emptyList())
             applyModelSnapshot(snapshot, currentSessionModelKey)
+            modelsReadAt = SystemClock.elapsedRealtime()
             if (sessionId.isNotBlank()) {
                 models.firstOrNull { it.key == selectedModelKey }?.let { chosen ->
-                    runCatching { c.setModel(sessionId, chosen) }
+                    runCatching { c.setModel(sessionId, chosen, variantOf(chosen)) }
                 }
-                runCatching { loadMessages(c, sessionId) }
                 runCatching { loadPermissions(c, sessionId) }
                 runCatching { loadBusy(c, sessionId) }
             }
@@ -478,13 +563,14 @@ private fun CodeScreen(onBack: () -> Unit) {
                     val sid = sessionId
                     if (sid.isNotBlank()) {
                         models.firstOrNull { it.key == selectedModelKey }?.let { chosen ->
-                            runCatching { c.setModel(sid, chosen) }
+                            runCatching { c.setModel(sid, chosen, variantOf(chosen)) }
                         }
                     }
                 }
             }
         } catch (t: Throwable) {
             if (t is CancellationException) throw t
+            loadedClient = c
             error = "Runtime is up, but /api/info failed: ${t.message ?: t.javaClass.simpleName}"
         }
 
@@ -493,9 +579,11 @@ private fun CodeScreen(onBack: () -> Unit) {
                 c.events().collect { event ->
                     val type = event.data.optString("type").ifBlank { event.event }
                     val payload = event.data.optJSONObject("data") ?: JSONObject()
-                    val sid = payload.optString("sessionID")
+                    // Form events carry the id inside the form.
+                    val sid = payload.optString("sessionID").ifBlank { payload.optJSONObject("form")?.optString("sessionID").orEmpty() }
                     when (type) {
-                        "session.created", "session.renamed", "session.deleted", "session.model.selected", "session.agent.selected" -> {
+                        "session.created", "session.renamed", "session.deleted", "session.model.selected", "session.agent.selected",
+                        "session.revert.staged", "session.revert.cleared", "session.revert.committed" -> {
                             sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(sessions)
                         }
                         "session.text.delta" -> {
@@ -525,6 +613,18 @@ private fun CodeScreen(onBack: () -> Unit) {
                                 liveText = null
                             }
                         }
+                        "session.shell.started", "session.shell.ended" -> {
+                            if (sid == activeSessionId) runCatching { loadMessages(c, sid) }
+                            if (type == "session.shell.ended") syncProjectUp()
+                        }
+                        "session.compaction.started" -> if (sid == activeSessionId) compacting = true
+                        "session.compaction.ended", "session.compaction.failed" -> {
+                            if (sid == activeSessionId) {
+                                compacting = false
+                                if (type.endsWith("failed")) error = "Could not summarise: ${payload.optJSONObject("error")?.optString("message").orEmpty().ifBlank { "the model gave no answer" }}"
+                                runCatching { loadMessages(c, sid) }
+                            }
+                        }
                         "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted" -> {
                             if (sid == activeSessionId) {
                                 busy = false
@@ -535,10 +635,11 @@ private fun CodeScreen(onBack: () -> Unit) {
                                     .onSuccess { liveText = null }
                                     .onFailure { error = it.message ?: "Refresh failed" }
                                 runCatching { loadPermissions(c, sid) }
+                                matchOllamaContext(c, visibleModelNow, load = false)
                             }
                             syncProjectUp()
                         }
-                        "permission.asked", "permission.replied" -> {
+                        "permission.asked", "permission.replied", "form.created", "form.replied", "form.cancelled" -> {
                             if (sid == activeSessionId) {
                                 runCatching { loadPermissions(c, sid) }
                             }
@@ -571,12 +672,14 @@ private fun CodeScreen(onBack: () -> Unit) {
         scope.launch {
             error = ""
             try {
-                val created = c.createSession(agent = selectedAgent.ifBlank { null }, model = selectedModel)
+                val created = c.createSession(agent = selectedAgent.ifBlank { null }, model = selectedModel, variant = selectedModel?.let(::variantOf).orEmpty())
                 sessionId = created.id
                 messages = emptyList()
                 liveText = null
                 busy = false
                 pendingPermissions = emptyList()
+                pendingForms = emptyList()
+                compacting = false
                 sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(sessions)
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
@@ -603,6 +706,8 @@ private fun CodeScreen(onBack: () -> Unit) {
         liveText = null
         busy = false
         pendingPermissions = emptyList()
+        pendingForms = emptyList()
+        compacting = false
         error = ""
         scope.launch {
             runCatching { loadMessages(c, session.id) }.onFailure { error = it.message ?: "Failed to load messages" }
@@ -628,57 +733,6 @@ private fun CodeScreen(onBack: () -> Unit) {
                 selectedAgent = previous
                 error = t.message ?: "Could not switch mode"
             }
-        }
-    }
-
-    fun insertCommand(command: OpencodeCommand) {
-        prompt = if (command.name.equals("new", true)) "/${command.name}" else "/${command.name} "
-        showAgentSettings = false
-        showSettingsHub = false
-    }
-
-    fun sendPrompt() {
-        val c = client ?: return
-        val text = prompt.trim()
-        if (text.isBlank() || busy) return
-        val command = if (text.startsWith("/")) {
-            val slashName = text.removePrefix("/").substringBefore(" ").trim()
-            if (slashName.equals("new", true)) {
-                prompt = ""
-                createNewSession()
-                return
-            }
-            commands.firstOrNull { it.name.equals(slashName, ignoreCase = true) } ?: run {
-                error = "Unknown slash command /$slashName"
-                return
-            }
-        } else null
-        // Set before the first network call, so a second tap cannot send twice.
-        prompt = ""
-        busy = true
-        liveText = null
-        followLatest = true
-        error = ""
-        scope.launch {
-            var id = sessionId
-            try {
-                if (id.isBlank()) {
-                    id = c.createSession(agent = selectedAgent.ifBlank { null }, model = selectedModel).id
-                    sessionId = id
-                    pendingPermissions = emptyList()
-                    sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(sessions)
-                } else {
-                    selectedModel?.let { runCatching { c.setModel(id, it) } }
-                }
-                if (command != null) c.runCommand(id, command.name, text.substringAfter(" ", "").trim()) else c.prompt(id, text)
-            } catch (t: Throwable) {
-                if (t is CancellationException) throw t
-                if (sessionId == id) busy = false
-                if (prompt.isBlank()) prompt = text
-                error = t.message ?: t.javaClass.simpleName
-                return@launch
-            }
-            runCatching { loadMessages(c, id) }.onFailure { error = it.message ?: "Refresh failed" }
         }
     }
 
@@ -729,52 +783,38 @@ private fun CodeScreen(onBack: () -> Unit) {
         }
     }
 
-    fun refreshModels() {
+    fun refreshModels(quiet: Boolean = false) {
+        val c = client ?: return
         if (refreshingModels || projectSwitching || busy) return
         refreshingModels = true
-        error = ""
+        if (!quiet) error = ""
         scope.launch {
             try {
                 reloadApiProviders()
-                stoppedByUser = false
                 withContext(Dispatchers.IO) {
-                    val profiles = runCatching { apiProviderStore.load() }.getOrDefault(emptyList())
-                    OpencodeModelCatalog.refresh(context, profiles)
+                    OpencodeModelCatalog.refresh(context, runCatching { apiProviderStore.load() }.getOrDefault(emptyList()))
                     OpencodeRuntime.syncConfig(context)
-                    OpencodeRuntime.stop()
                 }
-                OpencodeRuntimeService.start(context)
-                val next = withTimeoutOrNull(65_000L) {
-                    OpencodeRuntime.state.first {
-                        it.phase == OpencodeRuntimePhase.RUNNING || it.phase == OpencodeRuntimePhase.ERROR
-                    }
-                }
-                when {
-                    next == null -> error = "Refreshing models timed out while restarting the runtime."
-                    next.phase == OpencodeRuntimePhase.ERROR -> {
-                        error = next.error.lineSequence().firstOrNull()?.takeIf { it.isNotBlank() }
-                            ?: "Could not restart the runtime to refresh models."
-                    }
-                    else -> {
-                        val c = next.baseUrl?.let { OpencodeClient(it, next.password) }
-                            ?: throw IllegalStateException("Runtime is not ready.")
-                        commands = runCatching { c.commands() }.getOrDefault(commands)
-                        applyModelSnapshot(loadModelsSettled(c))
-                        val sid = sessionId
-                        if (sid.isNotBlank()) {
-                            models.firstOrNull { it.key == selectedModelKey }?.let { chosen ->
-                                runCatching { c.setModel(sid, chosen) }
-                            }
-                        }
-                    }
+                c.call("POST", "location/reload")
+                applyModelSnapshot(loadModelsSettled(c))
+                modelsReadAt = SystemClock.elapsedRealtime()
+                val sid = sessionId
+                if (sid.isNotBlank()) {
+                    models.firstOrNull { it.key == selectedModelKey }?.let { chosen -> runCatching { c.setModel(sid, chosen, variantOf(chosen)) } }
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                error = t.message ?: "Refresh failed"
+                if (!quiet) error = t.message ?: "Refresh failed"
             } finally {
                 refreshingModels = false
             }
         }
+    }
+
+    /** Looks for new models without being asked, but not more often than every few minutes. */
+    fun refreshOldModels() {
+        val missing = models.none { it.providerID == providerIDForSource(activeProviderId) }
+        if (SystemClock.elapsedRealtime() - modelsReadAt > if (missing) 15_000 else 180_000) refreshModels(quiet = true)
     }
 
     fun selectModelSource(sourceId: String) {
@@ -801,7 +841,7 @@ private fun CodeScreen(onBack: () -> Unit) {
             val sid = sessionId
             if (sid.isNotBlank()) {
                 scope.launch {
-                    runCatching { c.setModel(sid, chosen) }
+                    runCatching { c.setModel(sid, chosen, variantOf(chosen)) }
                         .onFailure { error = it.message ?: "Could not select model" }
                 }
             }
@@ -822,7 +862,7 @@ private fun CodeScreen(onBack: () -> Unit) {
         val sid = sessionId
         if (sid.isBlank()) return
         scope.launch {
-            runCatching { c.setModel(sid, model) }
+            runCatching { c.setModel(sid, model, variantOf(model)) }
                 .onFailure { error = it.message ?: "Could not select model" }
         }
     }
@@ -875,7 +915,7 @@ private fun CodeScreen(onBack: () -> Unit) {
         }
         error = ""
         showModelPicker = true
-        restartRuntimeForConfig()
+        refreshModels()
     }
 
     fun switchProject(project: CodeProject) {
@@ -895,6 +935,7 @@ private fun CodeScreen(onBack: () -> Unit) {
             liveText = null
             busy = false
             pendingPermissions = emptyList()
+            pendingForms = emptyList()
             models = emptyList()
             selectedModelKey = ""
             try {
@@ -947,6 +988,21 @@ private fun CodeScreen(onBack: () -> Unit) {
         }
     }
 
+    LaunchedEffect(showModelPicker, uiActive, client, sessionId) {
+        if (showModelPicker) reloadApiProviders()
+        if (uiActive && client != null && modelsReadAt > 0) refreshOldModels()
+    }
+
+    fun deleteSession(id: String) {
+        val c = client ?: return
+        scope.launch {
+            runCatching { c.delete(id) }.onFailure { error = it.message ?: "Could not delete the session" }.onSuccess {
+                if (sessionId == id) { sessionId = ""; messages = emptyList(); liveText = null; busy = false; pendingPermissions = emptyList(); pendingForms = emptyList() }
+            }
+            loadSessions(c)
+        }
+    }
+
     LaunchedEffect(treePickUri) {
         if (treePickUri == null) return@LaunchedEffect
         val loaded = withContext(Dispatchers.IO) {
@@ -969,7 +1025,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     val slashQuery = if (prompt.startsWith("/") && !prompt.contains(" ") && !prompt.contains("\n")) prompt.drop(1) else null
     val slashSuggestions = remember(slashQuery, allCommands) {
         if (slashQuery == null) emptyList()
-        else allCommands.filter { it.name.startsWith(slashQuery, ignoreCase = true) }
+        else matchingCommands(allCommands, slashQuery)
     }
 
     LaunchedEffect(client, slashQuery, showAgentSettings) {
@@ -981,6 +1037,214 @@ private fun CodeScreen(onBack: () -> Unit) {
 
     fun openProjects() {
         if (!projectSwitching && !busy) showProjects = true
+    }
+
+    /** The open session, or a new one. */
+    suspend fun ensureSession(c: OpencodeClient): String {
+        if (sessionId.isNotBlank()) return sessionId
+        val id = c.createSession(agent = selectedAgent.ifBlank { null }, model = selectedModel, variant = selectedModel?.let(::variantOf).orEmpty()).id
+        sessionId = id
+        pendingPermissions = emptyList()
+        pendingForms = emptyList()
+        loadSessions(c)
+        return id
+    }
+
+    fun copyText(text: String) {
+        context.getSystemService(android.content.ClipboardManager::class.java)?.setPrimaryClip(android.content.ClipData.newPlainText("NatterCode", text))
+    }
+
+    /** Runs work on the open session and shows what went wrong. */
+    fun onSession(work: suspend (OpencodeClient, String) -> Unit) {
+        val c = client ?: return
+        val id = sessionId
+        if (id.isBlank()) { error = "Start a session first."; return }
+        scope.launch {
+            error = ""
+            try {
+                work(c, id)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                compacting = false
+                error = t.message ?: t.javaClass.simpleName
+            }
+        }
+    }
+
+    /** Shows the panel at once and fills it when the answer is there. */
+    fun showReport(title: String, load: suspend () -> String) {
+        report = title to null
+        scope.launch {
+            val text = try {
+                load()
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                "That did not work: ${t.message ?: t.javaClass.simpleName}"
+            }
+            if (report?.first == title) report = title to text
+        }
+    }
+
+    fun goBackTo(message: OpencodeMessage) = onSession { c, id ->
+        c.undo(id, message.id)
+        busy = false
+        loadSessions(c)
+        loadMessages(c, id)
+        if (prompt.isBlank()) prompt = message.text
+        syncProjectUp()
+    }
+
+    fun forkSession(id: String, before: String? = null) {
+        val c = client ?: return
+        scope.launch {
+            runCatching { c.fork(id, before) }.onFailure { error = it.message ?: "Could not copy the session" }.onSuccess { copy ->
+                val name = sessions.firstOrNull { it.id == id }?.title ?: UNTITLED
+                runCatching { c.rename(copy.id, "$name (copy)") }
+                loadSessions(c)
+                selectSession(copy)
+            }
+        }
+    }
+
+    fun compactSession() = onSession { c, id ->
+        compacting = true
+        c.session(id, "POST", "/compact")
+    }
+
+    fun runAppCommand(command: OpencodeCommand, text: String) {
+        val c = client ?: return
+        prompt = ""
+        showAgentSettings = false
+        showSettingsHub = false
+        val title = sessions.firstOrNull { it.id == sessionId }?.title ?: UNTITLED
+        when (command.name) {
+            "new" -> if (!busy) createNewSession()
+            "sessions" -> scope.launch { drawerState.open() }
+            "undo" -> shownMessages.lastOrNull { it.role == "user" }?.let { goBackTo(it) } ?: run { error = "There is nothing to undo." }
+            "redo" -> if (undoneFrom.isEmpty()) error = "There is nothing to bring back." else onSession { c2, id -> c2.redo(id); loadSessions(c2); loadMessages(c2, id); syncProjectUp() }
+            "timeline" -> showTimeline = true
+            "fork" -> if (sessionId.isBlank()) error = "Start a session first." else forkSession(sessionId)
+            "compact" -> compactSession()
+            "context" -> showContext = true
+            "diff" -> if (sessionId.isBlank()) error = "Start a session first." else showReport("Changes") { diffMarkdown(c.session(sessionId, "GET", "/diff")) }
+            "btw" -> when {
+                sessionId.isBlank() -> error = "Start a session first."
+                text.isBlank() -> prompt = "/btw "
+                else -> showReport("By the way") { c.session(sessionId, "POST", "/generate", JSONObject().put("prompt", text), patient = true).optJSONObject("data")?.optString("text").orEmpty().ifBlank { "The model gave no answer." } }
+            }
+            "terminal" -> if (text.isBlank()) prompt = "/terminal " else scope.launch {
+                followLatest = true
+                runCatching {
+                    val id = ensureSession(c)
+                    c.session(id, "POST", "/shell", JSONObject().put("command", text))
+                    loadMessages(c, id)
+                }.onFailure { if (it is CancellationException) throw it; error = it.message ?: "Could not run the command" }
+            }
+            "rename" -> when {
+                sessionId.isBlank() -> error = "Start a session first."
+                text.isBlank() -> renamingSession = HistoryEntry(sessionId, title, title, 0)
+                else -> onSession { c2, id -> c2.rename(id, text.take(120)); loadSessions(c2) }
+            }
+            "copy" -> { copyText(sessionMarkdown(title, shownMessages)); android.widget.Toast.makeText(context, "Session copied", android.widget.Toast.LENGTH_SHORT).show() }
+            "export" -> scope.launch {
+                val file = withContext(Dispatchers.IO) {
+                    java.io.File(context.cacheDir, "attachments").apply { mkdirs() }.resolve(title.replace(Regex("[^\\p{L}\\p{N} _-]"), "").trim().take(60).ifBlank { "session" } + ".md").apply { writeText(sessionMarkdown(title, shownMessages)) }
+                }
+                if (!shareLocalFile(context, file)) error = "Could not share the session."
+            }
+            "editor" -> { prompt = text; showEditor = true }
+            "models" -> showModelPicker = true
+            "thinking", "agents" -> showAgentSettings = true
+            "help" -> showAgentSettings = true
+            "connect" -> { apiProviderError = null; showApiProviderSheet = true }
+            "plugins", "mcps", "skills" -> showAddOns = true
+            "open" -> openProjects()
+            "files" -> showWorkspace = true
+            "storage" -> showStorage = true
+            "stats" -> showReport("Your use of NatterCode") { statsMarkdown(c.call("GET", "experimental/session/stats").optJSONObject("data") ?: JSONObject()) }
+            "status" -> showReport("Status") {
+                val servers = c.call("GET", "mcp").optJSONArray("data").objects()
+                listOf(
+                    "**Runtime:** ${runtimeStatusLabel(runtime)}", "**Project:** ${activeProject?.name ?: "Local workspace"}", "**Model:** ${selectedModel?.displayName() ?: "None chosen"}",
+                    "**Agent:** ${agentModeName(selectedMode)}", "**Context:** ${contextUsed?.let { "%,d tokens used".format(it) } ?: "Shown after the next reply"}",
+                    "**MCP servers:** " + servers.joinToString { "${it.optString("name")} (${it.optJSONObject("status")?.optString("status")})" }.ifEmpty { "None" },
+                ).joinToString("\n") { "- $it" }
+            }
+            "settings" -> showSettingsHub = true
+            "reload" -> { refreshAll(); refreshModels() }
+            "restart" -> restartRuntimeForConfig()
+            "debug" -> { showLog = true; logTick += 1; showRuntimeSheet = true }
+            "exit" -> onBack()
+        }
+    }
+
+    fun insertCommand(command: OpencodeCommand) {
+        if (command.instant) return runAppCommand(command, "")
+        prompt = "/${command.name} "
+        showAgentSettings = false
+        showSettingsHub = false
+    }
+
+    fun sendPrompt() {
+        val c = client ?: return
+        val text = prompt.trim()
+        if (text.isBlank() || busy) return
+        if (text.startsWith("!") && text.length > 1) return runAppCommand(appCommand("terminal")!!, text.drop(1).trim())
+        val command = if (text.startsWith("/")) {
+            val slashName = text.removePrefix("/").substringBefore(" ").substringBefore("\n").trim()
+            appCommand(slashName)?.let { return runAppCommand(it, text.removePrefix("/").drop(slashName.length).trim()) }
+            DESKTOP_COMMANDS[slashName.lowercase()]?.let { prompt = ""; report = "/$slashName" to it; return }
+            // A path such as /data/file is not a command.
+            commands.firstOrNull { it.name.equals(slashName, ignoreCase = true) } ?: if ('/' in slashName) null else {
+                error = "There is no command /$slashName. Type / to see all commands."
+                return
+            }
+        } else null
+        // Set before the first network call, so a second tap cannot send twice.
+        prompt = ""
+        busy = true
+        liveText = null
+        followLatest = true
+        error = ""
+        // Shown at once; the saved message takes its place when the session is read again.
+        messages = messages.before(undoneFrom) + OpencodeMessage(id = SENDING, role = "user", text = text)
+        scope.launch {
+            var id = sessionId
+            try {
+                while (refreshingModels) delay(100)
+                val known = id.isNotBlank()
+                id = ensureSession(c)
+                matchOllamaContext(c, selectedModel, load = true)
+                if (known) selectedModel?.let { runCatching { c.setModel(id, it, variantOf(it)) } }
+                if (command != null) c.runCommand(id, command.name, text.substringAfter(" ", "").trim()) else c.prompt(id, text)
+                if (sessions.firstOrNull { it.id == id }?.title == UNTITLED) runCatching { c.rename(id, sessionTitle(text)) }
+                loadSessions(c)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                if (sessionId == id) {
+                    busy = false
+                    messages = messages.filter { it.id != SENDING }
+                }
+                if (prompt.isBlank()) prompt = text
+                error = t.message ?: t.javaClass.simpleName
+                return@launch
+            }
+            runCatching { loadMessages(c, id) }.onFailure { error = it.message ?: "Refresh failed" }
+        }
+    }
+
+    fun replyForm(form: OpencodeForm, answer: JSONObject?) {
+        val c = client ?: return
+        scope.launch {
+            error = ""
+            try {
+                c.replyForm(form, answer)
+            } catch (t: Throwable) {
+                if (t is CancellationException) throw t
+                error = t.message ?: t.javaClass.simpleName
+            }
+            runCatching { loadPermissions(c, form.sessionId) }
+        }
     }
 
     ModalNavigationDrawer(
@@ -1014,6 +1278,11 @@ private fun CodeScreen(onBack: () -> Unit) {
                 statusOn = runtime.phase == OpencodeRuntimePhase.RUNNING,
                 onStatus = { scope.launch { drawerState.close() }; openProjects() },
                 onSettings = { scope.launch { drawerState.close() }; showSettingsHub = true },
+                entryMenu = { entry, close ->
+                    NatterMenuItem("Rename", Icons.Default.Edit) { close(); renamingSession = entry }
+                    NatterMenuItem("Make a copy", Icons.Default.ContentCopy) { close(); scope.launch { drawerState.close() }; forkSession(entry.id) }
+                    NatterMenuItem("Delete session", Icons.Default.Delete, destructive = true) { close(); deletingSession = entry }
+                },
             )
         },
     ) {
@@ -1023,12 +1292,68 @@ private fun CodeScreen(onBack: () -> Unit) {
                 .windowInsetsPadding(WindowInsets.safeDrawing)
                 .imePadding(),
         ) {
-            Column(Modifier.fillMaxSize()) {
-                if (runtime.phase == OpencodeRuntimePhase.RUNNING) {
-                    val hasConversationContent = shownMessages.isNotEmpty() || pendingPermissions.isNotEmpty() || busy
+            SharedTransitionLayout {
+                AnimatedContent(
+                    client != null && loadedClient === client,
+                    Modifier.fillMaxSize(),
+                    transitionSpec = {
+                        (fadeIn(tween(460, delayMillis = 120)) + slideInVertically(tween(620, easing = FastOutSlowInEasing)) { it / 28 }) togetherWith
+                            (fadeOut(tween(240)) + scaleOut(tween(320), 0.97f))
+                    },
+                    label = "start",
+                ) { loaded ->
+                // The logo glides from the start screen to its place on an empty session.
+                val logo = Modifier.sharedElement(rememberSharedContentState("logo"), this@AnimatedContent, boundsTransform = { _, _ -> spring(dampingRatio = 0.9f, stiffness = 160f) })
+                if (loaded) {
+                    val hasConversationContent = shownMessages.isNotEmpty() || pendingPermissions.isNotEmpty() || pendingForms.isNotEmpty() || undoneFrom.isNotEmpty() || busy || compacting
+                    Scaffold(
+                        containerColor = Color.Transparent,
+                        contentWindowInsets = WindowInsets(0, 0, 0, 0),
+                        bottomBar = {
+                            Column(Modifier.messageBoxShade()) {
+                                if (error.isNotBlank()) {
+                                    ErrorBanner(
+                                        message = error,
+                                        onDismiss = { error = "" },
+                                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                                    )
+                                }
+                                if (sliceShowingSlashSuggestions(slashSuggestions, client)) {
+                                    SlashCommandSuggestions(
+                                        commands = slashSuggestions,
+                                        onPick = { command ->
+                                            insertCommand(command)
+                                        },
+                                        modifier = Modifier.padding(bottom = 4.dp),
+                                    )
+                                }
+                                CodeComposer(
+                                    focus = composerFocus,
+                                    value = prompt,
+                                    onValueChange = { prompt = it },
+                                    busy = busy,
+                                    enabled = client != null && !projectSwitching,
+                                    modelLabel = selectedModel?.displayName() ?: if (modelsReadAt == 0L) "Loading models" else "Choose model",
+                                    modelAvailable = selectedModel != null,
+                                    agent = selectedMode,
+                                    onOpenModelPicker = { if (client != null) showModelPicker = true },
+                                    onOpenAgentSettings = { if (client != null) showAgentSettings = true },
+                                    onSend = { sendPrompt() },
+                                    onStop = {
+                                        if (busy && sessionId.isNotBlank()) {
+                                            scope.launch {
+                                                runCatching { client?.interrupt(sessionId) }
+                                                    .onFailure { error = it.message ?: "Interrupt failed" }
+                                            }
+                                        }
+                                    },
+                                )
+                            }
+                        },
+                    ) { messageBox ->
                     if (!hasConversationContent) {
-                        EmptyChat(CODE_STARTERS, { prompt = it; composerFocus.requestFocus() }, Modifier.weight(1f)) {
-                            NatterHero("What should we build?") {
+                        EmptyChat(CODE_STARTERS, { prompt = it; composerFocus.requestFocus() }, Modifier.padding(messageBox)) {
+                            NatterHero("What should we build?", mark = { NatterMark(84.dp, logo) }) {
                                 Row(
                                     Modifier.clip(CircleShape).background(colors.surfaceVariant).clickable(onClick = ::openProjects).heightIn(min = 44.dp).padding(horizontal = 16.dp),
                                     verticalAlignment = Alignment.CenterVertically,
@@ -1045,10 +1370,11 @@ private fun CodeScreen(onBack: () -> Unit) {
                         val lastMessage = shownMessages.lastOrNull()
                         val assistantShowsActivity = lastMessage?.role == "assistant" &&
                             (lastMessage.parts.isNotEmpty() || lastMessage.text.isNotBlank())
+                        Box(Modifier.fillMaxSize()) {
                         LazyColumn(
                             state = listState,
-                            modifier = Modifier.weight(1f).fillMaxWidth(),
-                            contentPadding = PaddingValues(start = 12.dp, top = 62.dp, end = 12.dp, bottom = 18.dp),
+                            modifier = Modifier.fillMaxSize(),
+                            contentPadding = PaddingValues(start = 12.dp, top = 62.dp, end = 12.dp, bottom = messageBox.calculateBottomPadding() + 18.dp),
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             itemsIndexed(
@@ -1057,20 +1383,15 @@ private fun CodeScreen(onBack: () -> Unit) {
                             ) { _, message ->
                                 CodeMessageCard(
                                     message = message,
-                                    active = busy && message.id == lastAssistantId,
+                                    active = busy && !compacting && message.id == lastAssistantId,
                                     writing = message.id == liveText?.messageId,
                                     workspaceDir = activeProject?.directory,
-                                    onCopy = {
-                                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("NatterCode message", message.text))
-                                    },
-                                    onCopyCode = { code ->
-                                        val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                                        clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("NatterCode code", code))
-                                    },
+                                    onCopy = { copyText(message.text) },
+                                    onCopyCode = { copyText(it) },
                                 )
                             }
-                            if (busy && !assistantShowsActivity) {
+                            if (compacting) item(key = "compacting") { CodeWaitingRow(label = "Summarising older messages") }
+                            else if (busy && !assistantShowsActivity) {
                                 item(key = "working") {
                                     CodeWaitingRow(label = activeToolName?.let { toolProgressLabel(it) } ?: "Thinking")
                                 }
@@ -1078,48 +1399,18 @@ private fun CodeScreen(onBack: () -> Unit) {
                             items(items = pendingPermissions, key = { "permission-${it.id}" }) { permission ->
                                 PermissionCard(permission = permission, onReply = { decision -> replyPermission(permission, decision) })
                             }
+                            items(items = pendingForms, key = { "form-${it.id}" }) { form -> FormCard(form) { answer -> replyForm(form, answer) } }
+                            if (undoneFrom.isNotEmpty()) item(key = "undone") {
+                                UndoneRow { runAppCommand(appCommand("redo")!!, "") }
+                            }
                             item(key = "bottom-anchor") {
                                 Spacer(Modifier.height(1.dp))
                             }
                         }
+                        JumpToLatestButton(!followLatest && listState.canScrollForward, busy, Modifier.align(Alignment.BottomEnd).padding(messageBox)) { followLatest = true }
+                        }
                     }
-                    if (error.isNotBlank()) {
-                        ErrorBanner(
-                            message = error,
-                            onDismiss = { error = "" },
-                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
-                        )
                     }
-                    if (sliceShowingSlashSuggestions(slashSuggestions, client)) {
-                        SlashCommandSuggestions(
-                            commands = slashSuggestions,
-                            onPick = { command ->
-                                prompt = if (command.name.equals("new", true)) "/${command.name}" else "/${command.name} "
-                            },
-                            modifier = Modifier.padding(bottom = 4.dp),
-                        )
-                    }
-                    CodeComposer(
-                        focus = composerFocus,
-                        value = prompt,
-                        onValueChange = { prompt = it },
-                        busy = busy,
-                        enabled = client != null && !projectSwitching,
-                        modelLabel = selectedModel?.displayName() ?: "Choose model",
-                        modelAvailable = selectedModel != null,
-                        agent = selectedMode,
-                        onOpenModelPicker = { if (client != null) showModelPicker = true },
-                        onOpenAgentSettings = { if (client != null) showAgentSettings = true },
-                        onSend = { sendPrompt() },
-                        onStop = {
-                            if (busy && sessionId.isNotBlank()) {
-                                scope.launch {
-                                    runCatching { client?.interrupt(sessionId) }
-                                        .onFailure { error = it.message ?: "Interrupt failed" }
-                                }
-                            }
-                        },
-                    )
                 } else {
                     RuntimeGate(
                         runtime = runtime,
@@ -1129,7 +1420,9 @@ private fun CodeScreen(onBack: () -> Unit) {
                             OpencodeRuntimeService.start(context)
                         },
                         onShowLog = { showLog = true; logTick += 1; showRuntimeSheet = true },
+                        logo = logo,
                     )
+                }
                 }
             }
             CodeTopControls(
@@ -1137,6 +1430,10 @@ private fun CodeScreen(onBack: () -> Unit) {
                 onOpenDrawer = { scope.launch { drawerState.open() } },
                 runtime = runtime,
                 canCreateSession = client != null && !busy,
+                usage = selectedModel?.context?.takeIf { it > 0 }?.let { limit -> contextUsed?.let { ContextUsage(it, limit) } },
+                onContext = { showContext = true },
+                onAddOns = { showAddOns = true },
+                onStorage = { showStorage = true },
                 menuExpanded = menuExpanded,
                 onMenuExpandedChange = { menuExpanded = it },
                 onNewSession = { if (!busy) createNewSession() },
@@ -1160,7 +1457,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     val closeAll: (() -> Unit)? = if (!showSettingsHub) null else {
         {
             showSettingsHub = false; showModelPicker = false; showApiProviderSheet = false; showProjects = false
-            showWorkspace = false; showAgentSettings = false; showRuntimeSheet = false
+            showWorkspace = false; showAgentSettings = false; showRuntimeSheet = false; showAddOns = false; showStorage = false; showContext = false
         }
     }
     if (showSettingsHub) {
@@ -1176,6 +1473,9 @@ private fun CodeScreen(onBack: () -> Unit) {
             onProjects = ::openProjects,
             onFiles = { showWorkspace = true },
             onRuntime = { logTick += 1; showRuntimeSheet = true },
+            onAddOns = { showAddOns = true },
+            onStorage = { showStorage = true },
+            onContext = { showContext = true },
             onDismiss = { showSettingsHub = false },
         )
     }
@@ -1275,10 +1575,59 @@ private fun CodeScreen(onBack: () -> Unit) {
             modes = modeList,
             selectedAgent = selectedAgent,
             commands = allCommands,
+            thinkingLevels = selectedModel?.variants.orEmpty(),
+            thinkingLevel = selectedModel?.let(::variantOf).orEmpty(),
+            onThinkingLevel = { level ->
+                selectedModel?.let { model ->
+                    thinkingLevels = thinkingLevels + (model.key to level)
+                    codePrefs.edit().putString("variant_${model.key}", level).apply()
+                    if (sessionId.isNotBlank()) onSession { c, id -> c.setModel(id, model, level) }
+                }
+            },
             onSelectMode = { agentId -> pickAgent(agentId) },
             onInsertCommand = { command -> insertCommand(command) },
             onDismiss = { showAgentSettings = false },
             onCloseAll = closeAll,
+        )
+    }
+
+    if (showContext) CodeContextPanel(
+        model = selectedModel, used = contextUsed, compacting = compacting, canCompact = !busy && !compacting && shownMessages.any { it.role == "assistant" },
+        onCompact = { compactSession() }, onDismiss = { showContext = false }, onCloseAll = closeAll,
+    )
+    client?.let { c ->
+        if (showAddOns) AddOnsPanel(c, { skill -> showAddOns = false; showSettingsHub = false; prompt = "Use the $skill skill: "; composerFocus.requestFocus() }, { showAddOns = false }, closeAll)
+    }
+    if (showStorage) StoragePanel(
+        client = client, openSession = sessionId, busy = busy || projectSwitching,
+        whileStopped = { work ->
+            stoppedByUser = true
+            try {
+                withContext(Dispatchers.IO) { OpencodeRuntime.stop() }
+                work()
+            } finally {
+                stoppedByUser = false
+                OpencodeRuntimeService.start(context)
+            }
+        },
+        onSessionsDeleted = { deleted -> sessions = sessions.filter { it.id !in deleted } },
+        onDismiss = { showStorage = false }, onCloseAll = closeAll,
+    )
+    if (showTimeline) TimelinePanel(shownMessages, { goBackTo(it) }, { forkSession(sessionId, it.id) }, { showTimeline = false })
+    if (showEditor) EditorDialog(prompt, { prompt = it; showEditor = false; composerFocus.requestFocus() }, { showEditor = false })
+    report?.let { (title, text) -> ReportPanel(title, text, { copyText(it) }, { report = null }) }
+    renamingSession?.let { entry ->
+        RenameDialog("Rename session", entry.title, { name ->
+            renamingSession = null
+            scope.launch {
+                client?.let { c -> runCatching { c.rename(entry.id, name.trim().take(120)) }.onFailure { error = it.message ?: "Could not rename the session" }; loadSessions(c) }
+            }
+        }, { renamingSession = null })
+    }
+    deletingSession?.let { entry ->
+        NatterDialog(
+            "Delete this session?", { deletingSession = null }, "Delete", { deleteSession(entry.id); deletingSession = null },
+            "“${entry.title}” will be removed from this phone. Files in the project stay. You can't undo this.", destructive = true,
         )
     }
 

@@ -8,7 +8,11 @@ NatterLM embeds the real OpenCode v2.3.2 harness as a native arm64 Android proce
 - `OpencodeRuntimeService.kt` — foreground service (`specialUse` on API 34+, `dataSync` on Q–33) with Stop notification action, exit broadcast receiver, and an idle watchdog: when no UI is visible and `/api/session/active` reports no running sessions, the runtime is stopped after a 60-second grace period. Active sessions keep it alive in the background.
 - `OpencodeClient.kt` — OkHttp JSON client (`/api/info`, agents, models, sessions, messages, prompt, interrupt, permissions) plus an SSE `Flow` for `/api/event`.
 - `OpencodeConfig.kt` — regenerates `opencode.json` before each runtime start: wires the rebranded NatterCode system prompt into `agents.build.system`, the Ollama provider from Natter's `endpoint` preference (`providers.ollama.settings.baseURL`, `/v1` appended; Ollama models are discovered natively by v2.3.2), and every Natter API provider profile from `ApiProviderStore` as `providers.natter-<id>` (`@opencode/ai/providers/openai-compatible`, `settings.baseURL`/`apiKey`, plus explicit `models` from the cache). Existing unrelated config keys are preserved.
-- `OpencodeModelCatalog.kt` — fetches and caches each API provider's OpenAI-compatible `/models` list in `natter_opencode_models` prefs (keyed by endpoint + API key signature). OpenCode 2.3.2 does not implement `discovery.format` for custom providers, so explicit models are required. `OpencodeRuntime.start()` lazily fetches missing lists, and the model picker's refresh button re-fetches every provider, rewrites the config, and restarts the runtime.
+- `OpencodeModelCatalog.kt` — fetches and caches each API provider's OpenAI-compatible `/models` list in `natter_opencode_models` prefs (keyed by endpoint + API key signature). OpenCode 2.3.2 does not implement `discovery.format` for custom providers, so explicit models are required. `OpencodeRuntime.start()` lazily fetches missing lists, and the model picker's refresh button re-fetches every provider, rewrites the config, and calls `/api/location/reload`.
+- `CodeCommands.kt` — the app's own slash commands and the pure helpers behind them. Runtime commands such as `/init` are added after them; terminal-only commands answer with what to do instead.
+- `CodePanels.kt` — question card, context, timeline, plugins/MCP/skills, storage and session clean-up panels.
+- `OpencodeStorage.kt` — sizes and deletion. It never follows links, and a Documents project is synced up before its copy is removed.
+- `app/src/main/assets/natter-tools/` — runtime plugin that repairs the tool calls of small models (wrong field names, lists sent as text, flat questions). Check it with `node scripts/check-natter-tools.mjs`.
 - `NatterProjects.kt` — project/workspace manager. Keeps a local workspace plus a SAF-picked `Documents/NatterLM` tree; each immediate subfolder is a project mirrored under `files/opencode/home/projects/<slug>`. Syncs SAF → mirror when opening a project, and mirror → SAF after tool completions, execution end, project switch, and Activity stop. Generated dirs (`.git`, `node_modules`, `build`, `.gradle`, `.idea`, `.cxx`, `__pycache__`, `.dart_tool`, `target`, `.venv`, `venv`) stay on-device and are not synced. Sync is capped at 5,000 files / 250 MB per pass. Deletions in Documents propagate to the mirror; agent deletions are not yet propagated back to Documents.
 - `CodeActivity.kt` — self-contained Compose screen launched from the drawer entry "Code agent · beta". It auto-starts the runtime when UI is visible and stopped (Stop/Cancel, Resume after manual stop, Retry on error, no Start button), has a NatterLM-style navigation drawer (New session, Projects, Back to chat, Recent sessions), a project pill + project sheet (choose `Documents/NatterLM`, create/switch project), a model pill + bottom sheet (OpenCode free models, Ollama, Natter API providers), logs, agent chips, session chips, message/tool/reasoning cards, live streaming text, and permission cards. New sessions default to the same model selected in Natter chat when available, and remember the last Code model in `natter_code` prefs. It is portrait-locked for now.
 - `app/src/main/assets/nattercode-system-prompt.md` — OpenCode v2.3.2 Build prompt extracted from the binary and lightly rebranded to NatterCode/NatterLM chat UI.
@@ -47,6 +51,18 @@ Key v2 routes used by the app:
 - `POST /api/session/{id}/interrupt`
 - `GET /api/session/{id}/permission`, `POST /api/session/{id}/permission/{requestID}/reply` with `{"decision":"once"|"always"|"reject"}`
 - `GET /api/event` — SSE
+- `PATCH`/`DELETE /api/session/{id}`, `POST .../fork {before}`, `POST .../compact`, `POST .../generate {prompt}` (side question), `POST .../shell {command}`, `GET .../diff`
+- `POST /api/session/{id}/revert/stage {messageID}` hides that message and later ones; the next prompt commits it and `DELETE .../revert` takes it back. The messages stay in the list until then, so the app hides them
+- `POST /api/location/reload` — reads config, models, plugins and MCP servers again without a restart
+
+Things that are easy to break:
+
+- `agents.title.disabled` must stay on. The runtime otherwise asks the model for a title before it answers; `qwen3.5:4b` spent 134 seconds on that. The app names sessions with `PATCH`.
+- Undo restores files, and `/diff` works, only in a Git repository. The app makes one in its own copy of a project (`POST /api/vcs/init`) and keeps generated folders and keys out of it. `.git` is never synced to Documents.
+- Form events (`form.created` and so on) carry the session id at `data.form.sessionID`, not at `data.sessionID`.
+- `NatterProjects.listDocs` reads a whole Documents folder with one query. `DocumentFile` asks Android again for every name, size and date; with it, saving 288 files took over a minute.
+- Ollama's `/v1` API ignores the context length, so the app writes the length Ollama really loaded into the config.
+- A local plugin has to be a folder with a `package.json`. A single file is ignored.
 
 Important SSE detail: v2.3.2 sends only `data: {json}` frames (plus `: heartbeat` comments); there is no `event:` line. The event type is at the top-level JSON field `type` and the payload is under `data`, with the session id at `data.sessionID`. `CodeActivity` therefore resolves the type as `event.data.optString("type").ifBlank { event.event }`. Relevant types include `session.execution.started/succeeded/failed/interrupted`, `session.text.started/delta/ended`, `session.reasoning.*`, `session.tool.called/success/failed`, `session.created/renamed`, `permission.asked/replied`.
 
@@ -59,7 +75,7 @@ Important SSE detail: v2.3.2 sends only `data: {json}` frames (plus `: heartbeat
 - With `"permission":{"bash":"ask"}` in `opencode.json`, a shell command raises a permission card (Allow once / Always / Reject); Allow once resumes execution.
 - Stop from the header stops the runtime; notification Stop also works.
 - Runtime-generated `providers` config: Ollama models are discovered natively by v2.3.2 (`/api/tags`), and `natter-*` models appear in `/api/model` and the Code model picker from the explicit `models` written by `OpencodeConfig`. `POST /api/session/{id}/model` switches models on an existing session.
-- Reloading models in the picker re-fetches each API provider's `/models` list, rewrites `opencode.json`, restarts the runtime, and keeps the selected source/model (falling back to the source's first model only when the previous model disappeared).
+- Reloading models in the picker re-fetches each API provider's `/models` list, rewrites `opencode.json`, reloads the runtime, and keeps the selected source/model (falling back to the source's first model only when the previous model disappeared).
 
 ## Pending on-device verification (implemented offline, phone was disconnected)
 
@@ -70,7 +86,7 @@ Important SSE detail: v2.3.2 sends only `data: {json}` frames (plus `: heartbeat
 
 ## Limitations / next steps
 
-- OpenCode's built-in UI model picker is replaced by a compact sheet; reasoning-effort/thinking controls from the main chat are not wired into Code yet.
+- OpenCode's built-in UI model picker is replaced by a compact sheet. Thinking levels appear only for models that report them.
 - The navigation drawer is a lightweight NatterLM-style sidebar (new session, projects, back to chat, recent sessions) rather than full chat-drawer parity; settings/profile/search and incognito are not present in Code.
 - Agent file deletions are not synced back to SQLite/Documents projects; only creations/modifications are pushed. No conflict resolution when a file changes both in Documents and in the mirror between syncs.
 - All projects share one OpenCode server/DB; the server restarts on project switch, which interrupts any running execution. Switching is therefore disabled while `projectSwitching` but not yet blocked while `busy`.

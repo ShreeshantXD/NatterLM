@@ -111,8 +111,6 @@ internal fun ChatCleanupPanel(
         footer = { PanelButton(if (chosen.isEmpty()) "Choose chats to delete" else "Delete $count", { confirming = true }, kind = PanelButtonKind.DANGER, enabled = chosen.isNotEmpty()) },
     ) {
         if (searching) Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
-            ThinkingMatrix()
-            Spacer(Modifier.width(10.dp))
             ActiveShimmerLabel("Looking through ${candidates.size} chats")
         }
         problem?.let { PanelNote(it, error = true) }

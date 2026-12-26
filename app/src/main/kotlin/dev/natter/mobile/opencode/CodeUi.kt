@@ -1,6 +1,8 @@
 package dev.natter.mobile.opencode
 
 import android.net.Uri
+import androidx.compose.ui.platform.LocalFocusManager
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.animateContentSize
@@ -83,13 +85,21 @@ import dev.natter.mobile.PanelButtonPair
 import dev.natter.mobile.PanelGroup
 import dev.natter.mobile.PanelLabel
 import dev.natter.mobile.PanelNote
+import androidx.compose.material3.TextButton
+import androidx.compose.material3.HorizontalDivider
+import dev.natter.mobile.PanelChoices
+import dev.natter.mobile.ContextUsage
+import dev.natter.mobile.FloatingModelSettingsButton
+import androidx.compose.material.icons.filled.DataUsage
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Storage
 import dev.natter.mobile.PanelRow
+import dev.natter.mobile.LoadingMatrix
 import dev.natter.mobile.NatterHero
 import dev.natter.mobile.NatterMark
 import dev.natter.mobile.StatusDot
 import dev.natter.mobile.TopCircleButton
 import dev.natter.mobile.ReplyActivity
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Terminal
@@ -167,13 +177,13 @@ private fun isToolRunning(status: String): Boolean {
 
 internal fun OpencodeMessagePart.isActiveTool(): Boolean = type == "tool" && isToolRunning(status)
 
-private fun toolInputSummary(raw: String): String {
+internal fun toolInputSummary(raw: String): String {
     if (raw.isBlank()) return ""
     val obj = runCatching { JSONObject(raw) }.getOrNull() ?: return raw.replace('\n', ' ').take(180)
     val keys = listOf("command", "filePath", "file_path", "path", "pattern", "query", "url", "description", "prompt", "name")
     val value = keys.firstNotNullOfOrNull { key ->
         obj.optString(key).takeIf { it.isNotBlank() }
-    } ?: obj.toString()
+    } ?: obj.optJSONArray("questions")?.optJSONObject(0)?.optString("question") ?: obj.toString()
     return value.lineSequence().joinToString(" ").trim().take(180)
 }
 
@@ -243,6 +253,14 @@ internal fun CodeMessageCard(
 ) {
     val colors = MaterialTheme.colorScheme
     val muted = colors.onSurfaceVariant
+    if (message.role == "note") {
+        Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalAlignment = Alignment.CenterVertically) {
+            HorizontalDivider(Modifier.weight(1f), color = colors.outline)
+            Text(message.text, style = MaterialTheme.typography.labelMedium, color = muted)
+            HorizontalDivider(Modifier.weight(1f), color = colors.outline)
+        }
+        return
+    }
     if (message.role == "user") {
         Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
             Column(Modifier.fillMaxWidth(0.96f)) {
@@ -349,6 +367,14 @@ internal fun CodeMessageCard(
     }
 }
 
+/** Shown while an undo can still be taken back. */
+@Composable
+internal fun UndoneRow(onRedo: () -> Unit) {
+    PanelGroup {
+        PanelRow("Later messages are undone", subtitle = "Send a message to go on from here", trailing = { TextButton(onClick = onRedo) { Text("Bring back") } })
+    }
+}
+
 @Composable
 internal fun PermissionCard(permission: OpencodePermission, onReply: (String) -> Unit) {
     val colors = MaterialTheme.colorScheme
@@ -382,7 +408,8 @@ internal fun ErrorBanner(message: String, onDismiss: () -> Unit, modifier: Modif
     Surface(
         modifier = modifier.fillMaxWidth(),
         shape = natterShape(12.dp),
-        color = colors.error.copy(alpha = 0.10f),
+        // Solid, because messages scroll behind it.
+        color = colors.error.copy(alpha = 0.10f).compositeOver(colors.background),
         border = BorderStroke(1.dp, colors.error.copy(alpha = 0.28f)),
     ) {
         Row(
@@ -403,7 +430,7 @@ internal fun ErrorBanner(message: String, onDismiss: () -> Unit, modifier: Modif
 }
 
 @Composable
-internal fun RuntimeGate(runtime: OpencodeRuntimeState, stoppedByUser: Boolean, onStart: () -> Unit, onShowLog: () -> Unit) {
+internal fun RuntimeGate(runtime: OpencodeRuntimeState, stoppedByUser: Boolean, onStart: () -> Unit, onShowLog: () -> Unit, logo: Modifier = Modifier) {
     val failed = runtime.phase == OpencodeRuntimePhase.ERROR
     val waiting = !failed && !(stoppedByUser && runtime.phase == OpencodeRuntimePhase.STOPPED)
     Box(Modifier.fillMaxSize().padding(28.dp), contentAlignment = Alignment.Center) {
@@ -418,15 +445,11 @@ internal fun RuntimeGate(runtime: OpencodeRuntimeState, stoppedByUser: Boolean, 
                 waiting -> "The first start takes a little longer."
                 else -> "Your sessions and files are safe."
             },
-            mark = { NatterMark(84.dp, working = waiting) },
+            mark = { NatterMark(84.dp, logo) },
         ) {
             Spacer(Modifier.height(6.dp))
             when {
-                waiting -> LinearProgressIndicator(
-                    Modifier.width(120.dp).height(3.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                )
+                waiting -> LoadingMatrix()
                 failed -> Box(Modifier.widthIn(max = 300.dp)) {
                     PanelButtonPair(
                         { PanelButton("Show log", onShowLog, it, PanelButtonKind.QUIET) },
@@ -445,6 +468,10 @@ internal fun CodeTopControls(
     onOpenDrawer: () -> Unit,
     runtime: OpencodeRuntimeState,
     canCreateSession: Boolean,
+    usage: ContextUsage?,
+    onContext: () -> Unit,
+    onAddOns: () -> Unit,
+    onStorage: () -> Unit,
     menuExpanded: Boolean,
     onMenuExpandedChange: (Boolean) -> Unit,
     onNewSession: () -> Unit,
@@ -464,6 +491,9 @@ internal fun CodeTopControls(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         TopCircleButton(Icons.Default.Menu, "Open menu", onOpenDrawer)
+        Spacer(Modifier.weight(1f))
+        FloatingModelSettingsButton(usage, onContext)
+        Spacer(Modifier.width(10.dp))
         Box {
             TopCircleButton(Icons.Default.MoreVert, "NatterCode options") { onMenuExpandedChange(true) }
             NatterMenu(menuExpanded, { onMenuExpandedChange(false) }) {
@@ -471,6 +501,8 @@ internal fun CodeTopControls(
                 NatterMenuDivider()
                 NatterMenuItem("Files", Icons.Default.Description, onClick = pick(onFiles))
                 NatterMenuItem("Agent", Icons.Default.Code, onClick = pick(onAgent))
+                NatterMenuItem("Plugins and tools", Icons.Default.Extension, onClick = pick(onAddOns))
+                NatterMenuItem("Storage", Icons.Default.Storage, onClick = pick(onStorage))
                 NatterMenuItem("Settings", Icons.Default.Settings, onClick = pick(onSettings))
                 NatterMenuDivider()
                 NatterMenuItem("Refresh", Icons.Default.Refresh, onClick = pick(onRefresh))
@@ -496,7 +528,6 @@ internal fun SlashCommandSuggestions(
         shape = natterShape(16.dp),
         color = colors.surface,
         border = BorderStroke(1.dp, colors.outline),
-        tonalElevation = 2.dp,
     ) {
         Column(
             Modifier
@@ -522,7 +553,7 @@ internal fun SlashCommandSuggestions(
                     )
                     Spacer(Modifier.width(10.dp))
                     Text(
-                        command.description.ifBlank { if (command.name == "new") "Start a new session" else "Run command" },
+                        command.description.ifBlank { "Run command" },
                         modifier = Modifier.weight(1f),
                         style = MaterialTheme.typography.labelSmall,
                         color = colors.onSurfaceVariant,
@@ -558,6 +589,7 @@ internal fun CodeComposer(
     val Muted = MaterialTheme.colorScheme.onSurfaceVariant
     val composerShape = natterShape(28.dp)
     val hasDraft = value.isNotBlank()
+    val focusManager = LocalFocusManager.current
     val canSend = !busy && enabled && modelAvailable && hasDraft
     val actionColor by animateColorAsState(
         targetValue = when {
@@ -639,7 +671,11 @@ internal fun CodeComposer(
                             when {
                                 busy -> onStop()
                                 enabled && !modelAvailable -> onOpenModelPicker()
-                                enabled && hasDraft -> onSend()
+                                enabled && hasDraft -> {
+                                    // Closes the keyboard, so the reply has the whole screen.
+                                    focusManager.clearFocus()
+                                    onSend()
+                                }
                             }
                         }
                         .padding(4.dp),
@@ -732,18 +768,24 @@ internal fun CodeSettingsPanel(
     onProjects: () -> Unit,
     onFiles: () -> Unit,
     onRuntime: () -> Unit,
+    onAddOns: () -> Unit,
+    onStorage: () -> Unit,
+    onContext: () -> Unit,
     onDismiss: () -> Unit,
 ) {
     NatterPanel("NatterCode settings", onDismiss) {
         PanelGroup {
             PanelRow("Models", subtitle = model, icon = Icons.Default.Memory, enabled = ready, opensPanel = true, onClick = onModels)
             PanelRow("Agent", subtitle = "$agent mode", icon = Icons.Default.Code, enabled = ready, opensPanel = true, onClick = onAgent)
+            PanelRow("Context", subtitle = "How much the model still remembers", icon = Icons.Default.DataUsage, enabled = ready, opensPanel = true, onClick = onContext)
+            PanelRow("Plugins and tools", subtitle = "Plugins, MCP servers and skills", icon = Icons.Default.Extension, enabled = ready, opensPanel = true, onClick = onAddOns)
         }
         PanelGroup {
             PanelRow("Project", subtitle = project, icon = Icons.Default.Folder, enabled = !busy, opensPanel = true, onClick = onProjects)
             PanelRow("Files", subtitle = "Files in this project", icon = Icons.Default.Description, opensPanel = true, onClick = onFiles)
         }
         PanelGroup {
+            PanelRow("Storage", subtitle = "See and free space", icon = Icons.Default.Storage, opensPanel = true, onClick = onStorage)
             PanelRow("Runtime", subtitle = runtimeStatusLabel(runtime), icon = Icons.Default.Terminal, opensPanel = true, onClick = onRuntime)
         }
     }
@@ -754,6 +796,9 @@ internal fun AgentPanel(
     modes: List<OpencodeAgent>,
     selectedAgent: String,
     commands: List<OpencodeCommand>,
+    thinkingLevels: List<String>,
+    thinkingLevel: String,
+    onThinkingLevel: (String) -> Unit,
     onSelectMode: (String) -> Unit,
     onInsertCommand: (OpencodeCommand) -> Unit,
     onDismiss: () -> Unit,
@@ -775,13 +820,16 @@ internal fun AgentPanel(
                 )
             }
         }
+        PanelLabel("Thinking")
+        if (thinkingLevels.isEmpty()) PanelNote("This model has no thinking levels to choose from.")
+        else PanelChoices(listOf("" to "Auto") + thinkingLevels.map { it to it.replaceFirstChar(Char::uppercase) }, thinkingLevel.takeIf { it in thinkingLevels }.orEmpty(), onSelect = onThinkingLevel)
         if (commands.isNotEmpty()) {
             PanelLabel("Commands")
             PanelGroup {
                 commands.forEach { command ->
                     PanelRow(
                         "/${command.name}",
-                        subtitle = command.description.ifBlank { if (command.name == "new") "Start a new session" else "" },
+                        subtitle = command.description,
                         fontFamily = FontFamily.Monospace,
                         trailing = { Icon(Icons.Default.Add, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp)) },
                         onClick = { onInsertCommand(command) },

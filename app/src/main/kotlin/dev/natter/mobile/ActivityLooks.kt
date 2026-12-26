@@ -30,12 +30,15 @@ import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.drawscope.translate
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
@@ -44,14 +47,17 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import java.io.File
 import kotlin.math.PI
+import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
+import kotlin.math.max
 import kotlin.math.pow
+import kotlin.math.sin
 
 /** How a tool is shown to people: a picture, and plain words while it runs and once it is done. */
 internal class ToolLook(val icon: ImageVector, val running: String, val done: String)
@@ -93,38 +99,81 @@ internal fun toolLook(name: String, target: String = ""): ToolLook = when (name)
     else -> name.replace(Regex("[_\\-.]+"), " ").trim().ifEmpty { "a tool" }.let { ToolLook(Icons.Outlined.Extension, "Using $it", "Used $it") }
 }
 
-private const val GRID = 5
 private const val TURN = (2 * PI).toFloat()
 
+private const val GRID = 5
+
+/** One dot of a matrix. [light] runs from 0 (resting) to 1 (lit); lit dots are brighter and a little larger. */
+private fun DrawScope.matrixDot(column: Int, row: Int, gap: Float, light: Float, dim: Color, lit: Color, fade: Float = 1f) = drawCircle(
+    lerp(dim, lit, light),
+    radius = gap * (0.25f + 0.17f * light),
+    center = Offset((column + 0.5f) * gap, (row + 0.5f) * gap),
+    alpha = (0.2f + 0.8f * light) * fade,
+)
+
+@Composable
+private fun matrixClock(millis: Int) =
+    rememberInfiniteTransition(label = "dot matrix").animateFloat(0f, 1f, infiniteRepeatable(tween(millis, easing = LinearEasing)), label = "dot matrix clock")
+
 /**
- * A small dot matrix. While thinking, light winds outwards in a spiral; while a tool works, it sweeps across.
- * Everything moves in the draw phase from one clock, so a frame costs 25 circles and no layout.
+ * A small dot matrix, square with its corner dots left out. While thinking, light winds outwards in a spiral; while a tool
+ * works, it sweeps across. Everything moves in the draw phase from one clock, so a frame costs 21 circles and no layout.
  */
 @Composable
-internal fun ThinkingMatrix(modifier: Modifier = Modifier, working: Boolean = false, size: Dp = 18.dp) {
+internal fun ThinkingMatrix(working: Boolean = false) {
     val lit = MaterialTheme.colorScheme.primary
     val dim = MaterialTheme.colorScheme.onSurfaceVariant
-    val clock = rememberInfiniteTransition(label = "dot matrix").animateFloat(0f, 1f, infiniteRepeatable(tween(1_900, easing = LinearEasing)), label = "dot matrix clock")
+    val clock = matrixClock(1_900)
     val sweep = animateFloatAsState(if (working) 1f else 0f, tween(450), label = "dot matrix pattern")
-    Canvas(modifier.size(size)) {
-        val gap = this.size.width / GRID
-        val middle = (GRID - 1) / 2f
+    Canvas(Modifier.size(20.dp)) {
+        val middle = (GRID - 1) / 2
         for (row in 0 until GRID) for (column in 0 until GRID) {
             val x = column - middle
             val y = row - middle
-            val spiral = atan2(y, x) / TURN + hypot(x, y) * 0.22f
+            if (abs(x) == middle && abs(y) == middle) continue
+            val spiral = atan2(y.toFloat(), x.toFloat()) / TURN + hypot(x.toFloat(), y.toFloat()) * 0.22f
             val across = (column + row * 0.45f) / (GRID * 1.45f)
             fun wave(place: Float) = (0.5f + 0.5f * cos(TURN * (clock.value - place))).pow(2.4f)
-            val light = wave(spiral) * (1 - sweep.value) + wave(across) * sweep.value
-            // Softer corners make the square of dots read as one round shape.
-            val edge = if (hypot(x, y) > 2.5f) 0.55f else 1f
-            drawCircle(
-                lerp(dim, lit, light),
-                radius = gap * (0.25f + 0.17f * light),
-                center = Offset((column + 0.5f) * gap, (row + 0.5f) * gap),
-                alpha = (0.2f + 0.8f * light) * edge,
-            )
+            matrixDot(column, row, size.width / GRID, wave(spiral) * (1 - sweep.value) + wave(across) * sweep.value, dim, lit)
         }
+    }
+}
+
+private const val WAVE_COLUMNS = 25
+private const val WAVE_ROWS = 7
+
+/** A wide dot matrix with two waves of light running through each other, for a screen that is loading. */
+@Composable
+internal fun LoadingMatrix(modifier: Modifier = Modifier) {
+    val lit = MaterialTheme.colorScheme.primary
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    val clock = matrixClock(2_600)
+    Canvas(modifier.size(width = 175.dp, height = 49.dp)) {
+        for (column in 0 until WAVE_COLUMNS) {
+            val x = column / (WAVE_COLUMNS - 1f)
+            fun crest(place: Float) = (WAVE_ROWS - 1) / 2f * (1 + 0.85f * sin(TURN * place))
+            val front = crest(x * 1.25f - clock.value)
+            val back = crest(x * 0.8f + clock.value + 0.3f)
+            for (row in 0 until WAVE_ROWS) {
+                val light = max(exp(-(row - front).pow(2) * 0.9f), 0.45f * exp(-(row - back).pow(2) * 0.9f))
+                // Both ends fade out, so the waves come from nowhere instead of hitting an edge.
+                matrixDot(column, row, size.width / WAVE_COLUMNS, light, dim, lit, fade = sin(PI.toFloat() * (column + 0.5f) / WAVE_COLUMNS))
+            }
+        }
+    }
+}
+
+/** Shades what scrolls behind the message box, from clear above it to the plain background below. */
+@Composable
+internal fun Modifier.messageBoxShade(): Modifier {
+    val shade = MaterialTheme.colorScheme.background
+    return drawBehind {
+        val above = 32.dp.toPx()
+        drawRect(
+            Brush.verticalGradient(0f to shade.copy(alpha = 0f), 0.35f to shade.copy(alpha = 0.8f), 1f to shade, startY = -above, endY = size.height),
+            topLeft = Offset(0f, -above),
+            size = Size(size.width, size.height + above),
+        )
     }
 }
 

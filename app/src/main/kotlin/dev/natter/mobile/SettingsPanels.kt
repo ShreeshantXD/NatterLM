@@ -436,8 +436,6 @@ internal fun ContextPanel(
     onCompact: () -> Unit,
     onDismiss: () -> Unit,
 ) {
-    val colors = MaterialTheme.colorScheme
-    val fraction = usage?.let { (it.promptTokens.toFloat() / it.contextLength).coerceIn(0f, 1f) }
     NatterPanel(
         "Context", onDismiss, model.ifBlank { "No model chosen" },
         footer = if (!contextTrackingSupported) null else {
@@ -448,29 +446,36 @@ internal fun ContextPanel(
             PanelNote("This provider doesn't share its context limit, so Natter can't show or change it.")
             return@NatterPanel
         }
-        PanelGroup {
-            Column(Modifier.fillMaxWidth().background(colors.surfaceContainer).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text(fraction?.let { "${(it * 100).toInt()}%" } ?: "–", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
-                LinearProgressIndicator(
-                    progress = { fraction ?: 0f },
-                    modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
-                    color = if ((fraction ?: 0f) >= AUTO_COMPACTION_THRESHOLD) colors.tertiary else colors.primary,
-                    trackColor = colors.surfaceContainerHighest,
-                    gapSize = 0.dp,
-                    drawStopIndicator = {},
-                )
-                Text(
-                    usage?.let { "%,d of %,d tokens used in this chat".format(it.promptTokens, it.contextLength) } ?: "Shown after the next reply",
-                    color = colors.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-        }
+        ContextMeter(usage)
         PanelLabel("Context length")
         PanelChoices(CONTEXT_CHOICES, contextWindow, onSelect = onContextWindowChange)
         PanelNote("Longer context remembers more of the chat but uses more laptop memory.")
         PanelNote("At ${(AUTO_COMPACTION_THRESHOLD * 100).toInt()}% Natter summarises older messages for the model. You still see them all.")
         if (compactedMessageCount > 0) PanelNote("$compactedMessageCount earlier messages are summarised.")
         if (compactionError != null) PanelNote(compactionError, error = true)
+    }
+}
+
+@Composable
+internal fun ContextMeter(usage: ContextUsage?) {
+    val colors = MaterialTheme.colorScheme
+    val fraction = usage?.let { (it.promptTokens.toFloat() / it.contextLength).coerceIn(0f, 1f) }
+    PanelGroup {
+        Column(Modifier.fillMaxWidth().background(colors.surfaceContainer).padding(18.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+            Text(fraction?.let { "${(it * 100).toInt()}%" } ?: "–", style = MaterialTheme.typography.headlineLarge, fontWeight = FontWeight.SemiBold)
+            LinearProgressIndicator(
+                progress = { fraction ?: 0f },
+                modifier = Modifier.fillMaxWidth().height(6.dp).clip(RoundedCornerShape(3.dp)),
+                color = if ((fraction ?: 0f) >= AUTO_COMPACTION_THRESHOLD) colors.tertiary else colors.primary,
+                trackColor = colors.surfaceContainerHighest,
+                gapSize = 0.dp,
+                drawStopIndicator = {},
+            )
+            Text(
+                usage?.let { "%,d of %,d tokens used in this chat".format(it.promptTokens, it.contextLength) } ?: "Shown after the next reply",
+                color = colors.onSurfaceVariant,
+                style = MaterialTheme.typography.bodySmall,
+            )
+        }
     }
 }

@@ -3,15 +3,20 @@ package dev.natter.mobile.opencode
 import android.content.Context
 import dev.natter.mobile.ApiProviderStore
 import dev.natter.mobile.isPrivateHost
+import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
+import java.io.IOException
 import java.net.URI
 
 internal object OpencodeConfig {
     private const val PROMPT_ASSET = "nattercode-system-prompt.md"
     private const val PROVIDER_PACKAGE = "@opencode/ai/providers/openai-compatible"
 
+    const val OWN_PLUGIN = "./natter-tools"
+
     /** Rewrites `opencode.json` from current Natter preferences and returns true when its contents changed. */
+    @Synchronized
     fun write(context: Context, home: File): Boolean {
         val file = File(home, ".config/opencode/opencode.json")
         file.parentFile?.mkdirs()
@@ -28,6 +33,10 @@ internal object OpencodeConfig {
             val build = agents.optJSONObject("build") ?: JSONObject().also { agents.put("build", it) }
             build.put("system", prompt.trimEnd())
         }
+        // The runtime asks the model for a session title before the reply. A local thinking model spends minutes on it, so the app names sessions.
+        val agents = root.optJSONObject("agents") ?: JSONObject().also { root.put("agents", it) }
+        agents.put("title", (agents.optJSONObject("title") ?: JSONObject()).put("disabled", true))
+        if (installTools(context, file.parentFile!!) && plugins(root).none { it == OWN_PLUGIN }) root.put("plugins", (root.optJSONArray("plugins") ?: JSONArray()).put(OWN_PLUGIN))
 
         val providers = root.optJSONObject("providers") ?: JSONObject().also { root.put("providers", it) }
         val prefs = context.getSharedPreferences("natter", Context.MODE_PRIVATE)
@@ -72,6 +81,65 @@ internal object OpencodeConfig {
         val rendered = root.toString(2) + "\n"
         if (rendered == previous) return false
         file.writeText(rendered)
+        return true
+    }
+
+    /** Copies the app's own plugin, which repairs the tool calls of small models, next to the config. */
+    private fun installTools(context: Context, folder: File): Boolean = runCatching {
+        val target = File(folder, OWN_PLUGIN).apply { mkdirs() }
+        listOf("package.json", "index.js").forEach { name ->
+            val bytes = context.assets.open("natter-tools/$name").use { it.readBytes() }
+            File(target, name).let { if (!it.isFile || !it.readBytes().contentEquals(bytes)) it.writeBytes(bytes) }
+        }
+    }.isSuccess
+
+    /** Changes the config the runtime reads. The caller reloads the runtime. */
+    @Synchronized
+    fun change(home: File, edit: (JSONObject) -> Unit) {
+        val file = File(home, ".config/opencode/opencode.json")
+        val root = JSONObject(file.readText())
+        edit(root)
+        val next = File(file.path + ".new")
+        next.writeText(root.toString(2) + "\n")
+        if (!next.renameTo(file)) throw IOException("Could not save the NatterCode settings.")
+    }
+
+    /** Names of the plugins in the config. An entry is a name, or an object with the name and options. */
+    fun plugins(root: JSONObject): List<String> = root.optJSONArray("plugins").let { list ->
+        if (list == null) emptyList() else (0 until list.length()).map { pluginName(list.get(it)) }
+    }
+
+    private fun pluginName(entry: Any): String = (entry as? JSONObject)?.optString("package") ?: entry.toString()
+
+    fun addPlugin(root: JSONObject, name: String) {
+        if (name !in plugins(root)) root.put("plugins", (root.optJSONArray("plugins") ?: JSONArray()).put(name))
+    }
+
+    fun removePlugin(root: JSONObject, name: String) {
+        val list = root.optJSONArray("plugins") ?: return
+        root.put("plugins", JSONArray((0 until list.length()).map { list.get(it) }.filter { pluginName(it) != name }))
+    }
+
+    /** [address] is the web address of a server, or the command that starts one on the phone. */
+    fun addServer(root: JSONObject, name: String, address: String, key: String) {
+        val server = if (address.startsWith("http://") || address.startsWith("https://")) {
+            JSONObject().put("type", "remote").put("url", address).apply { if (key.isNotBlank()) put("headers", JSONObject().put("Authorization", "Bearer ${key.trim()}")) }
+        } else JSONObject().put("type", "local").put("command", JSONArray(address.split(Regex("\\s+"))))
+        val mcp = root.optJSONObject("mcp") ?: JSONObject().also { root.put("mcp", it) }
+        (mcp.optJSONObject("servers") ?: JSONObject().also { mcp.put("servers", it) }).put(name, server)
+    }
+
+    fun removeServer(root: JSONObject, name: String) {
+        root.optJSONObject("mcp")?.optJSONObject("servers")?.remove(name)
+    }
+
+    /** Tells the runtime how much an Ollama model can really read, so it summarises in time. Returns false when it already knew. */
+    fun setOllamaContext(root: JSONObject, model: String, context: Int): Boolean {
+        val ollama = root.optJSONObject("providers")?.optJSONObject("ollama") ?: return false
+        val models = ollama.optJSONObject("models") ?: JSONObject().also { ollama.put("models", it) }
+        val entry = models.optJSONObject(model) ?: JSONObject().also { models.put(model, it) }
+        if (entry.optJSONObject("limit")?.optInt("context") == context) return false
+        entry.put("limit", JSONObject().put("context", context).put("output", minOf(context / 4, 32_000)))
         return true
     }
 
