@@ -81,9 +81,11 @@ fun ToolApprovalDialog(
 ) {
     NatterDialog(approval.title, onDeny, "Approve", onApprove, dismissLabel = "Deny") {
             Column(Modifier.fillMaxWidth()) {
-                Text(approval.toolName, style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant)
-                Spacer(Modifier.height(4.dp))
-                Text(approval.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Icon(toolLook(approval.toolName, approval.title.trimEnd('?')).icon, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(20.dp))
+                    Spacer(Modifier.width(10.dp))
+                    Text(approval.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
                 if (!approval.diffPreview.isNullOrBlank()) {
                     Spacer(Modifier.height(10.dp))
                     Surface(
@@ -92,7 +94,9 @@ fun ToolApprovalDialog(
                         color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.65f),
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
                     ) {
-                        Column(Modifier.padding(10.dp).horizontalScroll(rememberScrollState())) {
+                        // A new file is shown as it reads; only changes are shown as added and removed lines.
+                        if (approval.toolName == "create_document") Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) { MarkdownMessage(approval.diffPreview, onCopyCode = {}) }
+                        else Column(Modifier.padding(10.dp).horizontalScroll(rememberScrollState())) {
                             approval.diffPreview.lines().forEach { line ->
                                 val color = when {
                                     line.startsWith("+") && !line.startsWith("+++") -> if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF15803D) else Color(0xFF4ADE80)

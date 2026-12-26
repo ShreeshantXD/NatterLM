@@ -49,6 +49,12 @@ interface InferenceBackend {
 
     suspend fun thinkingControls(model: String): ThinkingControls = ThinkingControls()
 
+    /** Loads the model ahead of the first message, where that is something the app can do. */
+    suspend fun warmUp(model: String) = Unit
+
+    /** How much the model can read, as far as is known. It decides how long tool results may be. */
+    suspend fun contextTokens(model: String): Int? = 16_000
+
     suspend fun streamChat(
         model: String,
         turns: List<ChatTurn>,
@@ -98,6 +104,8 @@ class OllamaBackend(
         onToken: suspend (String) -> Unit,
     ): ContextUsage? {
         val base = validateEndpoint(endpoint)
+        var imageCount = 0
+        var imageCharacters = 0
         val payload = withContext(Dispatchers.IO) {
             val messages = JSONArray().apply {
                 turns.forEach { turn ->
@@ -116,7 +124,7 @@ class OllamaBackend(
                             turn.imagePaths.forEach { path ->
                                 val image = File(path)
                                 if (!image.isFile) throw IOException("An attached image is no longer available. Remove it and attach it again.")
-                                put(java.util.Base64.getEncoder().encodeToString(image.readBytes()))
+                                put(java.util.Base64.getEncoder().encodeToString(image.readBytes()).also { imageCount++; imageCharacters += it.length })
                             }
                         })
                     }
@@ -129,9 +137,6 @@ class OllamaBackend(
                 .put("stream", true)
                 .apply {
                     if (toolDefinitions.length() > 0) put("tools", toolDefinitions)
-                    contextWindowOverride?.takeIf { it > 0 }?.let { contextLength ->
-                        put("options", JSONObject().put("num_ctx", contextLength))
-                    }
                     thinkingEffort?.let { effort ->
                         put("think", when (effort.lowercase()) {
                             "true" -> true
@@ -140,6 +145,11 @@ class OllamaBackend(
                         })
                     }
                 }
+        }
+
+        withContext(Dispatchers.IO) {
+            val needed = estimatedTokens(payload.toString().length - imageCharacters, imageCount)
+            contextFor(base, model, needed)?.let { payload.put("options", JSONObject().put("num_ctx", it)) }
         }
 
         var promptTokens: Int? = null
@@ -155,21 +165,59 @@ class OllamaBackend(
         return if (usedTokens == null || contextLength == null) null else ContextUsage(usedTokens, contextLength)
     }
 
-    override suspend fun thinkingControls(model: String): ThinkingControls = withContext(Dispatchers.IO) {
-        val base = validateEndpoint(endpoint)
-        val connection = (URL("$base/api/show").openConnection() as HttpURLConnection).apply {
+    override suspend fun warmUp(model: String) = withContext(Dispatchers.IO) {
+        load(validateEndpoint(endpoint), model)
+        Unit
+    }
+
+    override suspend fun contextTokens(model: String): Int? = withContext(Dispatchers.IO) {
+        contextWindowOverride?.takeIf { it > 0 } ?: getRunningContextLength(validateEndpoint(endpoint), model)
+    }
+
+    /** Loads the model if it is not running, and returns the context length it runs with. */
+    private fun load(base: String, model: String): Int? {
+        getRunningContextLength(base, model)?.let { return it }
+        // Models that run on Ollama's servers are never loaded here.
+        if (model.endsWith("cloud")) return null
+        val body = JSONObject().put("model", model).put("stream", false)
+        contextWindowOverride?.takeIf { it > 0 }?.let { body.put("options", JSONObject().put("num_ctx", it)) }
+        return runCatching { post("$base/api/generate", body, readTimeout = 180_000) }.getOrNull()?.let { getRunningContextLength(base, model) }
+    }
+
+    /**
+     * Ollama silently drops the start of a prompt that does not fit, instructions and tools first. So the length in use is kept
+     * while it is enough, and raised when a chat outgrows it. It is always sent, because leaving it out reloads the model.
+     */
+    private fun contextFor(base: String, model: String, needed: Int): Int? {
+        contextWindowOverride?.takeIf { it > 0 }?.let { return it }
+        val current = load(base, model) ?: return null
+        if (needed <= current) return current
+        val longest = runCatching { post("$base/api/show", JSONObject().put("model", model)) }.getOrNull()?.optJSONObject("model_info")
+            ?.let { info -> info.keys().asSequence().firstOrNull { it.endsWith(".context_length") }?.let(info::optInt) }?.takeIf { it > 0 }
+        return largerContext(needed, current, longest)
+    }
+
+    private fun post(address: String, body: JSONObject, readTimeout: Int = 12_000): JSONObject {
+        val connection = (URL(address).openConnection() as HttpURLConnection).apply {
             requestMethod = "POST"
             connectTimeout = 6_000
-            readTimeout = 12_000
+            this.readTimeout = readTimeout
             doOutput = true
             setRequestProperty("Accept", "application/json")
             setRequestProperty("Content-Type", "application/json; charset=utf-8")
         }
         try {
-            connection.outputStream.use { output ->
-                output.write(JSONObject().put("model", model).toString().toByteArray(Charsets.UTF_8))
-            }
-            val metadata = JSONObject(readResponse(connection)).optJSONObject("thinking") ?: return@withContext ThinkingControls()
+            connection.outputStream.use { it.write(body.toString().toByteArray(Charsets.UTF_8)) }
+            return JSONObject(readResponse(connection))
+        } finally {
+            connection.disconnect()
+        }
+    }
+
+    override suspend fun thinkingControls(model: String): ThinkingControls = withContext(Dispatchers.IO) {
+        val base = validateEndpoint(endpoint)
+        try {
+            val metadata = post("$base/api/show", JSONObject().put("model", model)).optJSONObject("thinking") ?: return@withContext ThinkingControls()
             val values = metadata.optJSONArray("values") ?: return@withContext ThinkingControls()
             val options = buildList {
                 for (index in 0 until values.length()) {
@@ -189,8 +237,6 @@ class OllamaBackend(
             )
         } catch (_: Exception) {
             ThinkingControls()
-        } finally {
-            connection.disconnect()
         }
     }
 
@@ -357,6 +403,15 @@ class OllamaBackend(
             ""
         }
     }
+}
+
+/** A careful guess at the tokens a request needs, with room for the reply. */
+internal fun estimatedTokens(characters: Int, images: Int): Int = characters / 3 + images * 1_200 + 3_000
+
+// shortcut: 32k is what most laptops can hold, ask for the free memory if people need longer chats.
+internal fun largerContext(needed: Int, current: Int, longest: Int?): Int {
+    val step = generateSequence(4_096) { it * 2 }.first { it >= needed || it >= 32_768 }
+    return maxOf(current, minOf(step, longest ?: step))
 }
 
 internal class OllamaHttpException(

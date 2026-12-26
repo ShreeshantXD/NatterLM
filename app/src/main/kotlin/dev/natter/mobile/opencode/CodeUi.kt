@@ -99,6 +99,7 @@ import dev.natter.mobile.NatterMenu
 import dev.natter.mobile.NatterMenuDivider
 import dev.natter.mobile.NatterMenuItem
 import dev.natter.mobile.formatCompletedActivityHeader
+import dev.natter.mobile.toolLook
 import dev.natter.mobile.natterShape
 import kotlinx.coroutines.delay
 import org.json.JSONObject
@@ -147,6 +148,7 @@ private fun toolDisplayTitle(name: String): String {
         n == "read" || n.startsWith("read_") || n.contains("readfile") -> "read"
         n == "write" || n.startsWith("write_") || n.contains("writefile") -> "write"
         n == "edit" || n.startsWith("edit_") || n.contains("patch") -> "edit"
+        n.contains("web") && n.contains("search") -> "web_search"
         n.contains("glob") || n.contains("list") || n.contains(" ls") || n == "ls" -> "list"
         n.contains("grep") || n.contains("search") || n.contains("find") -> "search"
         n.contains("fetch") || n.contains("web") -> "web"
@@ -156,21 +158,7 @@ private fun toolDisplayTitle(name: String): String {
     }
 }
 
-internal fun toolProgressLabel(name: String): String {
-    val n = normalizedToolName(name)
-    return when {
-        n.contains("bash") || n.contains("shell") || n.contains("command") || n.contains("exec") -> "Running a command..."
-        n == "read" || n.startsWith("read_") || n.contains("readfile") -> "Reading files..."
-        n == "write" || n.startsWith("write_") || n.contains("writefile") -> "Writing files..."
-        n == "edit" || n.startsWith("edit_") || n.contains("patch") -> "Editing files..."
-        n.contains("glob") || n.contains("list") || n == "ls" -> "Listing files..."
-        n.contains("grep") || n.contains("search") || n.contains("find") -> "Searching the workspace..."
-        n.contains("fetch") || n.contains("web") -> "Browsing the web..."
-        n.contains("todo") -> "Updating tasks..."
-        n.contains("task") || n.contains("agent") -> "Delegating a task..."
-        else -> "Running ${toolDisplayTitle(name)}..."
-    }
-}
+internal fun toolProgressLabel(name: String): String = toolLook(toolDisplayTitle(name)).running
 
 private fun isToolRunning(status: String): Boolean {
     if (status.isBlank()) return true
@@ -298,8 +286,8 @@ internal fun CodeMessageCard(
     val replySettled = !active && reveal.visible == message.text
     val waitingLabel = when {
         activeToolName != null -> toolProgressLabel(activeToolName)
-        writing -> "Writing..."
-        else -> "Thinking..."
+        writing -> "Writing"
+        else -> "Thinking"
     }
     var thinkingStartedAt by remember(message.id) { mutableStateOf<Long?>(null) }
     var thinkingElapsedSeconds by remember(message.id) { mutableStateOf(0L) }

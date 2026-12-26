@@ -281,6 +281,15 @@ fun openLocalFile(context: Context, path: String, mimeType: String): Boolean = r
     true
 }.getOrDefault(false)
 
+fun shareLocalFile(context: Context, file: File): Boolean = runCatching {
+    val uri = FileProvider.getUriForFile(context, "${context.packageName}.fileprovider", file)
+    val send = Intent(Intent.ACTION_SEND).setType(documentMime(file.extension)).putExtra(Intent.EXTRA_STREAM, uri).addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+    // The chooser passes the read permission on through the clip data.
+    send.clipData = android.content.ClipData.newRawUri(file.name, uri)
+    context.startActivity(Intent.createChooser(send, null))
+    true
+}.getOrDefault(false)
+
 fun discardLocalAttachment(context: Context, attachment: ChatAttachment) {
     val path = attachment.localPath ?: return
     val target = runCatching { File(path).canonicalFile }.getOrNull() ?: return

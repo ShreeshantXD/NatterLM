@@ -5,10 +5,12 @@ import dev.natter.mobile.ChatTurn
 import dev.natter.mobile.ContextUsage
 import dev.natter.mobile.InferenceBackend
 import dev.natter.mobile.OllamaHttpException
+import dev.natter.mobile.toolLook
 import dev.natter.mobile.tools.ToolCall
 import dev.natter.mobile.tools.ToolContext
 import dev.natter.mobile.tools.ToolRuntime
 import kotlinx.coroutines.CancellationException
+import org.json.JSONArray
 import org.json.JSONObject
 import java.net.URI
 import java.security.MessageDigest
@@ -16,8 +18,6 @@ import java.time.ZonedDateTime
 import java.time.format.DateTimeFormatter
 
 data class ToolLoopResult(val contextUsage: ContextUsage?, val turns: List<ChatTurn>, val steps: Int)
-
-class ToolsNotSupportedException(cause: Throwable) : Exception(cause.message ?: "Model does not support tool calling.", cause)
 
 /** Builds the base system prompt when tools, agent mode, personality, project instructions, or custom instructions are active. Returns null in Lite mode or when nothing is enabled. */
 fun buildChatSystemPrompt(
@@ -125,51 +125,78 @@ class ToolCallingLoop(
         val repeated = mutableMapOf<String, Int>()
         var usage: ContextUsage? = null
         var emittedAnyText = false
+        var nativeTools = true
+        var asked = false
+        var lastResultFailed = false
+        var step = 0
 
-        for (step in 1..maxSteps) {
+        while (step < maxSteps) {
+            step++
+            // Without tools the last step can only be an answer, so a reply never ends on a tool.
+            val closing = step == maxSteps && step > 1
+            if (closing) turns += ChatTurn("user", "You have used all your tool steps. Answer now with what you have, and say what is missing.")
             val calls = mutableListOf<BackendToolCall>()
             val text = StringBuilder()
             val thinking = StringBuilder()
+            val filter = CallTextFilter()
             var needsStepSeparator = emittedAnyText
+            suspend fun show(part: String) {
+                if (part.isEmpty() || needsStepSeparator && part.isBlank()) return
+                if (needsStepSeparator) onToken("\n\n")
+                needsStepSeparator = false
+                emittedAnyText = true
+                onToken(part)
+            }
             try {
                 usage = backend.streamChat(
                     model = model,
-                    turns = turns,
+                    turns = turns.toList(),
                     thinkingEffort = thinkingEffort,
                     onThinking = {
                         thinking.append(it)
                         onThinking(it)
                     },
-                    toolDefinitions = tools,
-                    onToolCall = { calls += it },
+                    toolDefinitions = if (nativeTools && !closing) tools else JSONArray(),
+                    onToolCall = { calls += it.copy(name = runtime.resolve(it.name) ?: it.name) },
                     onToken = { chunk ->
                         text.append(chunk)
-                        if (calls.isEmpty() && chunk.isNotEmpty()) {
-                            if (needsStepSeparator) {
-                                onToken("\n\n")
-                                needsStepSeparator = false
-                            }
-                            emittedAnyText = true
-                            onToken(chunk)
-                        }
+                        if (calls.isEmpty()) show(filter.add(chunk))
                     },
-                )
+                ) ?: usage
             } catch (cancellation: CancellationException) {
                 throw cancellation
             } catch (failure: Exception) {
-                if (step == 1 && isToolsUnsupportedFailure(failure)) {
-                    throw ToolsNotSupportedException(failure)
-                }
-                throw failure
+                if (step != 1 || !nativeTools || !isToolsUnsupportedFailure(failure)) throw failure
+                // The model has no tool calling of its own, so it gets the tools as text instead.
+                nativeTools = false
+                step = 0
+                val guide = textToolGuide(tools)
+                val system = turns.indexOfFirst { it.role == "system" }
+                if (system >= 0) turns[system] = turns[system].copy(content = "${turns[system].content}\n\n$guide") else turns.add(0, ChatTurn("system", guide))
+                continue
             }
 
+            if (calls.isEmpty() && !closing) calls += textToolCalls(filter.held(), runtime::resolve)
             if (calls.isEmpty()) {
+                show(filter.held())
+                if (text.isNotBlank()) return ToolLoopResult(usage, turns, step)
+                // Small models sometimes stop after thinking or after a tool without saying anything.
+                if (!asked && !closing) {
+                    asked = true
+                    turns += ChatTurn("user", if (step == 1) "Your reply was empty. Answer my last message." else "Now reply to me in a sentence or two about the result.")
+                    continue
+                }
+                if (!emittedAnyText) onToken(if (step > 1 && !lastResultFailed) "Done." else "The model sent an empty reply. Try again, or choose another model.")
                 return ToolLoopResult(usage, turns, step)
             }
 
             val uniqueCalls = calls.distinctBy { it.id }
             // Reasoning models lose the thread between tools unless they get their own reasoning back.
-            turns += ChatTurn("assistant", text.toString(), toolCalls = uniqueCalls, thinking = thinking.toString())
+            turns += if (nativeTools) ChatTurn("assistant", filter.shown(), toolCalls = uniqueCalls, thinking = thinking.toString()) else ChatTurn("assistant", text.toString())
+            fun answer(call: BackendToolCall, output: String) {
+                turns += if (nativeTools) ChatTurn("tool", output, toolCallId = call.id, toolName = call.name)
+                else ChatTurn("user", "<tool_response name=\"${call.name}\">\n$output\n</tool_response>")
+            }
             for (call in uniqueCalls) {
                 val fingerprint = sha256("${call.name}\n${call.arguments}")
                 val attempts = (repeated[fingerprint] ?: 0) + 1
@@ -181,7 +208,7 @@ class ToolCallingLoop(
                             callId = call.id,
                             toolName = call.name,
                             target = target,
-                            status = "Paused repeated ${call.name}",
+                            status = "Stopped repeating",
                             note = "Stopped after 3 identical calls",
                             finished = true,
                             isError = true,
@@ -220,11 +247,10 @@ class ToolCallingLoop(
                         isError = result.isError,
                     ),
                 )
-                turns += ChatTurn("tool", result.output, toolCallId = result.callId, toolName = result.name)
+                lastResultFailed = result.isError
+                answer(call, result.output)
             }
         }
-        if (emittedAnyText) onToken("\n\n")
-        onToken("I reached the tool-use step limit. Please review the results so far or refine your question.")
         return ToolLoopResult(usage, turns, maxSteps)
     }
 
@@ -270,21 +296,9 @@ class ToolCallingLoop(
     }
 
     private fun describeRunningTool(call: BackendToolCall): String {
-        val args = runCatching { JSONObject(call.arguments) }.getOrNull()
-        return when (call.name) {
-            "web_search" -> {
-                val query = args?.optString("query")?.takeIf { !args.isNull("query") }?.trim().orEmpty()
-                if (query.isNotBlank()) "web_search · \"${query.take(40)}\"" else "web_search · Searching..."
-            }
-            "web_fetch" -> {
-                val host = args?.optString("url")?.takeIf { !args.isNull("url") }?.let { runCatching { URI(it).host }.getOrNull() }.orEmpty()
-                if (host.isNotBlank()) "web_fetch · $host" else "web_fetch · Reading..."
-            }
-            else -> {
-                val target = describeToolTarget(call)
-                if (target.isNotBlank()) "${call.name} · ${target.take(36)}" else "${call.name} · Running..."
-            }
-        }
+        val target = describeToolTarget(call)
+        val shown = if (call.name == "web_fetch") runCatching { URI(target).host }.getOrNull().orEmpty() else target
+        return listOf(toolLook(call.name, target).running, shown.take(40)).filter(String::isNotBlank).joinToString(" · ")
     }
 
     private fun sha256(value: String): String = MessageDigest.getInstance("SHA-256")

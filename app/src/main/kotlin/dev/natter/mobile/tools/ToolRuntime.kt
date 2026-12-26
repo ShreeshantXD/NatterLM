@@ -69,8 +69,16 @@ class ToolRuntime(
         }
     }
 
+    /** The tool meant by a name a model wrote, such as "functions.webSearch" or "search". */
+    fun resolve(written: String): String? {
+        fun plain(name: String) = name.lowercase().filter(Char::isLetterOrDigit)
+        if (written in toolsByName) return written
+        val short = written.substringAfterLast('.').substringAfterLast(':').substringAfterLast('/')
+        return toolsByName.keys.firstOrNull { plain(it) == plain(short) } ?: otherNames[plain(short)]?.takeIf(toolsByName::containsKey)
+    }
+
     suspend fun execute(context: ToolContext, call: ToolCall): ToolResult {
-        val tool = toolsByName[call.name]
+        val tool = resolve(call.name)?.let(toolsByName::get)
             ?: return ToolResult(call.id, call.name, "Unknown tool '${call.name}'. Available tools: ${toolsByName.keys.sorted().joinToString()}", true)
         val arguments = runCatching { ToolInputRepair.parse(call.arguments, tool.inputSchema) }
             .getOrElse { return ToolResult(call.id, call.name, "Invalid arguments: ${it.message ?: "expected a JSON object matching the tool schema"}", true) }
@@ -97,6 +105,16 @@ class ToolRuntime(
         }
     }
 }
+
+// What other apps call the same tools, without case and signs.
+private val otherNames = mapOf(
+    "search" to "web_search", "googlesearch" to "web_search", "internetsearch" to "web_search", "searchweb" to "web_search",
+    "fetch" to "web_fetch", "fetchurl" to "web_fetch", "openurl" to "web_fetch", "browse" to "web_fetch", "readurl" to "web_fetch",
+    "createfile" to "create_document", "writefile" to "create_document", "createpresentation" to "create_document", "createslides" to "create_document",
+    "createpdf" to "create_document", "createspreadsheet" to "create_document", "makedocument" to "create_document", "writedocument" to "create_document",
+    "editfile" to "edit_document", "updatedocument" to "edit_document", "updatefile" to "edit_document", "readfile" to "read_document", "opendocument" to "read_document",
+    "remember" to "memory", "savememory" to "memory", "addmemory" to "memory", "updatememory" to "memory",
+)
 
 /** Accepts what models commonly send instead of the schema's names and types, then validates it. */
 object ToolInputRepair {

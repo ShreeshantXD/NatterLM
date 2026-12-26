@@ -17,6 +17,7 @@ import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Bookmark
 import androidx.compose.material.icons.filled.Cloud
@@ -68,6 +69,8 @@ internal fun SettingsPanel(
     onAppearance: () -> Unit,
     onMemory: () -> Unit,
     onInstructions: () -> Unit,
+    chatCount: Int,
+    onCleanup: () -> Unit,
     onDisconnect: () -> Unit,
     onDismiss: () -> Unit,
 ) {
@@ -80,6 +83,9 @@ internal fun SettingsPanel(
             PanelRow("Appearance", subtitle = "Theme, text and font", icon = Icons.Default.Palette, opensPanel = true, onClick = onAppearance)
             PanelRow("Memory", subtitle = memoryStatus, icon = Icons.Default.Bookmark, opensPanel = true, onClick = onMemory)
             PanelRow("Instructions", subtitle = "How Natter should reply", icon = Icons.Default.Tune, opensPanel = true, onClick = onInstructions)
+        }
+        if (chatCount > 0) PanelGroup {
+            PanelRow("Clean up chats", subtitle = "Let AI find chats you don't need", icon = Icons.Outlined.CleaningServices, opensPanel = true, onClick = onCleanup)
         }
         if (canDisconnect) PanelGroup {
             PanelRow("Disconnect", icon = Icons.Default.PowerSettingsNew, destructive = true, onClick = onDisconnect)
@@ -197,10 +203,12 @@ internal fun MemoryPanel(
     enabled: Boolean,
     onEnabledChange: (Boolean) -> Unit,
     onAdd: (String) -> Unit,
+    onEdit: (LocalMemory, String) -> Unit,
     onDelete: (LocalMemory) -> Unit,
     onDismiss: () -> Unit,
     onCloseAll: (() -> Unit)?,
 ) {
+    var editing by remember { mutableStateOf<LocalMemory?>(null) }
     var draft by rememberSaveable { mutableStateOf("") }
     NatterPanel(
         "Memory", onDismiss, onCloseAll = onCloseAll,
@@ -217,10 +225,17 @@ internal fun MemoryPanel(
                     IconButton(onClick = { onDelete(memory) }) {
                         Icon(Icons.Default.Delete, contentDescription = "Delete memory", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(20.dp))
                     }
-                })
+                }, onClick = { editing = memory })
             }
         }
-        PanelNote("Memories are stored on this phone. The ones that may help are sent to the model you chat with.")
+        PanelNote("Memories are stored on this phone. Tap one to change it. The ones that may help are sent to the model you chat with.")
+    }
+    editing?.let { memory ->
+        var text by rememberSaveable(memory.id) { mutableStateOf(memory.content) }
+        NatterDialog(
+            "Edit memory", { editing = null }, "Save", { onEdit(memory, text); editing = null },
+            confirmEnabled = text.isNotBlank() && text.trim() != memory.content,
+        ) { PanelField(text, { text = it.take(500) }, "Memory", minLines = 2, maxLines = 6) }
     }
 }
 

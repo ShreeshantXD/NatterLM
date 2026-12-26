@@ -37,6 +37,7 @@ import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
@@ -469,6 +470,7 @@ internal fun NatterDrawer(
     statusOn: Boolean,
     onStatus: () -> Unit,
     onSettings: () -> Unit,
+    onCleanup: (() -> Unit)? = null,
     entryMenu: (@Composable ColumnScope.(HistoryEntry, () -> Unit) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -490,7 +492,7 @@ internal fun NatterDrawer(
                 Text("NatterLM", Modifier.weight(1f), style = MaterialTheme.typography.titleLarge.copy(fontSize = 20.sp), fontWeight = FontWeight.SemiBold)
                 IconButton(onClick = onClose) { Icon(Icons.Default.Close, contentDescription = "Close menu", tint = colors.onSurfaceVariant) }
             }
-            PanelChoices(listOf(false to "Chat", true to "NatterCode"), isCode) { if (it != isCode) onSwitchApp() }
+            PanelChoices(listOf(false to "Chat", true to "Code"), isCode) { if (it != isCode) onSwitchApp() }
             Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 PanelButton(newLabel, onNew, Modifier.weight(1f), icon = Icons.Default.Add)
                 Box(
@@ -508,15 +510,20 @@ internal fun NatterDrawer(
                 )
             } else {
                 LazyColumn(Modifier.weight(1f).fillMaxWidth()) {
-                    groups.forEach { (name, rows) ->
+                    groups.forEachIndexed { index, (name, rows) ->
                         item(key = "group-$name") {
-                            Text(
-                                name,
-                                Modifier.padding(start = 12.dp, top = 12.dp, bottom = 6.dp),
-                                color = colors.onSurfaceVariant,
-                                style = MaterialTheme.typography.labelMedium,
-                                fontWeight = FontWeight.SemiBold,
-                            )
+                            Row(Modifier.fillMaxWidth().padding(start = 12.dp, top = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+                                Text(
+                                    name,
+                                    Modifier.weight(1f).padding(top = 8.dp, bottom = 6.dp),
+                                    color = colors.onSurfaceVariant,
+                                    style = MaterialTheme.typography.labelMedium,
+                                    fontWeight = FontWeight.SemiBold,
+                                )
+                                if (index == 0 && onCleanup != null && query.isBlank()) IconButton(onClick = onCleanup, modifier = Modifier.size(40.dp)) {
+                                    Icon(Icons.Outlined.CleaningServices, contentDescription = "Clean up chats", tint = colors.onSurfaceVariant, modifier = Modifier.size(18.dp))
+                                }
+                            }
                         }
                         items(rows, key = { it.id }) { entry -> HistoryRow(entry, entry.id == selectedId, { onOpen(entry.id) }, entryMenu) }
                     }

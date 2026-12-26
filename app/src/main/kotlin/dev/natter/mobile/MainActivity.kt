@@ -13,6 +13,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.compose.LifecycleStartEffect
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.AnimatedVisibility
@@ -78,6 +79,7 @@ import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Add
+import androidx.compose.material.icons.outlined.Psychology
 import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Lightbulb
@@ -124,6 +126,7 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.snapshotFlow
@@ -556,6 +559,10 @@ private fun NatterScreen(
     var connected by rememberSaveable { mutableStateOf(false) }
     var backend by remember { mutableStateOf<InferenceBackend?>(null) }
     var connecting by remember { mutableStateOf(false) }
+    // Chosen in Settings, so the app must not reconnect by itself.
+    var disconnectedByUser by rememberSaveable { mutableStateOf(false) }
+    var showCleanup by remember { mutableStateOf(false) }
+    var modelsCheckedAt by remember { mutableStateOf(0L) }
     var discovering by remember { mutableStateOf(false) }
     var discoveredServers by remember { mutableStateOf(emptyList<DiscoveredOllama>()) }
     var generating by remember { mutableStateOf(false) }
@@ -994,7 +1001,6 @@ private fun NatterScreen(
         assistantId: String,
         model: String,
         turns: List<ChatTurn>,
-        webSearchUserQuery: String? = null,
     ) {
         val engine = backend ?: run {
             updateMessage(assistantId) { it.copy(status = MessageStatus.FAILED, error = "Connect to a model provider before retrying.") }
@@ -1102,7 +1108,6 @@ private fun NatterScreen(
             webFetcher = if (useWeb) webFetcher else null,
             extraTools = extraTools,
             incognito = incognitoChat,
-            fallbackSearchQuery = if (useWeb) webSearchUserQuery else null,
             summarizedErrorsEnabled = featureSettings.summarizedErrorsEnabled,
         )
     }
@@ -1294,9 +1299,11 @@ private fun NatterScreen(
         }
     }
 
-    fun connectTo(profile: ApiProviderProfile?, rediscoverOllamaOnFailure: Boolean = false) {
+    /** [quiet] is for reconnecting by itself: it shows no errors and opens or closes nothing. */
+    fun connectTo(profile: ApiProviderProfile?, rediscoverOllamaOnFailure: Boolean = false, quiet: Boolean = false) {
         if (connecting) return
         connecting = true
+        disconnectedByUser = false
         error = null
         connected = false
         models = emptyList()
@@ -1317,7 +1324,7 @@ private fun NatterScreen(
                 if (found.isEmpty()) {
                     connected = false
                     models = emptyList()
-                    error = if (profile == null) "Ollama is reachable, but it has no models yet. Install one on your laptop first."
+                    if (!quiet) error = if (profile == null) "Ollama is reachable, but it has no models yet. Install one on your laptop first."
                     else "${profile.name} is reachable, but its models list is empty. Check the endpoint and provider permissions."
                 } else {
                     models = found
@@ -1335,19 +1342,19 @@ private fun NatterScreen(
                     selectedModel = refreshedSelection
                     preferences.edit().putString("model", selectedModel).putString(modelPreferenceKey, selectedModel).apply()
                     connected = true
-                    showSettings = false
+                    if (!quiet) showSettings = false
                     if (profile == null) preferences.edit().putString("endpoint", endpoint.trim().trimEnd('/')).apply()
                 }
             } catch (exception: Exception) {
                 connected = false
-                error = exception.message ?: if (profile == null) "Could not connect to Ollama. Check the address and laptop network settings."
+                if (!quiet) error = exception.message ?: if (profile == null) "Could not connect to Ollama. Check the address and laptop network settings."
                 else "Could not connect to ${profile.name}. Check its base URL, API key, and network access."
                 if (profile == null && rediscoverOllamaOnFailure) {
                     try {
                         val found = discoverOllamaOnWifi(context)
                         when (found.size) {
                             1 -> if (found.single().endpoint != endpoint) discoveredEndpoint = found.single().endpoint
-                            in 2..Int.MAX_VALUE -> {
+                            in 2..Int.MAX_VALUE -> if (!quiet) {
                                 discoveredServers = found
                                 showSettings = true
                                 error = "More than one Ollama server was found. Choose the laptop you want to use."
@@ -1361,7 +1368,7 @@ private fun NatterScreen(
                 connecting = false
                 discoveredEndpoint?.let { address ->
                     endpoint = address
-                    connectTo(null)
+                    connectTo(null, quiet = quiet)
                 }
             }
         }
@@ -1411,31 +1418,25 @@ private fun NatterScreen(
         }
     }
 
-    LaunchedEffect(connected, endpoint, activeProviderId) {
-        if (!connected || models.isNotEmpty()) return@LaunchedEffect
+    /** Keeps the models ready without anyone opening the model menu. */
+    fun refreshConnection() {
+        if (connecting || discovering || generating || disconnectedByUser) return
         val profile = apiProviders.firstOrNull { it.id == activeProviderId }
-        val connection = backend ?: if (profile == null) OllamaBackend(endpoint, ollamaContextWindow.takeIf { it > 0 }) else OpenAiCompatibleBackend(
-            profile.endpoint,
-            apiProviderStore.apiKey(profile.id).orEmpty(),
-            profile.supportsReasoningEffort,
-        )
-        backend = connection
-        try {
-            val found = connection.listModels()
-            if (found.isEmpty()) {
-                connected = false
-                showSettings = true
-                    error = if (profile == null) "Ollama is reachable, but it has no models yet. Install one on your laptop first." else "No models were returned by ${profile.name}."
-            } else {
+        val current = backend
+        if (!connected || current == null) {
+            if (profile != null || endpoint.isNotBlank()) connectTo(profile, rediscoverOllamaOnFailure = profile == null, quiet = true)
+            return
+        }
+        if (android.os.SystemClock.elapsedRealtime() - modelsCheckedAt < 20_000) return
+        modelsCheckedAt = android.os.SystemClock.elapsedRealtime()
+        scope.launch {
+            val found = try { current.listModels() } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (_: Exception) { emptyList() }
+            if (backend !== current || generating) return@launch
+            if (found.isEmpty()) connectTo(profile, rediscoverOllamaOnFailure = profile == null, quiet = true)
+            else {
                 models = found
-                if (selectedModel !in found) {
-                    selectedModel = found.firstOrNull { it == preferences.getString("model", "") } ?: found.first()
-                }
+                if (selectedModel !in found) selectedModel = found.firstOrNull { it == preferences.getString("model_${activeProviderId.ifBlank { "ollama" }}", "") } ?: found.first()
             }
-        } catch (exception: Exception) {
-            connected = false
-            showSettings = true
-            error = exception.message ?: "Could not reconnect to ${profile?.name ?: "Ollama"} after rotating the phone."
         }
     }
 
@@ -1469,13 +1470,29 @@ private fun NatterScreen(
     }
 
     LaunchedEffect(Unit) {
-        if (connected || connecting) return@LaunchedEffect
-        if (activeProviderId.isNotBlank() && apiProviders.any { it.id == activeProviderId }) return@LaunchedEffect
+        if (backend != null || connecting || disconnectedByUser) return@LaunchedEffect
+        apiProviders.firstOrNull { it.id == activeProviderId && activeProviderId.isNotBlank() }?.let { connectTo(it); return@LaunchedEffect }
         if (activeProviderId.isNotBlank()) {
             activeProviderId = ""
             preferences.edit().putString("active_provider_id", "").apply()
         }
         if (endpoint.isBlank()) discover() else connectTo(null, rediscoverOllamaOnFailure = true)
+    }
+
+    val refreshNow by rememberUpdatedState(::refreshConnection)
+    // Coming back to the app, starting a new chat, or getting the network back.
+    LifecycleStartEffect(Unit) {
+        val network = context.getSystemService(android.net.ConnectivityManager::class.java)
+        val callback = object : android.net.ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(available: android.net.Network) { scope.launch { delay(800); refreshNow() } }
+        }
+        val watching = runCatching { network?.registerDefaultNetworkCallback(callback) }.isSuccess
+        onStopOrDispose { if (watching) runCatching { network?.unregisterNetworkCallback(callback) } }
+    }
+    LaunchedEffect(conversationId == null) { if (conversationId == null && backend != null) refreshNow() }
+    // The first message of a chat should not wait for the laptop to load the model.
+    LaunchedEffect(backend, selectedModel, messageText.isNotBlank()) {
+        if (messageText.isNotBlank() && selectedModel.isNotBlank() && !generating) runCatching { backend?.warmUp(selectedModel) }
     }
 
     /** Only one reply runs at a time; starting another would silently cancel it. */
@@ -1530,11 +1547,11 @@ private fun NatterScreen(
                 }
                 if (conversationId != chatId || messages.none { it.id == assistant.id }) return@launch
                 val turns = messagesForModel(messages.dropLast(1)).map(ChatMessage::toChatTurn)
-                startReply(chatId, assistant.id, selectedModel, turns, webSearchUserQuery = typedPrompt.ifBlank { null })
+                startReply(chatId, assistant.id, selectedModel, turns)
             }
         } else {
             val turns = messagesForModel(messages.dropLast(1)).map(ChatMessage::toChatTurn)
-            startReply(chatId, assistant.id, selectedModel, turns, webSearchUserQuery = typedPrompt.ifBlank { null })
+            startReply(chatId, assistant.id, selectedModel, turns)
         }
     }
 
@@ -1554,8 +1571,7 @@ private fun NatterScreen(
         conversationUpdatedAt = System.currentTimeMillis()
         persistCurrentChat()
         val turns = messagesForModel(messages.take(index)).map(ChatMessage::toChatTurn)
-        val fallbackQuery = messages.take(index).lastOrNull { it.role == "user" }?.content
-        startReply(chatId, assistant.id, model, turns, webSearchUserQuery = fallbackQuery)
+        startReply(chatId, assistant.id, model, turns)
     }
 
     fun editAndResend(messageId: String, revisedText: String) {
@@ -1577,7 +1593,7 @@ private fun NatterScreen(
         conversationUpdatedAt = System.currentTimeMillis()
         persistCurrentChat()
         val turns = messagesForModel(messages.dropLast(1)).map(ChatMessage::toChatTurn)
-        startReply(chatId, assistant.id, selectedModel, turns, webSearchUserQuery = prompt)
+        startReply(chatId, assistant.id, selectedModel, turns)
     }
 
     fun copyText(label: String, text: String) {
@@ -1662,6 +1678,7 @@ private fun NatterScreen(
                     if (activeProviderId.isNotBlank()) showModelPicker = true else showSettings = true
                 },
                 onSettings = { scope.launch { drawerState.close() }; showSettingsHub = true },
+                onCleanup = { scope.launch { drawerState.close() }; showCleanup = true },
                 entryMenu = { entry, close ->
                     NatterMenuItem("Rename", Icons.Default.Edit) { close(); renamingChat = entry }
                     NatterMenuItem("Delete chat", Icons.Default.Delete, destructive = true) { close(); deletingChat = entry }
@@ -1852,7 +1869,7 @@ private fun NatterScreen(
         val closeAll: (() -> Unit)? = if (!showSettingsHub) null else {
             {
                 showSettingsHub = false; showModelPicker = false; showSettings = false
-                showAppearance = false; showMemories = false; showSystemPrompt = false; showApiProviderSheet = false
+                showAppearance = false; showMemories = false; showSystemPrompt = false; showApiProviderSheet = false; showCleanup = false
             }
         }
         if (showSettingsHub) {
@@ -1866,8 +1883,21 @@ private fun NatterScreen(
                 onAppearance = { showAppearance = true },
                 onMemory = { showMemories = true },
                 onInstructions = { showSystemPrompt = true },
-                onDisconnect = { stopGeneration(); connected = false; models = emptyList(); backend = null },
+                chatCount = conversations.size,
+                onCleanup = { showCleanup = true },
+                onDisconnect = { stopGeneration(); disconnectedByUser = true; connected = false; models = emptyList(); backend = null },
                 onDismiss = { showSettingsHub = false },
+            )
+        }
+        if (showCleanup) {
+            ChatCleanupPanel(
+                // The open chat, a chat that is getting a reply and fresh ones are left alone.
+                chats = conversations.filter { it.id != conversationId && it.id != retainedReply?.takeIf { reply -> reply.active }?.chatId && it.updatedAt < System.currentTimeMillis() - 3_600_000 },
+                backend = backend.takeIf { connected },
+                model = selectedModel,
+                onDelete = { ids -> ids.forEach(::deleteChat) },
+                onDismiss = { showCleanup = false },
+                onCloseAll = closeAll,
             )
         }
         if (showSettings) {
@@ -1952,6 +1982,12 @@ private fun NatterScreen(
                     scope.launch {
                         val saved = withContext(Dispatchers.IO) { chatStore.addMemory(text) }
                         if (saved != null) memories = (listOf(saved) + memories).sortedByDescending { it.createdAt }
+                    }
+                },
+                onEdit = { memory, text ->
+                    scope.launch {
+                        val changed = withContext(Dispatchers.IO) { chatStore.updateMemory(memory.id, text).also { memories = chatStore.loadMemories() } }
+                        if (!changed) android.widget.Toast.makeText(context, "You already have a memory that says this.", android.widget.Toast.LENGTH_SHORT).show()
                     }
                 },
                 onDelete = { memory ->
@@ -2141,31 +2177,6 @@ internal fun NatterMenuDivider() {
 }
 
 @Composable
-internal fun ThinkingStatusIndicator(status: MessageStatus, thinking: Boolean) {
-    val primary = MaterialTheme.colorScheme.primary
-    if (thinking) {
-        val transition = rememberInfiniteTransition(label = "thinking live dot")
-        val pulse by transition.animateFloat(
-            initialValue = 0.15f,
-            targetValue = 1f,
-            animationSpec = infiniteRepeatable(
-                animation = tween(760, easing = FastOutSlowInEasing),
-                repeatMode = RepeatMode.Reverse,
-            ),
-            label = "thinking dot pulse",
-        )
-        Canvas(Modifier.size(16.dp)) {
-            val radius = 2.2.dp.toPx() + pulse * 1.3.dp.toPx()
-            drawCircle(primary.copy(alpha = 0.7f + pulse * 0.3f), radius = radius)
-        }
-    } else if (status == MessageStatus.COMPLETE) {
-        Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(16.dp))
-    } else {
-        Box(Modifier.size(7.dp).clip(CircleShape).background(MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f)))
-    }
-}
-
-@Composable
 private fun FloatingChatControls(
     modifier: Modifier = Modifier,
     canDeleteChat: Boolean,
@@ -2252,7 +2263,7 @@ private fun JumpToLatestButton(
                 contentAlignment = Alignment.Center,
             ) {
                 if (assistantWorking) {
-                    AssistantTypingDots(color = Mint, dotDiameter = 4.2.dp, modifier = Modifier.size(width = 28.dp, height = 18.dp))
+                    ThinkingMatrix()
                 } else {
                     Icon(
                         Icons.Default.ExpandMore,
@@ -2262,45 +2273,6 @@ private fun JumpToLatestButton(
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-internal fun AssistantTypingDots(
-    color: Color = MaterialTheme.colorScheme.primary,
-    dotDiameter: androidx.compose.ui.unit.Dp = 4.dp,
-    modifier: Modifier = Modifier.size(width = 25.dp, height = 16.dp),
-) {
-    val transition = rememberInfiniteTransition(label = "assistant typing dots")
-    val first by transition.animateFloat(
-        initialValue = 0.15f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(520, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
-        label = "first typing dot",
-    )
-    val second by transition.animateFloat(
-        initialValue = 0.15f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(520, delayMillis = 120, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
-        label = "second typing dot",
-    )
-    val third by transition.animateFloat(
-        initialValue = 0.15f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(tween(520, delayMillis = 240, easing = FastOutSlowInEasing), repeatMode = RepeatMode.Reverse),
-        label = "third typing dot",
-    )
-    Canvas(modifier) {
-        val centerX = size.width / 2f
-        val spacing = 6.5.dp.toPx()
-        val baseRadius = dotDiameter.toPx() / 2f
-        listOf(first, second, third).forEachIndexed { index, progress ->
-            drawCircle(
-                color = color.copy(alpha = 0.58f + 0.42f * progress),
-                radius = baseRadius * (0.72f + 0.28f * progress),
-                center = Offset(centerX + (index - 1) * spacing, size.height / 2f),
-            )
         }
     }
 }
@@ -2350,7 +2322,7 @@ private fun MessageBubble(
     val activityInProgress = isLiveMessage && (
         effectiveSteps.any { it.status == ActivityStepStatus.RUNNING } ||
             !toolStatus.isNullOrBlank() ||
-            (!replyStarted && effectiveSteps.isEmpty())
+            !replyStarted
         )
     LaunchedEffect(isLiveMessage, activityInProgress) {
         if (activityInProgress) {
@@ -2371,7 +2343,7 @@ private fun MessageBubble(
             if (!isUser) ReplyPartVisibility(activityInProgress || effectiveSteps.isNotEmpty()) {
                 ReplyActivity(
                     id = message.id,
-                    label = if (activityInProgress) toolStatus?.takeIf { it.isNotBlank() } ?: "Thinking..." else formatReplySummary(thinkingElapsedSeconds, effectiveSteps),
+                    label = if (activityInProgress) toolStatus?.takeIf { it.isNotBlank() } ?: "Thinking" else formatReplySummary(thinkingElapsedSeconds, effectiveSteps),
                     live = activityInProgress,
                     steps = effectiveSteps,
                 )
@@ -2897,11 +2869,12 @@ internal fun formatReplySummary(elapsedSeconds: Long, steps: List<ChatActivitySt
     val tools = steps.filter { it.kind == ActivityStepKind.TOOL }
     val searches = tools.count { it.title == "web_search" }
     val remembered = tools.any { it.title == "memory" && it.status == ActivityStepStatus.DONE }
-    val others = tools.count { it.title != "web_search" && it.title != "memory" }
+    val others = tools.filter { it.title != "web_search" && it.title != "memory" }
+    val made = others.map { toolLook(it.title, it.detail).done }.distinct()
     return listOfNotNull(
         if (elapsedSeconds > 0) "Thought for ${formatActivityElapsed(elapsedSeconds)}" else "Thought".takeIf { tools.size < steps.size },
         if (searches > 0) "$searches search${if (searches == 1) "" else "es"}" else null,
-        if (others > 0) "$others tool${if (others == 1) "" else "s"}" else null,
+        if (made.size > 1) "${others.size} steps" else made.singleOrNull(),
         "Memory updated".takeIf { remembered },
     ).joinToString(" · ").ifEmpty { "Finished" }
 }
@@ -2909,63 +2882,16 @@ internal fun formatReplySummary(elapsedSeconds: Long, steps: List<ChatActivitySt
 internal fun formatCompletedActivityHeader(elapsedSeconds: Long, toolCount: Int): String {
     val toolPart = when (toolCount) {
         0 -> ""
-        1 -> "1 tool"
-        else -> "$toolCount tools"
+        1 -> "1 step"
+        else -> "$toolCount steps"
     }
     val elapsed = formatActivityElapsed(elapsedSeconds)
     return when {
         elapsedSeconds > 0 && toolPart.isNotEmpty() -> "Worked for $elapsed · $toolPart"
         elapsedSeconds > 0 -> "Worked for $elapsed"
-        toolPart.isNotEmpty() -> "Used $toolPart"
+        toolPart.isNotEmpty() -> toolPart
         else -> "Finished"
     }
-}
-
-@Composable
-internal fun ActiveShimmerLabel(
-    text: String,
-    modifier: Modifier = Modifier,
-    style: TextStyle = MaterialTheme.typography.labelLarge,
-    fontWeight: FontWeight = FontWeight.Medium,
-) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val highlight = MaterialTheme.colorScheme.onSurface
-    val transition = rememberInfiniteTransition(label = "activity label shimmer")
-    val shimmerProgress by transition.animateFloat(
-        initialValue = 0f,
-        targetValue = 1f,
-        animationSpec = infiniteRepeatable(animation = tween(2_000, easing = LinearEasing)),
-        label = "activity shimmer progress",
-    )
-    var labelWidth by remember(text) { mutableStateOf(120f) }
-    Text(
-        text,
-        // The sweep is read only while drawing, so each frame repaints the label without laying out the text again.
-        modifier = modifier
-            .graphicsLayer(compositingStrategy = CompositingStrategy.Offscreen)
-            .drawWithContent {
-                drawContent()
-                val shimmerSpread = (labelWidth * 0.35f).coerceAtLeast(34f)
-                val shimmerStart = shimmerProgress * (labelWidth + shimmerSpread * 2f) - shimmerSpread
-                drawRect(
-                    Brush.linearGradient(
-                        colorStops = arrayOf(0f to muted, 0.43f to muted, 0.5f to highlight, 0.57f to muted, 1f to muted),
-                        start = Offset(shimmerStart, 0f),
-                        end = Offset(shimmerStart + shimmerSpread, 0f),
-                    ),
-                    blendMode = BlendMode.SrcIn,
-                )
-            },
-        onTextLayout = { layout ->
-            val measuredWidth = layout.size.width.toFloat()
-            if (measuredWidth > 0f && measuredWidth != labelWidth) labelWidth = measuredWidth
-        },
-        color = muted,
-        style = style,
-        fontWeight = fontWeight,
-        maxLines = 1,
-        overflow = TextOverflow.Ellipsis,
-    )
 }
 
 @Composable
@@ -2974,8 +2900,8 @@ internal fun ActivityWaitingRow(label: String, modifier: Modifier = Modifier) {
         modifier = modifier.fillMaxWidth().padding(start = 2.dp, bottom = 5.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
-        ThinkingStatusIndicator(MessageStatus.STREAMING, thinking = true)
-        Spacer(Modifier.width(8.dp))
+        ThinkingMatrix()
+        Spacer(Modifier.width(10.dp))
         ActiveShimmerLabel(label, Modifier.weight(1f))
     }
 }
@@ -2992,16 +2918,17 @@ internal fun savedDocumentName(step: ChatActivityStep): String? =
 internal fun ReplyActivity(id: String, label: String, live: Boolean, steps: List<ChatActivityStep>, startOpen: Boolean = false) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     var open by rememberSaveable(id) { mutableStateOf(startOpen) }
-    // A made document needs its Open button in reach even while the steps are folded away.
-    val documents = steps.filter { it.title in DOCUMENT_STEPS && it.status == ActivityStepStatus.DONE }
+    val filesDir = LocalContext.current.filesDir
+    // One card for each file, however many times it was changed.
+    val documents = remember(steps) { steps.mapNotNull(::savedDocumentName).distinct().map { java.io.File(filesDir, "${DocumentFiles.DOCUMENTS_DIR}/$it") }.filter { it.isFile } }
     Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
         Row(
             Modifier.clip(natterShape(10.dp)).clickable(enabled = steps.isNotEmpty()) { open = !open }.heightIn(min = 40.dp).padding(horizontal = 2.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             if (live) {
-                ThinkingStatusIndicator(MessageStatus.STREAMING, thinking = true)
-                Spacer(Modifier.width(8.dp))
+                ThinkingMatrix(working = steps.any { it.kind == ActivityStepKind.TOOL && it.status == ActivityStepStatus.RUNNING })
+                Spacer(Modifier.width(10.dp))
                 ActiveShimmerLabel(label, Modifier.weight(1f, fill = false))
             } else {
                 Text(label, Modifier.weight(1f, fill = false), color = muted, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -3012,7 +2939,7 @@ internal fun ReplyActivity(id: String, label: String, live: Boolean, steps: List
         }
         // With a single step there is nothing to choose from, so one tap shows its text.
         ReplyPartVisibility(open && steps.isNotEmpty()) { ActivityStepsColumn(steps, Modifier.padding(vertical = 4.dp), openThinking = !startOpen && steps.size == 1) }
-        if (!open && documents.isNotEmpty()) ActivityStepsColumn(documents, Modifier.padding(vertical = 4.dp))
+        documents.forEach { DocumentCard(it) }
     }
 }
 
@@ -3049,13 +2976,12 @@ internal fun ThinkingActivityRow(step: ChatActivityStep, modifier: Modifier = Mo
                 .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
-            ThinkingStatusIndicator(
-                status = if (running) MessageStatus.STREAMING else MessageStatus.COMPLETE,
-                thinking = running,
-            )
-            Spacer(Modifier.width(8.dp))
+            Box(Modifier.size(20.dp), contentAlignment = Alignment.Center) {
+                if (running) ThinkingMatrix(size = 16.dp) else Icon(Icons.Outlined.Psychology, contentDescription = null, tint = muted, modifier = Modifier.size(18.dp))
+            }
+            Spacer(Modifier.width(10.dp))
             if (running) {
-                ActiveShimmerLabel(text = "Thinking...", modifier = Modifier.weight(1f))
+                ActiveShimmerLabel(text = "Thinking", modifier = Modifier.weight(1f))
             } else {
                 Text(
                     text = "Thought",
@@ -3080,7 +3006,7 @@ internal fun ThinkingActivityRow(step: ChatActivityStep, modifier: Modifier = Mo
             SelectionContainer {
                 Text(
                     step.detail.trim(),
-                    modifier = Modifier.padding(start = 34.dp, end = 10.dp, bottom = 8.dp),
+                    modifier = Modifier.padding(start = 40.dp, end = 10.dp, bottom = 8.dp),
                     color = muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -3104,9 +3030,7 @@ internal fun ToolActivityRow(step: ChatActivityStep, modifier: Modifier = Modifi
         step.filePath?.let { java.io.File(it) }?.takeIf { it.isFile }
     }
     var previewFile by remember(step.id) { mutableStateOf<java.io.File?>(null) }
-    val createdDocument = remember(step.id, step.note, step.status) {
-        savedDocumentName(step)?.let { java.io.File(context.filesDir, "${DocumentFiles.DOCUMENTS_DIR}/$it") }?.takeIf { it.isFile }
-    }
+    val look = remember(step.title, step.detail) { toolLook(step.title, step.detail) }
     Surface(
         modifier = modifier.fillMaxWidth(),
         color = Color.Transparent,
@@ -3119,57 +3043,15 @@ internal fun ToolActivityRow(step: ChatActivityStep, modifier: Modifier = Modifi
                     .padding(horizontal = 10.dp, vertical = 8.dp),
                 verticalAlignment = Alignment.CenterVertically,
             ) {
-                Box(modifier = Modifier.size(15.dp), contentAlignment = Alignment.Center) {
-                    when (step.status) {
-                        ActivityStepStatus.RUNNING -> CircularProgressIndicator(modifier = Modifier.size(13.dp), strokeWidth = 1.8.dp, color = primary)
-                        ActivityStepStatus.DONE -> Icon(Icons.Default.Check, contentDescription = null, tint = primary, modifier = Modifier.size(14.dp))
-                        ActivityStepStatus.ERROR -> Icon(Icons.Default.Close, contentDescription = null, tint = errorColor, modifier = Modifier.size(14.dp))
-                    }
+                Icon(look.icon, contentDescription = null, tint = if (failed) errorColor else if (running) primary else muted, modifier = Modifier.size(20.dp).padding(1.dp))
+                Spacer(Modifier.width(10.dp))
+                Row(Modifier.weight(1f), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                    if (running) ActiveShimmerLabel(look.running)
+                    else Text(if (failed) "${look.running} didn't work" else look.done, color = if (failed) errorColor else colors.onSurface, style = MaterialTheme.typography.labelLarge, maxLines = 1)
+                    // What it worked on, such as a search or a file name.
+                    if (step.detail.isNotBlank()) Text(step.detail.trim().substringAfterLast("://").replace('\n', ' '), Modifier.weight(1f), color = muted, style = MaterialTheme.typography.bodySmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                Spacer(Modifier.width(8.dp))
-                val titleStyle = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace)
-                if (running) {
-                    ActiveShimmerLabel(
-                        text = step.title,
-                        modifier = Modifier.weight(1f),
-                        style = titleStyle,
-                        fontWeight = FontWeight.SemiBold,
-                    )
-                } else {
-                    Text(
-                        createdDocument?.name ?: step.title,
-                        modifier = Modifier.weight(1f),
-                        color = colors.onSurface,
-                        style = titleStyle,
-                        fontWeight = FontWeight.SemiBold,
-                        maxLines = 1,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                }
-                Spacer(Modifier.width(6.dp))
-                val statusBadge = when (step.status) {
-                    ActivityStepStatus.RUNNING -> "Running"
-                    ActivityStepStatus.DONE -> ""
-                    ActivityStepStatus.ERROR -> "Failed"
-                }
-                Text(
-                    statusBadge,
-                    color = if (failed) errorColor else muted,
-                    style = MaterialTheme.typography.labelSmall,
-                )
-                if (createdDocument != null) {
-                    Spacer(Modifier.width(4.dp))
-                    TextButton(
-                        onClick = {
-                            if (!openLocalFile(context, createdDocument.absolutePath, documentMime(createdDocument.extension))) {
-                                android.widget.Toast.makeText(context, "No app found to open ${createdDocument.name}", android.widget.Toast.LENGTH_SHORT).show()
-                            }
-                        },
-                        contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 8.dp, vertical = 0.dp),
-                        modifier = Modifier.height(30.dp),
-                    ) { Text("Open", color = primary, style = MaterialTheme.typography.labelMedium, fontWeight = FontWeight.SemiBold) }
-                }
-                if (createdDocument == null && workspaceFile != null) {
+                if (workspaceFile != null) {
                     Spacer(Modifier.width(4.dp))
                     TextButton(
                         onClick = { previewFile = workspaceFile },
@@ -3189,7 +3071,7 @@ internal fun ToolActivityRow(step: ChatActivityStep, modifier: Modifier = Modifi
             }
             AnimatedVisibility(visible = expanded && hasBody, enter = fadeIn(tween(140)), exit = fadeOut(tween(120))) {
                 Column(
-                    modifier = Modifier.fillMaxWidth().padding(start = 33.dp, end = 10.dp, bottom = 8.dp),
+                    modifier = Modifier.fillMaxWidth().padding(start = 40.dp, end = 10.dp, bottom = 8.dp),
                 ) {
                     if (step.detail.isNotBlank()) {
                         SelectionContainer {

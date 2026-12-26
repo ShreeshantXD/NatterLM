@@ -2,7 +2,8 @@ package dev.natter.mobile
 
 import dev.natter.mobile.agent.ToolActivity
 import dev.natter.mobile.agent.ToolCallingLoop
-import dev.natter.mobile.agent.ToolsNotSupportedException
+import dev.natter.mobile.agent.CallTextFilter
+import dev.natter.mobile.agent.textToolCalls
 import dev.natter.mobile.agent.buildChatSystemPrompt
 import dev.natter.mobile.search.SafeWebFetcher
 import dev.natter.mobile.search.SearchProvider
@@ -239,15 +240,15 @@ class WebToolsTest {
         assertEquals(listOf("a|b", "c"), splitMarkdownTableRow("""| a\|b | c |"""))
     }
 
-    @Test
-    fun toolCallingLoopThrowsToolsNotSupportedForNonToolModels() = runBlocking {
-        val fakeProvider = object : SearchProvider {
+    /** Runs the loop against replies a model could send, one for each step. */
+    private fun runLoop(maxSteps: Int = 8, replies: List<suspend (turns: List<ChatTurn>, tools: Int, say: suspend (String) -> Unit) -> Unit>): String = runBlocking {
+        val provider = object : SearchProvider {
             override val name = "DuckDuckGo"
-            override suspend fun search(query: String, incognito: Boolean) = SearchResponse(query, emptyList())
+            override suspend fun search(query: String, incognito: Boolean) = SearchResponse(query, listOf(SearchResult("Rain", "https://example.com", "Rain at noon")))
         }
-        val runtime = ToolRuntime(listOf(WebSearchTool(fakeProvider)))
+        var step = 0
         val backend = object : InferenceBackend {
-            override suspend fun listModels() = listOf("gemma2")
+            override suspend fun listModels() = listOf("small")
             override suspend fun streamChat(
                 model: String,
                 turns: List<ChatTurn>,
@@ -257,20 +258,65 @@ class WebToolsTest {
                 onToolCall: suspend (BackendToolCall) -> Unit,
                 onToken: suspend (String) -> Unit,
             ): ContextUsage? {
-                throw OllamaHttpException(400, """{"error":"registry.ollama.ai/library/gemma2:latest does not support tools"}""")
+                replies[step++](turns, toolDefinitions.length(), onToken)
+                return null
             }
         }
+        val shown = StringBuilder()
+        ToolCallingLoop(backend, ToolRuntime(listOf(WebSearchTool(provider))), maxSteps = maxSteps).run(
+            model = "small", inputTurns = listOf(ChatTurn("user", "Weather?")), context = ToolContext("chat"), onToken = { shown.append(it) },
+        )
+        assertEquals(replies.size, step)
+        shown.toString()
+    }
 
-        try {
-            ToolCallingLoop(backend, runtime).run(
-                model = "gemma2",
-                inputTurns = listOf(ChatTurn("user", "Latest news?")),
-                context = ToolContext("chat-2"),
-                onToken = {},
-            )
-            fail("Expected ToolsNotSupportedException")
-        } catch (_: ToolsNotSupportedException) {
+    @Test
+    fun toolCallsWrittenAsTextAreRunAndNotShown() {
+        val shown = runLoop(replies = listOf(
+            { _, _, say -> "Let me look. <tool_call>\n{\"name\": \"search\", \"arguments\": {\"query\": \"rain\"}}\n</tool_call>".chunked(3).forEach { say(it) } },
+            { turns, _, say -> assertTrue(turns.last().role == "tool" && "Rain at noon" in turns.last().content); say("Rain at noon.") },
+        ))
+        assertEquals("Let me look. \n\nRain at noon.", shown)
+    }
+
+    @Test
+    fun modelsWithoutToolCallingGetToolsAsText() {
+        val shown = runLoop(replies = listOf(
+            { _, _, _ -> throw OllamaHttpException(400, """{"error":"registry.ollama.ai/library/gemma2:latest does not support tools"}""") },
+            { turns, tools, say -> assertEquals(0, tools); assertTrue("web_search" in turns.first().content); say("""{"tool": "web_search", "query": "rain"}""") },
+            { turns, _, say -> assertTrue(turns.last().role == "user" && "Rain at noon" in turns.last().content); say("Rain.") },
+        ))
+        assertEquals("Rain.", shown)
+    }
+
+    @Test
+    fun aReplyAlwaysEndsWithAnAnswer() {
+        val search: suspend (List<ChatTurn>, Int, suspend (String) -> Unit) -> Unit = { _, _, say -> say("""{"name":"web_search","arguments":{"query":"rain"}}""") }
+        assertEquals("Rain.", runLoop(replies = listOf(search, { _, _, _ -> }, { _, _, say -> say("Rain.") })))
+        assertEquals("Done.", runLoop(replies = listOf(search, { _, _, _ -> }, { _, _, _ -> })))
+        assertEquals("What I know.", runLoop(maxSteps = 2, replies = listOf(search, { _, tools, say -> assertEquals(0, tools); say("What I know.") })))
+    }
+
+    @Test
+    fun ordinaryJsonAndTagsStayInTheReply() {
+        val resolve = { name: String -> name.takeIf { it == "memory" } }
+        assertTrue(textToolCalls("""{"name":"Ada","age":3}""", resolve).isEmpty())
+        val qwen = textToolCalls("<function=memory>\n<parameter=action>\nadd\n</parameter>\n<parameter=text>\nLikes {tea}\n</parameter>\n</function>", resolve).single()
+        assertEquals("Likes {tea}", JSONObject(qwen.arguments).getString("text"))
+        listOf("""{"name":"Ada","age":3}""", "a < b and <b>bold</b>", "```json\n{\"a\":1}\n```").forEach { reply ->
+            val filter = CallTextFilter()
+            assertEquals(reply, reply.map { filter.add(it.toString()) }.joinToString("") + filter.held())
         }
+        val long = CallTextFilter()
+        assertTrue(long.add("{\"a\": \"" + "x".repeat(400)).isNotEmpty())
+    }
+
+    @Test
+    fun ollamaContextGrowsOnlyWhenNeeded() {
+        assertEquals(8_192, largerContext(needed = 5_000, current = 4_096, longest = 131_072))
+        assertEquals(32_768, largerContext(needed = 90_000, current = 4_096, longest = null))
+        assertEquals(8_192, largerContext(needed = 20_000, current = 4_096, longest = 8_192))
+        assertEquals(65_536, largerContext(needed = 90_000, current = 65_536, longest = 131_072))
     }
 
     @Test

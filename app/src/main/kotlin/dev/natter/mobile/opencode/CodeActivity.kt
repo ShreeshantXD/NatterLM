@@ -1072,7 +1072,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                             }
                             if (busy && !assistantShowsActivity) {
                                 item(key = "working") {
-                                    CodeWaitingRow(label = activeToolName?.let { toolProgressLabel(it) } ?: "Thinking...")
+                                    CodeWaitingRow(label = activeToolName?.let { toolProgressLabel(it) } ?: "Thinking")
                                 }
                             }
                             items(items = pendingPermissions, key = { "permission-${it.id}" }) { permission ->

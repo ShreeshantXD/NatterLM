@@ -22,15 +22,15 @@ class ActivityFormattingTest {
 
     @Test
     fun completedHeaderFormatsMinutesWhenOverAMinute() {
-        assertEquals("Worked for 1m 30s · 2 tools", formatCompletedActivityHeader(90, 2))
-        assertEquals("Worked for 45s · 1 tool", formatCompletedActivityHeader(45, 1))
+        assertEquals("Worked for 1m 30s · 2 steps", formatCompletedActivityHeader(90, 2))
+        assertEquals("Worked for 45s · 1 step", formatCompletedActivityHeader(45, 1))
     }
 
     @Test
     fun completedHeaderHandlesZeroElapsedAndToolCounts() {
         assertEquals("Worked for 1m 0s", formatCompletedActivityHeader(60, 0))
-        assertEquals("Used 1 tool", formatCompletedActivityHeader(0, 1))
-        assertEquals("Used 3 tools", formatCompletedActivityHeader(0, 3))
+        assertEquals("1 step", formatCompletedActivityHeader(0, 1))
+        assertEquals("3 steps", formatCompletedActivityHeader(0, 3))
         assertEquals("Finished", formatCompletedActivityHeader(0, 0))
     }
 
@@ -47,9 +47,9 @@ class ActivityFormattingTest {
         val thought = step(ActivityStepKind.THINKING, "Thinking")
         val search = step(ActivityStepKind.TOOL, "web_search")
         val fetch = step(ActivityStepKind.TOOL, "web_fetch")
-        assertEquals("Thought for 8s · 2 searches · 1 tool", formatReplySummary(8, listOf(thought, search, search, fetch)))
+        assertEquals("Thought for 8s · 2 searches · Read a web page", formatReplySummary(8, listOf(thought, search, search, fetch)))
         assertEquals("Thought · 1 search", formatReplySummary(0, listOf(thought, search)))
-        assertEquals("1 tool", formatReplySummary(0, listOf(fetch)))
+        assertEquals("Read a web page", formatReplySummary(0, listOf(fetch)))
         assertEquals("Finished", formatReplySummary(0, emptyList()))
     }
 
@@ -80,6 +80,18 @@ class ActivityFormattingTest {
         assertEquals("plan (1).pdf", savedDocumentName(step("create_document", "Saved plan (1).pdf (85 KB) in Downloads/Natter.")))
         assertEquals("old.md", savedDocumentName(step("create_document", "Created old.md (120 bytes). Saved to Downloads/Natter/old.md.")))
         assertEquals(null, savedDocumentName(step("edit_document", "Permission denied by user.", ActivityStepStatus.ERROR)))
-        assertEquals("Thought for 3s · 1 tool · Memory updated", formatReplySummary(3, listOf(step("create_document", ""), step("memory", ""))))
+        assertEquals("Thought for 3s · Wrote your document · Memory updated", formatReplySummary(3, listOf(step("create_document", ""), step("memory", ""))))
+    }
+
+    @Test
+    fun cleanupSuggestsOnlyChatsFromTheList() {
+        fun chat(id: String, vararg said: String) = LocalConversation(id, "Chat $id", "m", 0, said.mapIndexed { index, text -> ChatMessage(if (index % 2 == 0) "user" else "assistant", text) })
+        assertEquals("Only a greeting or a test", plainlyUseless(chat("a", "Hello!", "Hi, how can I help?")))
+        assertEquals("Never got an answer", plainlyUseless(chat("b", "Plan my trip")))
+        assertEquals(null, plainlyUseless(chat("c", "Plan my trip", "Day one…")))
+        val chats = listOf(chat("a", "x"), chat("b", "y"), chat("c", "z"))
+        val picks = cleanupPicks("Here you go:\n1: quick question\n**3.** gibberish\n2: keep, has plans\n9: not in the list\n1: again", chats)
+        assertEquals(listOf("a" to "Quick question", "c" to "Gibberish"), picks.map { it.id to it.reason })
+        assertEquals(emptyList<CleanupPick>(), cleanupPicks("NONE", chats))
     }
 }
