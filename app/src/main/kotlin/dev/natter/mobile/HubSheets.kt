@@ -1,7 +1,5 @@
 package dev.natter.mobile
 
-import android.Manifest
-import android.content.pm.PackageManager
 import android.net.Uri
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.foundation.BorderStroke
@@ -28,19 +26,15 @@ import androidx.compose.material.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
-import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material3.Button
-import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
-import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
-import androidx.compose.material3.Switch
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -54,20 +48,15 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.luminance
-import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.input.PasswordVisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import dev.natter.mobile.tools.ToolApprovalRequest
-import java.text.SimpleDateFormat
 import java.time.Instant
 import java.time.LocalDate
 import java.time.ZoneId
-import java.util.Date
-import java.util.Locale
 
 private val SheetShape12 = RoundedCornerShape(12.dp)
 private val SheetShape14 = RoundedCornerShape(14.dp)
@@ -95,7 +84,8 @@ fun ToolApprovalDialog(
                         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)),
                     ) {
                         // A new file is shown as it reads; only changes are shown as added and removed lines.
-                        if (approval.toolName == "create_document") Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) { MarkdownMessage(approval.diffPreview, onCopyCode = {}) }
+                        if (approval.toolName.startsWith("email_") || approval.toolName == "schedule_task") Text(approval.diffPreview, Modifier.padding(horizontal = 14.dp, vertical = 10.dp), style = MaterialTheme.typography.bodySmall)
+                        else if (approval.toolName == "create_document") Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) { MarkdownMessage(approval.diffPreview, onCopyCode = {}) }
                         else Column(Modifier.padding(10.dp).horizontalScroll(rememberScrollState())) {
                             approval.diffPreview.lines().forEach { line ->
                                 val color = when {
@@ -361,461 +351,6 @@ fun LibrarySheet(
                                 Column(Modifier.weight(1f)) {
                                     Text(source.title.ifBlank { source.url }, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                                     Text("${source.url} · ${chat.title}", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun CustomiseSheet(
-    settings: NatterFeatureSettings,
-    onUpdate: (NatterFeatureSettings) -> Unit,
-    onOpenSystemPrompt: () -> Unit,
-    onOpenPlugins: () -> Unit,
-    onOpenScheduledTasks: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    NatterBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
-        ) {
-            Text("Customise & Personality", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(
-                "Turn any NatterLM feature on or off, or enable Lite mode for raw low-context Ollama chat.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
-            )
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = SheetShape14,
-                color = if (settings.liteMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.5f),
-                border = BorderStroke(1.dp, if (settings.liteMode) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.5f)),
-            ) {
-                FeatureSwitchRow(
-                    title = "Lite mode (raw minimal chat)",
-                    subtitle = "Strips all system prompts, personality, memories, plugins, and tools to preserve small Ollama context windows.",
-                    checked = settings.liteMode,
-                    onCheckedChange = { onUpdate(settings.copy(liteMode = it)) },
-                    modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-                )
-            }
-            Spacer(Modifier.height(14.dp))
-            Text("Personality", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            FeatureSwitchRow(
-                title = "Use personality preset",
-                subtitle = "Shapes tone and conciseness when Lite mode is off",
-                checked = settings.personalityEnabled,
-                enabled = !settings.liteMode,
-                onCheckedChange = { onUpdate(settings.copy(personalityEnabled = it)) },
-            )
-            AnimatedVisibility(visible = settings.personalityEnabled && !settings.liteMode) {
-                Column(Modifier.fillMaxWidth().padding(vertical = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    PersonalityPreset.entries.forEach { preset ->
-                        val selected = settings.personalityPreset == preset
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().clip(SheetShape12).clickable { onUpdate(settings.copy(personalityPreset = preset)) },
-                            shape = SheetShape12,
-                            color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                            border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.45f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                        ) {
-                            Row(Modifier.padding(horizontal = 12.dp, vertical = 8.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f)) {
-                                    Text(preset.label, fontWeight = FontWeight.Medium)
-                                    Text(preset.summary, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                if (selected) Icon(Icons.Default.Check, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(18.dp))
-                            }
-                        }
-                    }
-                    TextButton(onClick = onOpenSystemPrompt) { Text("Edit custom instructions & web prompt") }
-                }
-            }
-            HorizontalDivider(Modifier.padding(vertical = 10.dp), color = MaterialTheme.colorScheme.outline.copy(alpha = 0.45f))
-            Text("Feature toggles", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 4.dp))
-            FeatureSwitchRow(
-                title = "Coding Agent mode",
-                subtitle = "Enable NatterCode-style SAF workspace reading & diff-approved edits",
-                checked = settings.agentModeEnabled,
-                enabled = !settings.liteMode,
-                onCheckedChange = { onUpdate(settings.copy(agentModeEnabled = it)) },
-            )
-            FeatureSwitchRow(
-                title = "Web search & page reading",
-                subtitle = "Allow model-directed DuckDuckGo search & public page fetch",
-                checked = settings.webSearchEnabled,
-                enabled = !settings.liteMode,
-                onCheckedChange = { onUpdate(settings.copy(webSearchEnabled = it)) },
-            )
-            FeatureSwitchRow(
-                title = "Saved memories",
-                subtitle = "Include approved phone memories in normal chats",
-                checked = settings.memoriesEnabled,
-                enabled = !settings.liteMode,
-                onCheckedChange = { onUpdate(settings.copy(memoriesEnabled = it)) },
-            )
-            FeatureSwitchRow(
-                title = "Plugins",
-                subtitle = "Enable installed plugins such as GitHub",
-                checked = settings.pluginsEnabled,
-                enabled = !settings.liteMode,
-                onCheckedChange = { onUpdate(settings.copy(pluginsEnabled = it)) },
-            )
-            FeatureSwitchRow(
-                title = "Email, Calendar & Contacts",
-                subtitle = "Allow on-device contact/calendar lookup and confirmed drafts",
-                checked = settings.deviceIntegrationsEnabled,
-                enabled = !settings.liteMode,
-                onCheckedChange = { onUpdate(settings.copy(deviceIntegrationsEnabled = it)) },
-            )
-            FeatureSwitchRow(
-                title = "Scheduled tasks",
-                subtitle = "Background prompt runs & notifications",
-                checked = settings.scheduledTasksEnabled,
-                enabled = !settings.liteMode,
-                onCheckedChange = { onUpdate(settings.copy(scheduledTasksEnabled = it)) },
-            )
-            FeatureSwitchRow(
-                title = "Token usage heatmap",
-                subtitle = "Track daily token activity in Context & Usage",
-                checked = settings.tokenHeatmapEnabled,
-                onCheckedChange = { onUpdate(settings.copy(tokenHeatmapEnabled = it)) },
-            )
-            FeatureSwitchRow(
-                title = "Summarized errors",
-                subtitle = "Explain connection, OOM, and tool errors in plain English",
-                checked = settings.summarizedErrorsEnabled,
-                onCheckedChange = { onUpdate(settings.copy(summarizedErrorsEnabled = it)) },
-            )
-            Spacer(Modifier.height(10.dp))
-            Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                OutlinedButton(onClick = onOpenPlugins, modifier = Modifier.weight(1f), shape = SheetShape12) { Text("Plugins") }
-                OutlinedButton(onClick = onOpenScheduledTasks, modifier = Modifier.weight(1f), shape = SheetShape12) { Text("Tasks") }
-            }
-        }
-    }
-}
-
-@Composable
-private fun FeatureSwitchRow(
-    title: String,
-    subtitle: String,
-    checked: Boolean,
-    enabled: Boolean = true,
-    onCheckedChange: (Boolean) -> Unit,
-    modifier: Modifier = Modifier.fillMaxWidth().padding(vertical = 6.dp),
-) {
-    Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
-        Column(Modifier.weight(1f).padding(end = 10.dp)) {
-            Text(title, fontWeight = FontWeight.Medium, color = if (enabled) MaterialTheme.colorScheme.onSurface else MaterialTheme.colorScheme.onSurfaceVariant)
-            Text(subtitle, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Switch(checked = checked, enabled = enabled, onCheckedChange = onCheckedChange, colors = natterSwitchColors())
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun PluginsSheet(
-    settings: NatterFeatureSettings,
-    onUpdateSettings: (NatterFeatureSettings) -> Unit,
-    githubHasToken: Boolean,
-    githubStatus: String?,
-    githubTesting: Boolean,
-    onSaveGitHubToken: (String) -> Unit,
-    onTestGitHub: () -> Unit,
-    onClearGitHubToken: () -> Unit,
-    onPickAgentWorkspace: () -> Unit,
-    canUndoWorkspace: Boolean,
-    onUndoWorkspace: () -> Unit,
-    onRequestContactsPermission: () -> Unit,
-    onRequestCalendarPermission: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    val context = LocalContext.current
-    var patDraft by rememberSaveable { mutableStateOf("") }
-    val contactsGranted = context.checkSelfPermission(Manifest.permission.READ_CONTACTS) == PackageManager.PERMISSION_GRANTED
-    val calendarGranted = context.checkSelfPermission(Manifest.permission.READ_CALENDAR) == PackageManager.PERMISSION_GRANTED
-
-    NatterBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
-        ) {
-            Text("Plugins & Integrations", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(
-                "Manage tool plugins, workspace folder access, GitHub credentials, and phone permissions.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 4.dp, bottom = 12.dp),
-            )
-
-            // 1. Coding Agent Workspace
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = SheetShape14,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-            ) {
-                Column(Modifier.padding(14.dp)) {
-                    FeatureSwitchRow(
-                        title = "Coding Agent (SAF Workspace)",
-                        subtitle = "Read, search, and diff-approved write/edit on a selected folder (no shell execution).",
-                        checked = settings.agentModeEnabled,
-                        onCheckedChange = { onUpdateSettings(settings.copy(agentModeEnabled = it)) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Text(
-                        settings.agentWorkspaceUri?.let { "Workspace: ${Uri.parse(it).lastPathSegment ?: it}" } ?: "No workspace folder selected",
-                        style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = 2,
-                        overflow = TextOverflow.Ellipsis,
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onPickAgentWorkspace, shape = SheetShape12) {
-                            Icon(Icons.Default.FolderOpen, contentDescription = null, modifier = Modifier.size(16.dp))
-                            Spacer(Modifier.width(6.dp))
-                            Text(if (settings.agentWorkspaceUri == null) "Choose folder" else "Change folder")
-                        }
-                        if (canUndoWorkspace) {
-                            OutlinedButton(onClick = onUndoWorkspace, shape = SheetShape12) {
-                                Text("Undo last edit")
-                            }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // 2. GitHub Plugin
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = SheetShape14,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-            ) {
-                Column(Modifier.padding(14.dp)) {
-                    FeatureSwitchRow(
-                        title = "GitHub Plugin",
-                        subtitle = "List repos, read files/issues, and create issues/comments with confirmation.",
-                        checked = settings.pluginsEnabled && settings.githubPluginEnabled,
-                        onCheckedChange = { enabled ->
-                            onUpdateSettings(
-                                settings.copy(
-                                    pluginsEnabled = if (enabled) true else settings.pluginsEnabled,
-                                    githubPluginEnabled = enabled,
-                                ),
-                            )
-                        },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    OutlinedTextField(
-                        value = patDraft,
-                        onValueChange = { patDraft = it.trim() },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text(if (githubHasToken) "GitHub PAT saved (paste to replace)" else "GitHub Personal Access Token") },
-                        placeholder = { Text("ghp_... or github_pat_...") },
-                        singleLine = true,
-                        visualTransformation = PasswordVisualTransformation(),
-                    )
-                    if (!githubStatus.isNullOrBlank()) {
-                        Text(
-                            githubStatus,
-                            modifier = Modifier.padding(top = 6.dp),
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.primary,
-                        )
-                    }
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        Button(
-                            onClick = { onSaveGitHubToken(patDraft); patDraft = "" },
-                            enabled = patDraft.isNotBlank(),
-                            shape = SheetShape12,
-                        ) { Text("Save token") }
-                        OutlinedButton(onClick = onTestGitHub, enabled = githubHasToken && !githubTesting, shape = SheetShape12) {
-                            if (githubTesting) CircularProgressIndicator(Modifier.size(14.dp), strokeWidth = 2.dp)
-                            else Text("Verify")
-                        }
-                        if (githubHasToken) {
-                            TextButton(onClick = onClearGitHubToken) { Text("Clear", color = MaterialTheme.colorScheme.error) }
-                        }
-                    }
-                }
-            }
-
-            Spacer(Modifier.height(12.dp))
-
-            // 3. Email, Calendar & Contacts
-            Surface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = SheetShape14,
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-            ) {
-                Column(Modifier.padding(14.dp)) {
-                    FeatureSwitchRow(
-                        title = "Email, Calendar & Contacts",
-                        subtitle = "Search contacts, read upcoming events, and compose email/calendar drafts with approval.",
-                        checked = settings.deviceIntegrationsEnabled,
-                        onCheckedChange = { onUpdateSettings(settings.copy(deviceIntegrationsEnabled = it)) },
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                    Spacer(Modifier.height(8.dp))
-                    Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                        OutlinedButton(onClick = onRequestContactsPermission, enabled = !contactsGranted, shape = SheetShape12) {
-                            Text(if (contactsGranted) "Contacts allowed" else "Allow Contacts")
-                        }
-                        OutlinedButton(onClick = onRequestCalendarPermission, enabled = !calendarGranted, shape = SheetShape12) {
-                            Text(if (calendarGranted) "Calendar allowed" else "Allow Calendar")
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(ExperimentalMaterial3Api::class)
-@Composable
-fun ScheduledTasksSheet(
-    tasks: List<ScheduledTaskRecord>,
-    selectedModel: String,
-    runningTaskId: String?,
-    onCreateTask: (title: String, prompt: String, intervalMinutes: Int, useWebSearch: Boolean) -> Unit,
-    onToggleTask: (ScheduledTaskRecord, Boolean) -> Unit,
-    onRunTaskNow: (ScheduledTaskRecord) -> Unit,
-    onDeleteTask: (String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var adding by remember { mutableStateOf(false) }
-    var titleDraft by rememberSaveable { mutableStateOf("") }
-    var promptDraft by rememberSaveable { mutableStateOf("") }
-    var intervalMinutes by rememberSaveable { mutableStateOf(60) }
-    var useWeb by rememberSaveable { mutableStateOf(false) }
-    val dateFmt = remember { SimpleDateFormat("MMM d, HH:mm", Locale.getDefault()) }
-
-    NatterBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Scheduled tasks", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("Run recurring prompts in the background via Android JobScheduler.", style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-                TextButton(onClick = { adding = !adding }) {
-                    Icon(if (adding) Icons.Default.Close else Icons.Default.Add, contentDescription = null, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(4.dp))
-                    Text(if (adding) "Cancel" else "New")
-                }
-            }
-            AnimatedVisibility(visible = adding) {
-                Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    OutlinedTextField(
-                        value = titleDraft,
-                        onValueChange = { titleDraft = it.take(100) },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Task title") },
-                        placeholder = { Text("Morning tech digest") },
-                        singleLine = true,
-                    )
-                    OutlinedTextField(
-                        value = promptDraft,
-                        onValueChange = { promptDraft = it.take(4_000) },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Prompt to run") },
-                        minLines = 2,
-                        maxLines = 5,
-                    )
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                        listOf(15 to "15m", 60 to "1h", 360 to "6h", 1440 to "Daily").forEach { (mins, label) ->
-                            val selected = intervalMinutes == mins
-                            Surface(
-                                modifier = Modifier.weight(1f).height(36.dp).clip(SheetShape12).clickable { intervalMinutes = mins },
-                                shape = SheetShape12,
-                                color = if (selected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.surfaceVariant,
-                            ) {
-                                Box(contentAlignment = Alignment.Center) {
-                                    Text(label, style = MaterialTheme.typography.labelMedium, color = if (selected) MaterialTheme.colorScheme.onPrimary else MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                            }
-                        }
-                    }
-                    FeatureSwitchRow(
-                        title = "Allow web search",
-                        subtitle = "Uses DuckDuckGo + web_fetch if needed",
-                        checked = useWeb,
-                        onCheckedChange = { useWeb = it },
-                    )
-                    Button(
-                        onClick = {
-                            if (titleDraft.isNotBlank() && promptDraft.isNotBlank()) {
-                                onCreateTask(titleDraft.trim(), promptDraft.trim(), intervalMinutes, useWeb)
-                                titleDraft = ""; promptDraft = ""; adding = false
-                            }
-                        },
-                        enabled = titleDraft.isNotBlank() && promptDraft.isNotBlank(),
-                        modifier = Modifier.fillMaxWidth().height(48.dp),
-                        shape = SheetShape14,
-                    ) {
-                        Text(if (selectedModel.isBlank()) "Save task (uses active model)" else "Save for $selectedModel")
-                    }
-                }
-            }
-            Spacer(Modifier.height(8.dp))
-            if (tasks.isEmpty()) {
-                Text("No scheduled tasks yet.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 12.dp))
-            } else {
-                tasks.forEach { task ->
-                    var expanded by remember(task.id) { mutableStateOf(false) }
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 5.dp),
-                        shape = SheetShape14,
-                        color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.45f),
-                        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-                    ) {
-                        Column(Modifier.padding(12.dp)) {
-                            Row(verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f).clickable { expanded = !expanded }) {
-                                    Text(task.title, fontWeight = FontWeight.SemiBold)
-                                    val runMeta = buildString {
-                                        append("Every ${task.intervalMinutes}m")
-                                        if (task.useWebSearch) append(" · Web")
-                                        task.lastStatus?.let { append(" · $it") }
-                                        task.lastRunAt?.let { append(" (${dateFmt.format(Date(it))})") }
-                                    }
-                                    Text(runMeta, style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                                }
-                                IconButton(onClick = { onRunTaskNow(task) }, enabled = runningTaskId == null) {
-                                    if (runningTaskId == task.id) CircularProgressIndicator(Modifier.size(16.dp), strokeWidth = 2.dp)
-                                    else Icon(Icons.Default.PlayArrow, contentDescription = "Run now", tint = MaterialTheme.colorScheme.primary)
-                                }
-                                Switch(checked = task.enabled, onCheckedChange = { onToggleTask(task, it) }, colors = natterSwitchColors())
-                                IconButton(onClick = { onDeleteTask(task.id) }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete task", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                                }
-                            }
-                            AnimatedVisibility(visible = expanded || !task.lastOutput.isNullOrBlank()) {
-                                if (!task.lastOutput.isNullOrBlank()) {
-                                    Text(
-                                        task.lastOutput.take(400),
-                                        modifier = Modifier.padding(top = 8.dp),
-                                        style = MaterialTheme.typography.bodySmall,
-                                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                        maxLines = if (expanded) 16 else 3,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
                                 }
                             }
                         }

@@ -39,6 +39,8 @@ android {
         jniLibs {
             useLegacyPackaging = true
         }
+        // The mail library and its helper bring the same notice files; the app shows them under About.
+        resources.excludes += setOf("META-INF/LICENSE.md", "META-INF/NOTICE.md")
     }
 
     compileOptions {
@@ -74,6 +76,7 @@ dependencies {
     implementation(libs.jsoup)
     implementation(libs.pdfbox.android)
     implementation(libs.litertlm.android)
+    implementation(libs.android.mail)
 
     testImplementation(libs.junit)
     testImplementation(libs.org.json)

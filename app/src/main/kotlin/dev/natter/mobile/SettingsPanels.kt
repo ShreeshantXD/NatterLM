@@ -35,6 +35,9 @@ import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wifi
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Folder
+import androidx.compose.material.icons.outlined.Schedule
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -78,6 +81,9 @@ internal fun SettingsPanel(
     onMemory: () -> Unit,
     onInstructions: () -> Unit,
     chatCount: Int,
+    onPlugins: () -> Unit,
+    onTasks: () -> Unit,
+    onFiles: () -> Unit,
     onCleanup: () -> Unit,
     onAbout: () -> Unit,
     onDisconnect: () -> Unit,
@@ -88,6 +94,11 @@ internal fun SettingsPanel(
             PanelRow("Models", subtitle = model.ifBlank { "Choose a model" }, icon = Icons.Default.Memory, opensPanel = true, onClick = onModels)
             PanelRow("Models on this phone", subtitle = "Download, use and delete", icon = Icons.Default.PhoneAndroid, opensPanel = true, onClick = onPhoneModels)
             PanelRow("Ollama", subtitle = ollamaStatus, icon = Icons.Default.Laptop, opensPanel = true, onClick = onOllama)
+        }
+        PanelGroup {
+            PanelRow("Plugins", subtitle = "Alarms, calendar, email, contacts and GitHub", icon = Icons.Outlined.Extension, opensPanel = true, onClick = onPlugins)
+            PanelRow("Scheduled tasks", subtitle = "What the AI does by itself", icon = Icons.Outlined.Schedule, opensPanel = true, onClick = onTasks)
+            PanelRow("Files", subtitle = "Slides, PDFs and more from your chats", icon = Icons.Outlined.Folder, opensPanel = true, onClick = onFiles)
         }
         PanelGroup {
             PanelRow("Appearance", subtitle = "Theme, text and font", icon = Icons.Default.Palette, opensPanel = true, onClick = onAppearance)

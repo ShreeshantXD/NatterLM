@@ -1,6 +1,6 @@
 package dev.natter.mobile.integrations
 
-import android.content.ActivityNotFoundException
+import android.app.AlarmManager
 import android.content.Context
 import android.content.Intent
 import android.provider.AlarmClock
@@ -8,6 +8,7 @@ import dev.natter.mobile.tools.Tool
 import dev.natter.mobile.tools.ToolApprovalRequest
 import dev.natter.mobile.tools.ToolContext
 import dev.natter.mobile.tools.ToolPermission
+import kotlinx.coroutines.delay
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.IOException
@@ -80,101 +81,151 @@ class SetTimerTool(private val context: Context) : Tool {
     }
 }
 
-/** Sets an alarm (or same-time-daily reminder) in the phone's Clock app. */
-class SetAlarmTool(private val context: Context) : Tool {
+/** An alarm this app asked the Clock app for. [at] is when a one-time alarm rings, or 0 for a repeating one. */
+internal data class KnownAlarm(val hour: Int, val minute: Int, val label: String, val days: List<Int>, val at: Long) {
+    val time get() = clockTime(hour, minute)
+    fun line() = time + (if (days.isEmpty()) "" else " on " + days.mapNotNull(::dayName).joinToString(", ")) + if (label.isEmpty()) "" else " ($label)"
+}
+
+private fun clockTime(hour: Int, minute: Int) = "%02d:%02d".format(java.util.Locale.US, hour, minute)
+
+private fun dayName(day: Int): String? = listOf("Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat").getOrNull(day - 1)
+
+/** Reads "7:05", "07:05" or "7:05 pm". */
+internal fun parseClock(text: String): Pair<Int, Int>? {
+    val (hours, minutes, half) = Regex("""\s*(\d{1,2})(?:[:.](\d{2}))?\s*([ap]m)?\s*""", RegexOption.IGNORE_CASE).matchEntire(text)?.destructured ?: return null
+    if (minutes.isEmpty() && half.isEmpty()) return null
+    val hour = hours.toInt().let { if (half.isEmpty()) it else if (it !in 1..12) -1 else it % 12 + if (half.lowercase() == "pm") 12 else 0 }
+    return (hour to (minutes.toIntOrNull() ?: 0)).takeIf { it.first in 0..23 && it.second in 0..59 }
+}
+
+/** No app can read the Clock app's alarms, so this remembers the ones set from here. */
+internal class AlarmBook(context: Context) {
+    private val prefs = context.applicationContext.getSharedPreferences("natter_alarms", Context.MODE_PRIVATE)
+
+    fun load(now: Long = System.currentTimeMillis()): List<KnownAlarm> = runCatching {
+        val rows = JSONArray(prefs.getString("alarms", "[]"))
+        List(rows.length()) { index ->
+            val row = rows.getJSONObject(index)
+            val days = row.getJSONArray("days")
+            KnownAlarm(row.getInt("hour"), row.getInt("minute"), row.getString("label"), List(days.length()) { days.getInt(it) }, row.getLong("at"))
+        }
+    }.getOrDefault(emptyList()).filter { it.at == 0L || it.at > now }
+
+    fun remove(hour: Int, minute: Int) = save(load().filterNot { it.hour == hour && it.minute == minute })
+    fun add(alarm: KnownAlarm) = save(load() + alarm)
+
+    private fun save(alarms: List<KnownAlarm>) = prefs.edit().putString("alarms", JSONArray(alarms.map { alarm ->
+        JSONObject().put("hour", alarm.hour).put("minute", alarm.minute).put("label", alarm.label).put("days", JSONArray(alarm.days)).put("at", alarm.at)
+    }).toString()).apply()
+}
+
+private fun openClock(context: Context, intent: Intent) {
+    runCatching { context.startActivity(intent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)) }.getOrElse { throw IOException("The Clock app on this phone does not allow this.") }
+}
+
+private fun cancelInClock(context: Context, hour: Int, minute: Int) = openClock(
+    context,
+    Intent(AlarmClock.ACTION_DISMISS_ALARM).putExtra(AlarmClock.EXTRA_ALARM_SEARCH_MODE, AlarmClock.ALARM_SEARCH_MODE_TIME)
+        .putExtra(AlarmClock.EXTRA_HOUR, hour).putExtra(AlarmClock.EXTRA_MINUTES, minute),
+)
+
+private const val CLOCK_IS_SILENT = "The Clock app does not confirm this, so tell the user to check it there; list_alarms with open=true shows them the list."
+
+/** Sets an alarm in the phone's Clock app, or changes one. */
+class SetAlarmTool(context: Context) : Tool {
     private val appContext = context.applicationContext
+    private val book = AlarmBook(appContext)
     override val name = "set_alarm"
     override val description =
-        "Set an alarm or a reminder at a clock time (e.g. 'wake me at 7:30', 'remind me at 15:00 to call mom') after confirmation. For a reminder on a future date, use calendar_create_event instead."
+        "Set an alarm in the phone's Clock app, or change one. To change the time, days or label of an alarm, give its old time in replaces and the complete new alarm. For a reminder on a later date use calendar_create_event."
     override val permission = ToolPermission.ASK
-    override val inputSchema: JSONObject = JSONObject()
-        .put("type", "object")
-        .put(
-            "properties",
-            JSONObject()
-                .put("hour", JSONObject().put("type", "integer").put("description", "Hour in 24-hour format (0-23)"))
-                .put("minute", JSONObject().put("type", "integer").put("description", "Minute (0-59)"))
-                .put("message", JSONObject().put("type", "string").put("description", "Optional label, e.g. 'Call mom'"))
-                .put(
-                    "days",
-                    JSONObject().put("type", "array").put("description", "Optional repeating days as Calendar constants 1=Sunday .. 7=Saturday; omit for a one-time alarm")
-                        .put("items", JSONObject().put("type", "integer")),
-                )
-                .put("skip_ui", JSONObject().put("type", "boolean").put("description", "Create silently if the Clock app supports it (default true)")),
-        )
-        .put("required", JSONArray().put("hour").put("minute"))
+    override val inputSchema = JSONObject(
+        """{"type":"object","properties":{
+        "hour":{"type":"integer","description":"0-23"},"minute":{"type":"integer","description":"0-59"},
+        "message":{"type":"string","description":"Label, e.g. Call mom"},
+        "days":{"type":"array","items":{"type":"integer"},"description":"Repeating days, 1=Sunday to 7=Saturday. Left out: rings once"},
+        "replaces":{"type":"string","description":"Time of the alarm to change, e.g. 07:30"}},"required":["hour","minute"]}""",
+    )
 
-    override fun describeApproval(context: ToolContext, arguments: JSONObject): ToolApprovalRequest {
+    private fun read(arguments: JSONObject): KnownAlarm {
         val hour = arguments.optInt("hour", -1)
         val minute = arguments.optInt("minute", -1)
-        val time = if (hour in 0..23 && minute in 0..59) "%02d:%02d".format(hour, minute) else "invalid time"
-        val message = arguments.optString("message").trim()
-        val days = arguments.optJSONArray("days")
+        if (hour !in 0..23 || minute !in 0..59) throw IOException("Give a valid 24-hour time: hour 0-23 and minute 0-59.")
+        val days = arguments.optJSONArray("days")?.let { list -> List(list.length()) { list.optInt(it) } }.orEmpty().filter { it in Calendar.SUNDAY..Calendar.SATURDAY }.distinct().sorted()
+        val rings = Calendar.getInstance().apply { set(Calendar.HOUR_OF_DAY, hour); set(Calendar.MINUTE, minute); set(Calendar.SECOND, 0); if (timeInMillis <= System.currentTimeMillis()) add(Calendar.DAY_OF_YEAR, 1) }
+        return KnownAlarm(hour, minute, arguments.optString("message").trim().take(120), days, if (days.isEmpty()) rings.timeInMillis else 0L)
+    }
+
+    private fun replaced(arguments: JSONObject): Pair<Int, Int>? = arguments.optString("replaces").takeIf(String::isNotBlank)
+        ?.let { parseClock(it) ?: throw IOException("replaces must be a time such as 07:30.") }
+
+    override fun describeApproval(context: ToolContext, arguments: JSONObject): ToolApprovalRequest {
+        val alarm = read(arguments)
+        val old = replaced(arguments)
         return ToolApprovalRequest(
-            toolName = name,
-            title = "Set an alarm for $time?",
-            summary = buildString {
-                if (message.isNotBlank()) append("Label: $message")
-                if (days != null && days.length() > 0) {
-                    if (isNotEmpty()) append(" · ")
-                    append("Repeats on ${(0 until days.length()).mapNotNull { dayName(days.optInt(it)) }.joinToString(", ")}")
-                }
-            },
+            name,
+            if (old == null) "Set an alarm for ${alarm.time}?" else "Change the ${clockTime(old.first, old.second)} alarm to ${alarm.time}?",
+            listOf(if (alarm.days.isEmpty()) "Rings once" else "Repeats on ${alarm.days.mapNotNull(::dayName).joinToString(", ")}", alarm.label).filter(String::isNotEmpty).joinToString(" · "),
         )
     }
 
     override suspend fun execute(context: ToolContext, arguments: JSONObject): String {
-        val hour = arguments.optInt("hour", -1)
-        val minute = arguments.optInt("minute", -1)
-        if (hour !in 0..23 || minute !in 0..59) throw IOException("Provide a valid 24-hour time (hour 0-23, minute 0-59).")
-        val message = arguments.optString("message").trim().take(120)
-        val days = arguments.optJSONArray("days")?.let { array ->
-            (0 until array.length()).map { array.optInt(it) }.filter { it in Calendar.SUNDAY..Calendar.SATURDAY }.distinct()
-        }.orEmpty()
-        val skipUi = if (arguments.has("skip_ui")) arguments.optBoolean("skip_ui", true) else true
+        val alarm = read(arguments)
+        val old = replaced(arguments)
+        if (old != null) {
+            cancelInClock(appContext, old.first, old.second)
+            book.remove(old.first, old.second)
+            // The Clock app handles one request at a time.
+            delay(1_500)
+        }
+        openClock(appContext, Intent(AlarmClock.ACTION_SET_ALARM).putExtra(AlarmClock.EXTRA_HOUR, alarm.hour).putExtra(AlarmClock.EXTRA_MINUTES, alarm.minute).putExtra(AlarmClock.EXTRA_SKIP_UI, true).apply {
+            if (alarm.label.isNotEmpty()) putExtra(AlarmClock.EXTRA_MESSAGE, alarm.label)
+            if (alarm.days.isNotEmpty()) putExtra(AlarmClock.EXTRA_DAYS, ArrayList(alarm.days))
+        })
+        book.add(alarm)
+        return if (old == null) "Alarm set for ${alarm.line()}." else "Asked the Clock app to turn off ${clockTime(old.first, old.second)}, and set ${alarm.line()}. $CLOCK_IS_SILENT"
+    }
+}
 
-        fun buildIntent(skip: Boolean) = Intent(AlarmClock.ACTION_SET_ALARM).apply {
-            putExtra(AlarmClock.EXTRA_HOUR, hour)
-            putExtra(AlarmClock.EXTRA_MINUTES, minute)
-            if (message.isNotBlank()) putExtra(AlarmClock.EXTRA_MESSAGE, message)
-            if (days.isNotEmpty()) putExtra(AlarmClock.EXTRA_DAYS, ArrayList(days))
-            putExtra(AlarmClock.EXTRA_SKIP_UI, skip)
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
-        }
+class CancelAlarmTool(context: Context) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "cancel_alarm"
+    override val description = "Turn off an alarm in the phone's Clock app by its time."
+    override val permission = ToolPermission.ASK
+    override val inputSchema = JSONObject("""{"type":"object","properties":{"time":{"type":"string","description":"24-hour time of the alarm, e.g. 07:30"}},"required":["time"]}""")
 
-        val createdSilently = if (skipUi) {
-            try {
-                appContext.startActivity(buildIntent(skip = true))
-                true
-            } catch (_: ActivityNotFoundException) {
-                false
-            }
-        } else false
-        if (!createdSilently) {
-            runCatching { appContext.startActivity(buildIntent(skip = false)) }.getOrElse {
-                throw IOException("No Clock app is available to set this alarm.")
-            }
-        }
-        val time = "%02d:%02d".format(hour, minute)
-        val repeatText = if (days.isEmpty()) "" else " repeating on ${days.mapNotNull { dayName(it) }.joinToString(", ")}"
-        return if (createdSilently) {
-            "Alarm set for $time$repeatText" + if (message.isNotBlank()) " ($message)." else "."
-        } else {
-            "Opened the Clock app with an alarm for $time$repeatText ready to save."
-        }
+    private fun time(arguments: JSONObject) = parseClock(arguments.getString("time")) ?: throw IOException("time must look like 07:30.")
+
+    override fun describeApproval(context: ToolContext, arguments: JSONObject): ToolApprovalRequest {
+        val (hour, minute) = time(arguments)
+        return ToolApprovalRequest(name, "Turn off the ${clockTime(hour, minute)} alarm?", AlarmBook(appContext).load().firstOrNull { it.hour == hour && it.minute == minute }?.label?.ifEmpty { null } ?: "In the Clock app")
     }
 
-    private fun dayName(day: Int): String? = when (day) {
-        Calendar.SUNDAY -> "Sun"
-        Calendar.MONDAY -> "Mon"
-        Calendar.TUESDAY -> "Tue"
-        Calendar.WEDNESDAY -> "Wed"
-        Calendar.THURSDAY -> "Thu"
-        Calendar.FRIDAY -> "Fri"
-        Calendar.SATURDAY -> "Sat"
-        else -> null
+    override suspend fun execute(context: ToolContext, arguments: JSONObject): String {
+        val (hour, minute) = time(arguments)
+        cancelInClock(appContext, hour, minute)
+        AlarmBook(appContext).remove(hour, minute)
+        return "Asked the Clock app to turn off the ${clockTime(hour, minute)} alarm. $CLOCK_IS_SILENT"
+    }
+}
+
+class ListAlarmsTool(context: Context) : Tool {
+    private val appContext = context.applicationContext
+    override val name = "list_alarms"
+    override val description = "List the alarms set from this app and the time of the phone's next alarm. Set open to true to show the Clock app's full list to the user."
+    override val permission = ToolPermission.ALLOW
+    override val inputSchema = JSONObject("""{"type":"object","properties":{"open":{"type":"boolean"}}}""")
+
+    override suspend fun execute(context: ToolContext, arguments: JSONObject): String {
+        if (arguments.optBoolean("open")) openClock(appContext, Intent(AlarmClock.ACTION_SHOW_ALARMS))
+        val next = appContext.getSystemService(AlarmManager::class.java)?.nextAlarmClock?.triggerTime
+        val known = AlarmBook(appContext).load().sortedBy { it.hour * 60 + it.minute }
+        return "Set from this app: ${known.joinToString("; ") { it.line() }.ifEmpty { "none" }}.\n" +
+            "The phone's next alarm: ${next?.let { java.text.SimpleDateFormat("EEE yyyy-MM-dd HH:mm", java.util.Locale.US).format(java.util.Date(it)) } ?: "none"}.\n" +
+            "Android does not let apps read alarms made elsewhere" + if (arguments.optBoolean("open")) "; the Clock app now shows them all." else "."
     }
 }
 
 const val CLOCK_TOOLS_GUIDE: String =
-    "Timers, alarms and reminders are available: use set_timer for countdowns and 'remind me in N minutes/hours' (message becomes the timer label), set_alarm for a reminder at a clock time today/tomorrow or repeating daily, and calendar_create_event for reminders on a specific date. Always convert relative times using the current date and time above."
+    "Clock: set_timer for 'in N minutes', set_alarm for a clock time today or tomorrow or on repeating days. Work out relative times from the date and time above."

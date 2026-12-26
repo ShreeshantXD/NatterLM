@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,6 +28,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -80,7 +84,15 @@ internal fun toolLook(name: String, target: String = ""): ToolLook = when (name)
     "read_document" -> ToolLook(Icons.Outlined.FindInPage, "Reading your file", "Read your file")
     "contacts_search" -> ToolLook(Icons.Outlined.Contacts, "Checking your contacts", "Checked your contacts")
     "calendar_upcoming" -> ToolLook(Icons.Outlined.CalendarMonth, "Checking your calendar", "Checked your calendar")
-    "calendar_create_event" -> ToolLook(Icons.Outlined.Event, "Adding to your calendar", "Prepared an event")
+    "calendar_create_event" -> ToolLook(Icons.Outlined.Event, "Adding to your calendar", "Added to your calendar")
+    "calendar_change_event" -> ToolLook(Icons.Outlined.Event, "Changing your calendar", "Changed your calendar")
+    "email_search" -> ToolLook(Icons.Outlined.Mail, "Looking through your emails", "Looked through your emails")
+    "email_read" -> ToolLook(Icons.Outlined.Mail, "Reading an email", "Read an email")
+    "email_send" -> ToolLook(Icons.AutoMirrored.Outlined.Send, "Sending an email", "Sent an email")
+    "cancel_alarm" -> ToolLook(Icons.Outlined.AlarmOff, "Turning off an alarm", "Turned off an alarm")
+    "list_alarms" -> ToolLook(Icons.Outlined.Alarm, "Checking your alarms", "Checked your alarms")
+    "schedule_task" -> ToolLook(Icons.Outlined.Schedule, "Scheduling a task", "Scheduled a task")
+    "scheduled_tasks" -> ToolLook(Icons.Outlined.Schedule, "Checking your scheduled tasks", "Checked your scheduled tasks")
     "email_compose" -> ToolLook(Icons.Outlined.Mail, "Drafting an email", "Drafted an email")
     "set_timer" -> ToolLook(Icons.Outlined.Timer, "Setting a timer", "Set a timer")
     "set_alarm" -> ToolLook(Icons.Outlined.Alarm, "Setting an alarm", "Set an alarm")
@@ -244,10 +256,12 @@ internal fun DocumentCard(file: File) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val (kind, tint) = documentKind(file.extension)
+    var open by remember(file) { mutableStateOf(false) }
+    if (open) DocumentViewer(file) { open = false }
     fun orSay(done: Boolean, message: String) { if (!done) android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show() }
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(natterShape(18.dp)).background(colors.surfaceVariant)
-            .clickable(onClickLabel = "Open") { orSay(openLocalFile(context, file.absolutePath, documentMime(file.extension)), "No app found to open ${file.name}") }
+            .clickable(onClickLabel = "Open") { open = true }
             .heightIn(min = 68.dp).padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {

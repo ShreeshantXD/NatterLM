@@ -175,6 +175,13 @@ class DocumentFiles(context: Context, private val attachments: List<ChatAttachme
     companion object {
         const val DOCUMENTS_DIR = "documents"
 
+        /** Removes a made file with its source and earlier version. The copy in Downloads belongs to the user. */
+        fun delete(context: Context, file: File) {
+            val directory = File(context.filesDir, DOCUMENTS_DIR)
+            if (file.parentFile != directory) return
+            listOf(file, File(directory, ".source/${file.name}"), File(directory, ".previous/${file.name}"), File(directory, ".previous/${file.name}.source")).forEach(File::delete)
+        }
+
         fun safeFileName(raw: String, format: String = ""): String {
             val base = raw.trim()
                 .substringAfterLast('/')

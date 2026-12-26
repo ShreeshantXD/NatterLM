@@ -42,11 +42,11 @@ private fun writeXml(node: Node, out: StringBuilder) {
     }
 }
 
-private fun Node.children(): List<Node> = generateSequence(firstChild) { it.nextSibling }.toList()
-private fun Node.elements(tag: String): List<Element> = children().filterIsInstance<Element>().flatMap { child -> (if (child.tagName == tag) listOf(child) else emptyList()) + child.elements(tag) }
-private fun Node.child(tag: String): Element? = children().filterIsInstance<Element>().firstOrNull { it.tagName == tag }
+internal fun Node.children(): List<Node> = generateSequence(firstChild) { it.nextSibling }.toList()
+internal fun Node.elements(tag: String): List<Element> = children().filterIsInstance<Element>().flatMap { child -> (if (child.tagName == tag) listOf(child) else emptyList()) + child.elements(tag) }
+internal fun Node.child(tag: String): Element? = children().filterIsInstance<Element>().firstOrNull { it.tagName == tag }
 
-private fun ZipFile.xml(name: String): Document? = getEntry(name)?.let { entry ->
+internal fun ZipFile.xml(name: String): Document? = getEntry(name)?.let { entry ->
     val bytes = getInputStream(entry).use { input ->
         val out = java.io.ByteArrayOutputStream()
         val buffer = ByteArray(16 * 1024)
@@ -140,7 +140,7 @@ internal fun editOfficeText(source: File, target: File, edits: List<TextEdit>) =
     rewrite(zip, target, parts)
 }
 
-private fun Node.nearest(tag: String): Node? = generateSequence(parentNode) { it.parentNode }.firstOrNull { it is Element && it.tagName == tag }
+internal fun Node.nearest(tag: String): Node? = generateSequence(parentNode) { it.parentNode }.firstOrNull { it is Element && it.tagName == tag }
 
 private fun copyWithText(paragraph: Element, text: String, paragraphTag: String, textTag: String): Element {
     val copy = paragraph.cloneNode(true) as Element
@@ -159,7 +159,7 @@ internal fun readPptx(file: File): String = ZipFile(file).use { zip ->
     }
 }
 
-private class Sheets(val zip: ZipFile) {
+internal class Sheets(val zip: ZipFile) {
     val workbook = zip.xml("xl/workbook.xml") ?: throw IOException("This file is not a valid .xlsx workbook.")
     val strings = zip.xml("xl/sharedStrings.xml")?.elements("si").orEmpty().map(::richText)
 
@@ -188,10 +188,10 @@ private class Sheets(val zip: ZipFile) {
 }
 
 /** Text without the pronunciation hints some languages store beside it. */
-private fun richText(item: Element) = item.elements("t").filter { it.nearest("rPh") == null }.joinToString("") { it.textContent }
+internal fun richText(item: Element) = item.elements("t").filter { it.nearest("rPh") == null }.joinToString("") { it.textContent }
 
-private val cellReference = Regex("""(?:'?(.+?)'?!)?\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})""")
-private fun columnIndex(letters: String) = letters.uppercase().fold(0) { total, letter -> total * 26 + (letter - 'A' + 1) }
+internal val cellReference = Regex("""(?:'?(.+?)'?!)?\$?([A-Za-z]{1,3})\$?([1-9]\d{0,6})""")
+internal fun columnIndex(letters: String) = letters.uppercase().fold(0) { total, letter -> total * 26 + (letter - 'A' + 1) }
 
 /** Rows with their numbers under column letters, so the model can name a cell to change. */
 internal fun readXlsx(file: File, maxCharacters: Int): String = ZipFile(file).use { zip ->

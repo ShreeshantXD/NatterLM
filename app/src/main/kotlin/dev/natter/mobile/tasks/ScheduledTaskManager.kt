@@ -1,5 +1,6 @@
 package dev.natter.mobile.tasks
 
+import android.app.AlarmManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -8,6 +9,7 @@ import android.app.job.JobInfo
 import android.app.job.JobParameters
 import android.app.job.JobScheduler
 import android.app.job.JobService
+import android.content.BroadcastReceiver
 import android.content.ComponentName
 import android.content.Context
 import android.content.Intent
@@ -20,6 +22,12 @@ import dev.natter.mobile.ondevice.ON_DEVICE_ID
 import dev.natter.mobile.ondevice.OnDeviceBackend
 import dev.natter.mobile.FeatureSettingsStore
 import dev.natter.mobile.InferenceBackend
+import dev.natter.mobile.Plugin
+import dev.natter.mobile.SecureTokenStore
+import dev.natter.mobile.integrations.CalendarUpcomingTool
+import dev.natter.mobile.integrations.EmailReadTool
+import dev.natter.mobile.integrations.EmailSearchTool
+import dev.natter.mobile.integrations.MailAccounts
 import dev.natter.mobile.MainActivity
 import dev.natter.mobile.OllamaBackend
 import dev.natter.mobile.OpenAiCompatibleBackend
@@ -38,31 +46,46 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancelChildren
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 
 object ScheduledTaskScheduler {
-    private const val JOB_ID = 4201
+    private const val BACKUP_JOB = 4201
+    private const val DUE_JOB = 4202
+    private const val BACKUP_DELAY = 10 * 60_000L
 
+    /** Plans the next run. The alarm is on time; the job behind it survives a restart of the phone. */
     fun sync(context: Context) {
         val appContext = context.applicationContext
         val scheduler = appContext.getSystemService(JobScheduler::class.java) ?: return
-        val settings = FeatureSettingsStore(appContext).load()
-        val tasks = ChatStore(appContext).loadScheduledTasks()
-        val hasEnabledTasks = settings.scheduledTasksEnabled && !settings.liteMode && tasks.any { it.enabled }
-        if (!hasEnabledTasks) {
-            scheduler.cancel(JOB_ID)
+        val alarms = appContext.getSystemService(AlarmManager::class.java) ?: return
+        val alarm = PendingIntent.getBroadcast(appContext, 0, Intent(appContext, ScheduledTaskReceiver::class.java), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
+        val next = if (FeatureSettingsStore(appContext).load().runsTasks) withStore(appContext) { it.loadScheduledTasks() }.filter { it.enabled }.minOfOrNull { it.nextRunAt } else null
+        if (next == null) {
+            alarms.cancel(alarm)
+            scheduler.cancel(BACKUP_JOB)
             return
         }
-        val minIntervalMinutes = tasks.filter { it.enabled }.minOfOrNull { it.intervalMinutes }?.coerceAtLeast(15) ?: 60
-        val job = JobInfo.Builder(JOB_ID, ComponentName(appContext, ScheduledTaskJobService::class.java))
-            .setRequiredNetworkType(JobInfo.NETWORK_TYPE_ANY)
-            .setPeriodic(minIntervalMinutes * 60_000L, flexMillis(minIntervalMinutes))
-            .setPersisted(true)
-            .build()
-        scheduler.schedule(job)
+        // Not exact, because exact alarms need a permission meant for clocks and calendars.
+        alarms.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, next, alarm)
+        scheduler.schedule(job(appContext, BACKUP_JOB).setMinimumLatency((next - System.currentTimeMillis()).coerceAtLeast(0) + BACKUP_DELAY).setPersisted(true).build())
     }
 
-    /** Android's smallest allowed flex window: 5 minutes or 5% of the period. */
-    fun flexMillis(intervalMinutes: Int): Long = maxOf(5 * 60_000L, intervalMinutes * 60_000L / 20)
+    fun runDue(context: Context) {
+        context.getSystemService(JobScheduler::class.java)?.schedule(
+            // Older Androids refuse a job without any condition, and a phone model needs none.
+            job(context, DUE_JOB).setMinimumLatency(0).build(),
+        )
+    }
+
+    private fun job(context: Context, id: Int) = JobInfo.Builder(id, ComponentName(context, ScheduledTaskJobService::class.java)).setRequiredNetworkType(
+        // A model on the phone needs no internet.
+        if (context.getSharedPreferences("natter", Context.MODE_PRIVATE).getString("active_provider_id", "") == ON_DEVICE_ID) JobInfo.NETWORK_TYPE_NONE else JobInfo.NETWORK_TYPE_ANY,
+    )
+}
+
+class ScheduledTaskReceiver : BroadcastReceiver() {
+    override fun onReceive(context: Context, intent: Intent?) = ScheduledTaskScheduler.runDue(context.applicationContext)
 }
 
 object ScheduledTaskRunner {
@@ -81,6 +104,7 @@ object ScheduledTaskRunner {
 
             val sysPrompt = buildChatSystemPrompt(
                 webToolsEnabled = task.useWebSearch,
+                toolsEnabled = true,
                 customSystemPrompt = "This is a scheduled background run for task '${task.title}'. Be concise and actionable.",
             )
             val turns = buildList {
@@ -88,13 +112,15 @@ object ScheduledTaskRunner {
                 add(ChatTurn("user", task.prompt))
             }
 
-            if (task.useWebSearch) {
-                val runtime = ToolRuntime(
-                    listOf(
-                        WebSearchTool(DuckDuckGoHtmlSearchProvider()),
-                        WebFetchTool(SafeWebFetcher()),
-                    ),
-                )
+            val plugins = FeatureSettingsStore(appContext).load().plugins
+            // Only tools that read. Nobody is there to confirm anything else.
+            val tools = buildList {
+                if (task.useWebSearch) { add(WebSearchTool(DuckDuckGoHtmlSearchProvider())); add(WebFetchTool(SafeWebFetcher())) }
+                if (Plugin.CALENDAR in plugins) add(CalendarUpcomingTool(appContext))
+                if (Plugin.EMAIL in plugins) MailAccounts.load(SecureTokenStore(appContext))?.let { add(EmailSearchTool(it)); add(EmailReadTool(it)) }
+            }
+            if (tools.isNotEmpty()) {
+                val runtime = ToolRuntime(tools)
                 try {
                     ToolCallingLoop(backend = backend, runtime = runtime, defaultSystemPrompt = null).run(
                         model = model,
@@ -124,7 +150,9 @@ object ScheduledTaskRunner {
         val current = store.loadScheduledTasks().firstOrNull { it.id == task.id } ?: return task
         val updated = current.copy(
             lastRunAt = now,
-            nextRunAt = now + current.intervalMinutes.coerceAtLeast(15) * 60_000L,
+            nextRunAt = nextRun(current.nextRunAt, current.intervalMinutes, now),
+            // A task that runs once is done, unless it was only tried out before its time.
+            enabled = current.enabled && (current.intervalMinutes > 0 || current.nextRunAt > now),
             lastStatus = status,
             lastOutput = resultText.toString().take(16_000),
         )
@@ -165,7 +193,7 @@ object ScheduledTaskRunner {
         val openIntent = PendingIntent.getActivity(
             context,
             task.id.hashCode(),
-            Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
+            Intent(context, MainActivity::class.java).putExtra(MainActivity.OPEN_TASKS, true).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP),
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE,
         )
         val title = if (task.lastStatus == "Completed") "Task ready: ${task.title}" else "Task failed: ${task.title}"
@@ -189,17 +217,15 @@ class ScheduledTaskJobService : JobService() {
         val appContext = applicationContext
         serviceScope.launch {
             try {
-                val settings = FeatureSettingsStore(appContext).load()
-                if (settings.scheduledTasksEnabled && !settings.liteMode) {
-                    val now = System.currentTimeMillis()
-                    val due = ChatStore(appContext).loadScheduledTasks()
-                        // Jobs may fire up to the flex window early; without this the run would wait a whole extra period.
-                        .filter { it.enabled && it.nextRunAt - ScheduledTaskScheduler.flexMillis(it.intervalMinutes) <= now }
-                    for (task in due) {
-                        ScheduledTaskRunner.runTask(appContext, task)
+                // The alarm and its backup must not run the same task twice.
+                oneAtATime.withLock {
+                    if (FeatureSettingsStore(appContext).load().runsTasks) {
+                        withStore(appContext) { it.loadScheduledTasks() }.filter { it.enabled && it.nextRunAt <= System.currentTimeMillis() }
+                            .forEach { ScheduledTaskRunner.runTask(appContext, it) }
                     }
                 }
             } finally {
+                ScheduledTaskScheduler.sync(appContext)
                 jobFinished(params, false)
             }
         }
@@ -210,4 +236,6 @@ class ScheduledTaskJobService : JobService() {
         serviceScope.coroutineContext.cancelChildren()
         return true
     }
+
+    private companion object { val oneAtATime = Mutex() }
 }

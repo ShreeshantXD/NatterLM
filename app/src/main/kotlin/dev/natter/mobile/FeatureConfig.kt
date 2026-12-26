@@ -30,6 +30,9 @@ enum class PersonalityPreset(val label: String, val summary: String, val prompt:
     ),
 }
 
+/** What the normal chat may work with. Each one is switched on by the user. */
+enum class Plugin(val onAtStart: Boolean = false) { CLOCK(true), CALENDAR, EMAIL, CONTACTS, TASKS(true), GITHUB }
+
 data class NatterFeatureSettings(
     val liteMode: Boolean = false,
     val agentModeEnabled: Boolean = false,
@@ -40,15 +43,14 @@ data class NatterFeatureSettings(
     val personalityPreset: PersonalityPreset = PersonalityPreset.BALANCED,
     val customSystemPrompt: String = "",
     val webToolsPromptOverride: String = "",
-    val pluginsEnabled: Boolean = false,
-    val githubPluginEnabled: Boolean = false,
-    val deviceIntegrationsEnabled: Boolean = false,
-    val scheduledTasksEnabled: Boolean = false,
+    val plugins: Set<Plugin> = Plugin.entries.filter { it.onAtStart }.toSet(),
     val tokenHeatmapEnabled: Boolean = true,
     val summarizedErrorsEnabled: Boolean = true,
     val activeProjectId: String? = null,
     val agentWorkspaceUri: String? = null,
-)
+) {
+    val runsTasks get() = Plugin.TASKS in plugins && !liteMode
+}
 
 class FeatureSettingsStore(context: Context) {
     private val prefs = context.applicationContext.getSharedPreferences("natter_features", Context.MODE_PRIVATE)
@@ -78,10 +80,7 @@ class FeatureSettingsStore(context: Context) {
                 ?: legacyPrefs.getString("custom_system_prompt", "").orEmpty(),
             webToolsPromptOverride = prefs.getString("web_tools_prompt_override", null)
                 ?: legacyPrefs.getString("web_tools_prompt_override", "").orEmpty(),
-            pluginsEnabled = prefs.getBoolean("plugins_enabled", false),
-            githubPluginEnabled = prefs.getBoolean("github_plugin_enabled", false),
-            deviceIntegrationsEnabled = prefs.getBoolean("device_integrations_enabled", false),
-            scheduledTasksEnabled = prefs.getBoolean("scheduled_tasks_enabled", false),
+            plugins = Plugin.entries.filter { prefs.getBoolean("plugin_${it.name.lowercase()}", it.onAtStart) }.toSet(),
             tokenHeatmapEnabled = prefs.getBoolean("token_heatmap_enabled", true),
             summarizedErrorsEnabled = prefs.getBoolean("summarized_errors_enabled", true),
             activeProjectId = prefs.getString("active_project_id", null)?.takeIf { it.isNotBlank() },
@@ -100,10 +99,7 @@ class FeatureSettingsStore(context: Context) {
             .putString("personality_preset", settings.personalityPreset.name)
             .putString("custom_system_prompt", settings.customSystemPrompt)
             .putString("web_tools_prompt_override", settings.webToolsPromptOverride)
-            .putBoolean("plugins_enabled", settings.pluginsEnabled)
-            .putBoolean("github_plugin_enabled", settings.githubPluginEnabled)
-            .putBoolean("device_integrations_enabled", settings.deviceIntegrationsEnabled)
-            .putBoolean("scheduled_tasks_enabled", settings.scheduledTasksEnabled)
+            .apply { Plugin.entries.forEach { putBoolean("plugin_${it.name.lowercase()}", it in settings.plugins) } }
             .putBoolean("token_heatmap_enabled", settings.tokenHeatmapEnabled)
             .putBoolean("summarized_errors_enabled", settings.summarizedErrorsEnabled)
             .putString("active_project_id", settings.activeProjectId ?: "")

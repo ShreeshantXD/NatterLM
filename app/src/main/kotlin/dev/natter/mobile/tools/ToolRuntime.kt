@@ -34,6 +34,12 @@ interface Tool {
     /** Returns text written by others, such as a web page, which may try to give the model orders. */
     val outsideContent: Boolean get() = false
 
+    /** Returns the user's own private information, such as emails. */
+    val privateContent: Boolean get() = false
+
+    /** Sends its input to a place on the internet that the model chooses. */
+    val sendsOut: Boolean get() = false
+
     /** Must be confirmed by the user once such text has been read in the same reply. */
     val askAfterOutsideContent: Boolean get() = false
 
@@ -55,6 +61,7 @@ class ToolRuntime(
 ) {
     private val toolsByName = tools.associateBy(Tool::name)
     private var readOutsideContent = false
+    private var readPrivateContent = false
 
     fun definitions(): JSONArray = JSONArray().apply {
         toolsByName.values.forEach { tool ->
@@ -86,7 +93,9 @@ class ToolRuntime(
             return ToolResult(call.id, call.name, "Tool '${tool.name}' is disabled.", true)
         }
         val approved = try {
-            val ask = tool.needsApproval(arguments) || tool.askAfterOutsideContent && readOutsideContent
+            val ask = tool.needsApproval(arguments) || tool.askAfterOutsideContent && readOutsideContent ||
+                // Text from others could tell the model to carry private information out in a web address.
+                tool.sendsOut && readOutsideContent && readPrivateContent
             !ask || authorize(tool, context, arguments)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
@@ -96,6 +105,7 @@ class ToolRuntime(
         if (!approved) return ToolResult(call.id, call.name, "Permission denied by user. Do not retry this mutation without explicit instructions.", true)
         return try {
             if (tool.outsideContent) readOutsideContent = true
+            if (tool.privateContent) readPrivateContent = true
             val raw = withContext(Dispatchers.IO) { tool.execute(context, arguments) }
             ToolResult(call.id, call.name, outputBudget.limit(raw, context.modelContextTokens))
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -113,6 +123,8 @@ private val otherNames = mapOf(
     "createfile" to "create_document", "writefile" to "create_document", "createpresentation" to "create_document", "createslides" to "create_document",
     "createpdf" to "create_document", "createspreadsheet" to "create_document", "makedocument" to "create_document", "writedocument" to "create_document",
     "editfile" to "edit_document", "updatedocument" to "edit_document", "updatefile" to "edit_document", "readfile" to "read_document", "opendocument" to "read_document",
+    "sendemail" to "email_send", "searchemail" to "email_search", "reademail" to "email_read", "createalarm" to "set_alarm", "editalarm" to "set_alarm", "deletealarm" to "cancel_alarm",
+    "createevent" to "calendar_create_event", "updateevent" to "calendar_change_event", "deleteevent" to "calendar_change_event", "listevents" to "calendar_upcoming",
     "remember" to "memory", "savememory" to "memory", "addmemory" to "memory", "updatememory" to "memory",
 )
 

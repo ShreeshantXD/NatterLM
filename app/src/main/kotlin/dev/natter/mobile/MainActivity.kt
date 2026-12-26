@@ -70,6 +70,11 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.foundation.text.selection.SelectionContainer
+import androidx.compose.material.icons.outlined.Slideshow
+import androidx.compose.material.icons.outlined.PictureAsPdf
+import androidx.compose.material.icons.outlined.Description
+import androidx.compose.material.icons.outlined.TableChart
+import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
@@ -159,7 +164,6 @@ import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalWindowInfo
-import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.withLink
@@ -176,21 +180,14 @@ import dev.natter.mobile.agent.WorkspaceReadTool
 import dev.natter.mobile.agent.WorkspaceSessionState
 import dev.natter.mobile.agent.WorkspaceWriteTool
 import dev.natter.mobile.agent.buildChatSystemPrompt
-import dev.natter.mobile.integrations.CalendarCreateEventTool
-import dev.natter.mobile.integrations.CalendarUpcomingTool
-import dev.natter.mobile.integrations.ContactsSearchTool
 import dev.natter.mobile.integrations.CreateDocumentTool
-import dev.natter.mobile.integrations.DEVICE_TOOLS_GUIDE
 import dev.natter.mobile.integrations.DocumentFiles
 import dev.natter.mobile.integrations.EditDocumentTool
 import dev.natter.mobile.integrations.MEMORY_GUIDE
 import dev.natter.mobile.integrations.MemoryTool
 import dev.natter.mobile.integrations.ReadDocumentTool
 import dev.natter.mobile.integrations.pickMemories
-import dev.natter.mobile.integrations.EmailComposeTool
 import dev.natter.mobile.integrations.CLOCK_TOOLS_GUIDE
-import dev.natter.mobile.integrations.SetAlarmTool
-import dev.natter.mobile.integrations.SetTimerTool
 import dev.natter.mobile.ondevice.GPU_PREFERENCE
 import dev.natter.mobile.ondevice.LiteRtEngine
 import dev.natter.mobile.ondevice.ModelDownloads
@@ -203,11 +200,6 @@ import dev.natter.mobile.ondevice.phoneSystemPrompt
 import dev.natter.mobile.ondevice.simpleTools
 import dev.natter.mobile.plugins.GITHUB_TOOLS_GUIDE
 import dev.natter.mobile.plugins.GitHubApiClient
-import dev.natter.mobile.plugins.GitHubCommentIssueTool
-import dev.natter.mobile.plugins.GitHubCreateIssueTool
-import dev.natter.mobile.plugins.GitHubListIssuesTool
-import dev.natter.mobile.plugins.GitHubListReposTool
-import dev.natter.mobile.plugins.GitHubReadFileTool
 import dev.natter.mobile.search.DuckDuckGoHtmlSearchProvider
 import dev.natter.mobile.search.SafeWebFetcher
 import dev.natter.mobile.tasks.ScheduledTaskScheduler
@@ -234,6 +226,13 @@ private val Warning = Color(0xFFF2CB7E)
 private val XBlue = Color(0xFF1D9BF0)
 internal const val AUTO_COMPACTION_THRESHOLD = 0.80f
 private const val MAX_CHAT_ATTACHMENTS = 4
+private val DOCUMENT_STARTERS = listOf(
+    Triple("Make slides", "Make a PowerPoint presentation about ", Icons.Outlined.Slideshow),
+    Triple("Make a PDF", "Make a PDF about ", Icons.Outlined.PictureAsPdf),
+    Triple("Make a Word document", "Make a Word document about ", Icons.Outlined.Description),
+    Triple("Make a spreadsheet", "Make an Excel spreadsheet for ", Icons.Outlined.TableChart),
+)
+
 private val CHAT_STARTERS = listOf(
     Starter("Help me write a message", "Help me write a message to ", Icons.Default.Edit),
     Starter("Explain something simply", "Explain in simple words: ", Icons.Default.Lightbulb),
@@ -360,6 +359,17 @@ internal fun natterSwitchColors() = androidx.compose.material3.SwitchDefaults.co
 )
 
 class MainActivity : ComponentActivity() {
+    private val openTasks = kotlinx.coroutines.flow.MutableStateFlow(false)
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.getBooleanExtra(OPEN_TASKS, false)) openTasks.value = true
+    }
+
+    internal companion object {
+        const val OPEN_TASKS = "open_tasks"
+    }
+
     override fun onStart() {
         super.onStart()
         ViewModelProvider(this)[ReplyViewModel::class.java].setAppVisible(true)
@@ -374,6 +384,8 @@ class MainActivity : ComponentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        // Only on a fresh start, or turning the phone would open the tasks again.
+        if (savedInstanceState == null && intent.getBooleanExtra(OPEN_TASKS, false)) openTasks.value = true
         window.requestHighestRefreshRate()
         enableEdgeToEdge(
             statusBarStyle = SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
@@ -431,6 +443,7 @@ class MainActivity : ComponentActivity() {
                     ) {
                     NatterScreen(
                         replyViewModel = replyViewModel,
+                        openTasks = openTasks,
                         restoreConversationOnLaunch = savedInstanceState != null,
                         uiPreferences = uiPreferences,
                         onUiPreferencesChange = { updated ->
@@ -486,6 +499,7 @@ private suspend fun compactTranscriptLocally(
 @Composable
 private fun NatterScreen(
     replyViewModel: ReplyViewModel,
+    openTasks: kotlinx.coroutines.flow.MutableStateFlow<Boolean>,
     restoreConversationOnLaunch: Boolean,
     uiPreferences: NatterUiPreferences,
     onUiPreferencesChange: (NatterUiPreferences) -> Unit,
@@ -541,18 +555,12 @@ private fun NatterScreen(
     var showAppearance by remember { mutableStateOf(false) }
     var showMemories by remember { mutableStateOf(false) }
     var showSystemPrompt by remember { mutableStateOf(false) }
-    var showProjects by remember { mutableStateOf(false) }
-    var showLibrary by remember { mutableStateOf(false) }
-    var showCustomise by remember { mutableStateOf(false) }
     var showPlugins by remember { mutableStateOf(false) }
-    var showScheduledTasks by remember { mutableStateOf(false) }
+    var showFiles by remember { mutableStateOf(false) }
+    val showTasks by openTasks.collectAsState()
     var projects by remember { mutableStateOf(emptyList<LocalProject>()) }
-    var scheduledTasks by remember { mutableStateOf(emptyList<ScheduledTaskRecord>()) }
     var tokenUsageEntries by remember { mutableStateOf(emptyList<TokenUsageEntry>()) }
     var generatingMemories by remember { mutableStateOf(false) }
-    var githubStatus by remember { mutableStateOf<String?>(null) }
-    var githubTesting by remember { mutableStateOf(false) }
-    var runningTaskId by remember { mutableStateOf<String?>(null) }
     var folderPickCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
     var customSystemPrompt by rememberSaveable { mutableStateOf(featureSettings.customSystemPrompt) }
     var webToolsPromptOverride by rememberSaveable { mutableStateOf(featureSettings.webToolsPromptOverride) }
@@ -654,20 +662,6 @@ private fun NatterScreen(
         }
     }
 
-    val contactsPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        android.widget.Toast.makeText(
-            context,
-            if (granted) "Contacts access granted" else "Contacts permission denied",
-            android.widget.Toast.LENGTH_SHORT,
-        ).show()
-    }
-    val calendarPermissionLauncher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { granted ->
-        android.widget.Toast.makeText(
-            context,
-            if (granted) "Calendar access granted" else "Calendar permission denied",
-            android.widget.Toast.LENGTH_SHORT,
-        ).show()
-    }
     val workspaceTreeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
         val callback = folderPickCallback
         folderPickCallback = null
@@ -1044,8 +1038,6 @@ private fun NatterScreen(
         val phoneTools = !onPhone || PhoneModels.takesTools(context, model)
         val useWeb = !isLite && webSearchEnabled && phoneTools
         val useAgent = !isLite && featureSettings.agentModeEnabled && workspaceSession != null
-        val useGitHub = !isLite && featureSettings.pluginsEnabled && featureSettings.githubPluginEnabled
-        val useDevice = !isLite && featureSettings.deviceIntegrationsEnabled
 
         val allTools = buildList {
             if (useAgent && workspaceSession != null) {
@@ -1055,25 +1047,9 @@ private fun NatterScreen(
                 add(WorkspaceWriteTool(safWorkspace, workspaceSession))
                 add(WorkspaceEditTool(safWorkspace, workspaceSession))
             }
-            if (useGitHub) {
-                add(GitHubListReposTool(gitHubApi))
-                add(GitHubReadFileTool(gitHubApi))
-                add(GitHubListIssuesTool(gitHubApi))
-                add(GitHubCreateIssueTool(gitHubApi))
-                add(GitHubCommentIssueTool(gitHubApi))
-            }
-            // It needs no permission and asks first, so a phone model always has something simple to work with.
-            if (onPhone && !useDevice && !isLite) add(SetTimerTool(context))
-            if (useDevice) {
-                add(ContactsSearchTool(context))
-                add(CalendarUpcomingTool(context))
-                add(EmailComposeTool(context))
-                add(CalendarCreateEventTool(context))
-                add(SetTimerTool(context))
-                add(SetAlarmTool(context))
-            }
             if (!isLite) {
                 val documents = DocumentFiles(context, messages.flatMap { it.attachments }, messages.flatMap { it.activitySteps }.mapNotNull(::savedDocumentName))
+                addAll(pluginTools(context, featureSettings.plugins, gitHubApi, documents, incognitoChat))
                 add(CreateDocumentTool(documents))
                 add(ReadDocumentTool(documents))
                 add(EditDocumentTool(documents))
@@ -1086,9 +1062,8 @@ private fun NatterScreen(
             if (!isLite) messages.flatMap { it.activitySteps }.mapNotNull(::savedDocumentName).takeIf { it.isNotEmpty() }
                 ?.let { add("Files you made in this chat, newest last: ${it.takeLast(10).joinToString()}") }
             if (!isLite && useMemories && !incognitoChat) add(MEMORY_GUIDE)
-            if (useGitHub) add(GITHUB_TOOLS_GUIDE)
-            if (useDevice) add(DEVICE_TOOLS_GUIDE)
-            if (useDevice) add(CLOCK_TOOLS_GUIDE)
+            if (!isLite && Plugin.GITHUB in featureSettings.plugins) add(GITHUB_TOOLS_GUIDE)
+            if (!isLite && Plugin.CLOCK in featureSettings.plugins) add(CLOCK_TOOLS_GUIDE)
         }
         val personalityPrompt = if (featureSettings.personalityEnabled) featureSettings.personalityPreset.prompt else ""
         val baseSystemPrompt = if (onPhone && !isLite) phoneSystemPrompt(
@@ -1290,7 +1265,8 @@ private fun NatterScreen(
         conversations = withContext(Dispatchers.IO) { chatStore.loadAll() }
         memories = withContext(Dispatchers.IO) { chatStore.loadMemories() }
         projects = withContext(Dispatchers.IO) { chatStore.loadProjects() }
-        scheduledTasks = withContext(Dispatchers.IO) { chatStore.loadScheduledTasks() }
+        // Alarms are forgotten when the phone restarts or the app is updated.
+        withContext(Dispatchers.IO) { ScheduledTaskScheduler.sync(context) }
         tokenUsageEntries = withContext(Dispatchers.IO) {
             chatStore.loadTokenUsageSince(System.currentTimeMillis() - 90L * 24 * 60 * 60 * 1000)
         }
@@ -1825,6 +1801,8 @@ private fun NatterScreen(
                                     }
                             }
                         },
+                        onMakeDocument = { start -> messageText = start + messageText.trimStart(); composerFocus.requestFocus() },
+                        onPlugins = { showPlugins = true },
                         onAddTextFile = {
                         textFilePicker.launch(arrayOf("*/*"))
                         },
@@ -1946,7 +1924,7 @@ private fun NatterScreen(
         val closeAll: (() -> Unit)? = if (!showSettingsHub) null else {
             {
                 showSettingsHub = false; showModelPicker = false; showSettings = false
-                showAppearance = false; showMemories = false; showSystemPrompt = false; showApiProviderSheet = false; showCleanup = false; showAbout = false; showPhoneModels = false
+                showAppearance = false; showMemories = false; showSystemPrompt = false; showApiProviderSheet = false; showCleanup = false; showAbout = false; showPhoneModels = false; showPlugins = false; showFiles = false; openTasks.value = false
             }
         }
         if (showSettingsHub) {
@@ -1962,12 +1940,31 @@ private fun NatterScreen(
                 onMemory = { showMemories = true },
                 onInstructions = { showSystemPrompt = true },
                 chatCount = conversations.size,
+                onPlugins = { showPlugins = true },
+                onTasks = { openTasks.value = true },
+                onFiles = { showFiles = true },
                 onCleanup = { showCleanup = true },
                 onAbout = { showAbout = true },
                 onDisconnect = { stopGeneration(); disconnectedByUser = true; connected = false; models = emptyList(); backend = null },
                 onDismiss = { showSettingsHub = false },
             )
         }
+        if (showPlugins) PluginsPanel(
+            plugins = featureSettings.plugins,
+            onChange = { updateFeatureSettings(featureSettings.copy(plugins = it)) },
+            gitHub = gitHubApi,
+            onTasks = { openTasks.value = true },
+            onDismiss = { showPlugins = false },
+            onCloseAll = closeAll,
+        )
+        if (showTasks) TasksPanel(
+            enabled = Plugin.TASKS in featureSettings.plugins,
+            onEnable = { updateFeatureSettings(featureSettings.copy(plugins = featureSettings.plugins + Plugin.TASKS)) },
+            onCreate = ::askForNotifications,
+            onDismiss = { openTasks.value = false },
+            onCloseAll = closeAll,
+        )
+        if (showFiles) FilesPanel({ showFiles = false }, closeAll)
         if (showAbout) AboutPanel(onDismiss = { showAbout = false }, onCloseAll = closeAll)
         if (showCleanup) {
             ChatCleanupPanel(
@@ -2520,11 +2517,12 @@ private fun AttachmentStrip(
     val context = LocalContext.current
     var previewedImage by remember { mutableStateOf<ChatAttachment?>(null) }
     var previewedText by remember { mutableStateOf<ChatAttachment?>(null) }
+    var openDocument by remember { mutableStateOf<ChatAttachment?>(null) }
     fun openAttachment(attachment: ChatAttachment) {
         val path = attachment.localPath
         when {
             attachment.mimeType.startsWith("image/") && path != null -> previewedImage = attachment
-            attachment.mimeType in DOCUMENT_MIMES.values && path != null && openLocalFile(context, path, attachment.mimeType) -> Unit
+            attachment.mimeType in DOCUMENT_MIMES.values && path != null && java.io.File(path).isFile -> openDocument = attachment
             attachment.textContent != null -> previewedText = attachment
             path != null && openLocalFile(context, path, attachment.mimeType) -> Unit
             else -> android.widget.Toast.makeText(context, "No app found to open ${attachment.name}", android.widget.Toast.LENGTH_SHORT).show()
@@ -2592,6 +2590,7 @@ private fun AttachmentStrip(
     previewedImage?.let { attachment ->
         ImagePreviewDialog(attachment, onDismiss = { previewedImage = null })
     }
+    openDocument?.let { attachment -> DocumentViewer(java.io.File(attachment.localPath!!), attachment.name) { openDocument = null } }
     previewedText?.let { attachment ->
         AlertDialog(
             onDismissRequest = { previewedText = null },
@@ -3152,78 +3151,7 @@ internal fun ToolActivityRow(step: ChatActivityStep, modifier: Modifier = Modifi
             }
         }
     }
-    previewFile?.let { file -> FilePreviewDialog(file = file, onDismiss = { previewFile = null }) }
-}
-
-/** In-app preview for workspace files: renders HTML, scrolls text, and offers "Open with" for the rest. */
-@Composable
-internal fun FilePreviewDialog(file: java.io.File, onDismiss: () -> Unit) {
-    val context = LocalContext.current
-    val extension = file.extension.lowercase()
-    val isHtml = extension == "html" || extension == "htm"
-    val preview = remember(file.absolutePath, file.lastModified(), file.length()) {
-        if (isHtml || file.length() > 512 * 1024L) null else runCatching {
-            val bytes = file.readBytes()
-            if (bytes.any { it.toInt() == 0 }) null else String(bytes, Charsets.UTF_8)
-        }.getOrNull()
-    }
-    AlertDialog(
-        onDismissRequest = onDismiss,
-        title = {
-            Column {
-                Text(file.name, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                Text(
-                    "${file.length()} bytes",
-                    style = MaterialTheme.typography.labelSmall,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-        },
-        text = {
-            when {
-                isHtml -> {
-                    val html = remember(file.absolutePath, file.lastModified()) {
-                        runCatching { file.readText() }.getOrDefault("")
-                    }
-                    val baseUrl = remember(file.absolutePath) { file.parentFile?.toURI()?.toString().orEmpty() }
-                    AndroidView(
-                        modifier = Modifier.fillMaxWidth().height(380.dp),
-                        factory = { ctx ->
-                            android.webkit.WebView(ctx).apply {
-                                settings.javaScriptEnabled = true
-                                settings.domStorageEnabled = true
-                                // Lets the page load its own CSS and images. Its scripts still cannot read app files.
-                                settings.allowFileAccess = true
-                                webViewClient = android.webkit.WebViewClient()
-                                loadDataWithBaseURL(baseUrl, html, "text/html", "utf-8", null)
-                            }
-                        },
-                    )
-                }
-                preview != null -> SelectionContainer {
-                    Text(
-                        preview,
-                        modifier = Modifier.fillMaxWidth().heightIn(max = 380.dp).verticalScroll(rememberScrollState()),
-                        style = MaterialTheme.typography.bodySmall.copy(fontFamily = FontFamily.Monospace, fontSize = 11.sp),
-                    )
-                }
-                else -> Text(
-                    "No in-app preview for this file type. Tap Open with to use another app.",
-                    style = MaterialTheme.typography.bodyMedium,
-                )
-            }
-        },
-        confirmButton = {
-            TextButton(onClick = {
-                if (!openLocalFile(context, file.absolutePath, mimeTypeForName(file.name))) {
-                    android.widget.Toast.makeText(context, "No app found to open ${file.name}", android.widget.Toast.LENGTH_SHORT).show()
-                }
-            }) { Text("Open with") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDismiss) { Text("Close") }
-        },
-    )
+    previewFile?.let { file -> DocumentViewer(file) { previewFile = null } }
 }
 
 internal fun mimeTypeForName(name: String): String = when (val ext = name.substringAfterLast('.', "").lowercase()) {
@@ -3265,6 +3193,8 @@ private fun Composer(
     onAddPhotos: () -> Unit,
     onAddCamera: () -> Unit,
     onAddTextFile: () -> Unit,
+    onMakeDocument: (String) -> Unit,
+    onPlugins: () -> Unit,
     onRemoveAttachment: (ChatAttachment) -> Unit,
     compact: Boolean,
     onValueChange: (String) -> Unit,
@@ -3372,6 +3302,10 @@ private fun Composer(
                             NatterMenuItem("Camera", Icons.Default.PhotoCamera, attachmentSlotsAvailable > 0) { attachmentsExpanded = false; onAddCamera() }
                             NatterMenuItem("Photos", Icons.Default.Image, attachmentSlotsAvailable > 0) { attachmentsExpanded = false; onAddPhotos() }
                             NatterMenuItem("File", Icons.AutoMirrored.Filled.InsertDriveFile, canAddTextFile) { attachmentsExpanded = false; onAddTextFile() }
+                            NatterMenuDivider()
+                            DOCUMENT_STARTERS.forEach { (label, prompt, icon) -> NatterMenuItem(label, icon) { attachmentsExpanded = false; onMakeDocument(prompt) } }
+                            NatterMenuDivider()
+                            NatterMenuItem("Plugins", Icons.Outlined.Extension) { attachmentsExpanded = false; onPlugins() }
                         }
                     }
                     IconButton(
