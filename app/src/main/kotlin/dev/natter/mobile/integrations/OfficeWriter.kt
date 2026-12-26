@@ -389,6 +389,7 @@ private fun addChart(folder: String, chart: DocChart, theme: DocTheme, parts: Mu
     val last = chart.labels.size + 1
     fun fill(color: String) = """<a:solidFill><a:srgbClr val="$color"/></a:solidFill>"""
     fun text(size: Int, color: String, bold: Boolean = false) = """<c:txPr><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="$size" b="${if (bold) 1 else 0}">${fill(color)}</a:defRPr></a:pPr><a:endParaRPr lang="en-US"/></a:p></c:txPr>"""
+    val numbers = """<c:numFmt formatCode="${xmlEscape("[>=1000000]0.0,,\"M\";[>=10000]#,##0;General")}" sourceLinked="0"/>"""
     val series = chart.series.withIndex().joinToString("") { (index, entry) ->
         val color = theme.series[index % theme.series.size]
         val column = columnName(index + 1)
@@ -398,7 +399,7 @@ private fun addChart(folder: String, chart: DocChart, theme: DocTheme, parts: Mu
             else -> """<c:spPr>${fill(color)}</c:spPr><c:invertIfNegative val="0"/>"""
         }
         val shown = chart.type == "pie" || chart.series.size == 1 && chart.labels.size <= 12
-        val labels = """<c:dLbls>${text(textSize, if (chart.type == "pie") "FFFFFF" else "3A4552", true)}${if (chart.type == "bar") """<c:dLblPos val="outEnd"/>""" else if (chart.type == "line") """<c:dLblPos val="t"/>""" else ""}<c:showLegendKey val="0"/><c:showVal val="${if (shown && chart.type != "pie") 1 else 0}"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="${if (chart.type == "pie") 1 else 0}"/><c:showBubbleSize val="0"/></c:dLbls>"""
+        val labels = """<c:dLbls>${if (chart.type == "pie") "" else numbers}${text(textSize, if (chart.type == "pie") "FFFFFF" else "3A4552", true)}${if (chart.type == "bar") """<c:dLblPos val="outEnd"/>""" else if (chart.type == "line") """<c:dLblPos val="t"/>""" else ""}<c:showLegendKey val="0"/><c:showVal val="${if (shown && chart.type != "pie") 1 else 0}"/><c:showCatName val="0"/><c:showSerName val="0"/><c:showPercent val="${if (chart.type == "pie") 1 else 0}"/><c:showBubbleSize val="0"/></c:dLbls>"""
         """<c:ser><c:idx val="$index"/><c:order val="$index"/><c:tx>${if (inExcel) "<c:v>${xmlEscape(entry.first)}</c:v>" else data("str", "${'$'}$column${'$'}1", """<c:ptCount val="1"/><c:pt idx="0"><c:v>${xmlEscape(entry.first)}</c:v></c:pt>""")}</c:tx>$shape$labels""" +
             "<c:cat>" + data("str", "${'$'}A${'$'}2:${'$'}A${'$'}$last", """<c:ptCount val="${chart.labels.size}"/>${chart.labels.withIndex().joinToString("") { (place, label) -> """<c:pt idx="$place"><c:v>${xmlEscape(label)}</c:v></c:pt>""" }}""") + "</c:cat>" +
             "<c:val>" + data("num", "${'$'}$column${'$'}2:${'$'}$column${'$'}$last", """<c:formatCode>General</c:formatCode><c:ptCount val="${chart.labels.size}"/>${entry.second.withIndex().joinToString("") { (place, value) -> """<c:pt idx="$place"><c:v>$value</c:v></c:pt>""" }}""") + """</c:val>${if (chart.type == "line") """<c:smooth val="0"/>""" else ""}</c:ser>"""
@@ -411,7 +412,7 @@ private fun addChart(folder: String, chart: DocChart, theme: DocTheme, parts: Mu
     val none = """<c:spPr><a:ln><a:noFill/></a:ln></c:spPr>"""
     val axes = if (chart.type == "pie") "" else
         """<c:catAx><c:axId val="1"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="b"/><c:numFmt formatCode="General" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="low"/><c:spPr><a:ln w="9525">${fill("C9D0D8")}</a:ln></c:spPr>${text(textSize, "4A5560")}<c:crossAx val="2"/><c:crosses val="autoZero"/></c:catAx>""" +
-            """<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines><c:spPr><a:ln w="6350">${fill("E6EAEE")}</a:ln></c:spPr></c:majorGridlines><c:numFmt formatCode="General" sourceLinked="0"/><c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>$none${text(textSize, "7A8490")}<c:crossAx val="1"/><c:crosses val="autoZero"/></c:valAx>"""
+            """<c:valAx><c:axId val="2"/><c:scaling><c:orientation val="minMax"/></c:scaling><c:delete val="0"/><c:axPos val="l"/><c:majorGridlines><c:spPr><a:ln w="6350">${fill("E6EAEE")}</a:ln></c:spPr></c:majorGridlines>$numbers<c:majorTickMark val="none"/><c:minorTickMark val="none"/><c:tickLblPos val="nextTo"/>$none${text(textSize, "7A8490")}<c:crossAx val="1"/><c:crosses val="autoZero"/></c:valAx>"""
     val title = if (chart.title.isBlank()) """<c:autoTitleDeleted val="1"/>""" else """<c:title><c:tx><c:rich><a:bodyPr/><a:lstStyle/><a:p><a:pPr><a:defRPr sz="${textSize + 300}" b="1">${fill(theme.dark)}</a:defRPr></a:pPr><a:r><a:rPr lang="en-US" sz="${textSize + 300}" b="1">${fill(theme.dark)}</a:rPr><a:t>${xmlEscape(chart.title)}</a:t></a:r></a:p></c:rich></c:tx><c:overlay val="0"/></c:title><c:autoTitleDeleted val="0"/>"""
     val legend = if (chart.type == "pie" || chart.series.size > 1) """<c:legend><c:legendPos val="${if (chart.type == "pie") "r" else "b"}"/><c:overlay val="0"/>${text(textSize, "4A5560")}</c:legend>""" else ""
     overrides["$folder/charts/chart$number.xml"] = "drawingml.chart"
@@ -429,6 +430,7 @@ private const val SLIDE_LEFT = 700_000
 private const val BODY_WIDTH = SLIDE_WIDTH - 2 * SLIDE_LEFT
 private const val BODY_TOP = 1_550_000
 private const val BODY_HEIGHT = 4_750_000
+private const val SIDE_HEIGHT = 4_300_000
 private const val ROW_HEIGHT = 400_000
 
 private class Slide(val title: String, val cover: Boolean) { val blocks = mutableListOf<DocBlock>() }
@@ -478,8 +480,12 @@ internal fun writePptx(file: File, markdown: String, pictures: DocPictures = Doc
     slides(markdown).forEachIndexed { place, slide ->
         val title = if (slide.title.isBlank()) "" else placeholder(2, "title", slideTitle(slide.title))
         val lines = slide.blocks.filterNot { it is DocBlock.Table }
-        if (slide.cover && slide.blocks.size == lines.size && lines.size <= 2 && lines.all { it is DocBlock.Body }) {
-            val subtitle = lines.joinToString("") { slideParagraph(it, null) }
+        // Small models put bullets on the title slide. It stays a title slide, with those as smaller lines.
+        val plainCover = lines.size <= 2 && lines.all { it is DocBlock.Body } || place == 0 && lines.size <= 6 && lines.all { it is DocBlock.Body || it is DocBlock.Item }
+        if (slide.cover && slide.blocks.size == lines.size && plainCover) {
+            val subtitle = lines.withIndex().joinToString("") { (index, line) ->
+                slideParagraph(if (line is DocBlock.Item) DocBlock.Body(line.text) else line, if (index == 0 || lines.size <= 2) null else 16)
+            }
             pages += Page(if (place == 0) 1 else 3, placeholder(2, "ctrTitle", slideTitle(slide.title)) + if (subtitle.isEmpty()) "" else placeholder(3, "subTitle", subtitle, index = 1))
             return@forEachIndexed
         }
@@ -516,6 +522,20 @@ internal fun writePptx(file: File, markdown: String, pictures: DocPictures = Doc
                 else if (words.isEmpty()) textPages(title, listOf(DocBlock.Body((pictureBlocks[0] as DocBlock.Image).alt)), theme, pages)
             }
             pictureBlocks.drop(1).forEach { block -> media(block, 4, SLIDE_LEFT, BODY_WIDTH)?.let { pages += Page(2, title + it.first, listOf(it.second)) } }
+            return@forEachIndexed
+        }
+        // An opening line or quote above bullets gets its own coloured side, so the slide is filled.
+        val opening = slide.blocks.takeWhile { it is DocBlock.Body }
+        val points = slide.blocks.drop(opening.size)
+        val side = BODY_WIDTH * 36 / 100
+        val pointWidth = BODY_WIDTH - side - 400_000
+        val pointSize = listOf(24, 22, 20, 18).firstOrNull { size -> points.sumOf { slideHeight(it, size, pointWidth) } <= SIDE_HEIGHT }
+        if (opening.size in 1..2 && opening.sumOf { plainText((it as DocBlock.Body).text).length } <= 220 && points.size in 2..7 && points.all { it is DocBlock.Item } && pointSize != null) {
+            val said = opening.withIndex().joinToString("") { (index, line) ->
+                """<a:p><a:pPr marL="0" indent="0"><a:spcBef><a:spcPts val="${if (index == 0) 0 else 1200}"/></a:spcBef><a:buNone/></a:pPr>${slideRuns(plainText((line as DocBlock.Body).text), if (index == 0) 26 else 18, bold = index == 0, color = "FFFFFF")}</a:p>"""
+            }
+            pages += Page(2, title + panel(4, SLIDE_LEFT, BODY_TOP + 100_000, side, SIDE_HEIGHT, theme.dark, said, "roundRect", 280_000, centered = true) +
+                placeholder(3, null, points.joinToString("") { slideParagraph(it, pointSize) }, index = 1, top = BODY_TOP + 100_000, height = SIDE_HEIGHT, width = pointWidth, left = SLIDE_LEFT + side + 400_000, centered = true))
             return@forEachIndexed
         }
         textPages(title, slide.blocks, theme, pages)
@@ -638,9 +658,9 @@ private fun slideParagraph(block: DocBlock, size: Int?): String = when (block) {
     else -> ""
 }
 
-private fun placeholder(id: Int, type: String?, paragraphs: String, index: Int? = null, top: Int? = null, height: Int = 0, width: Int = BODY_WIDTH): String {
-    val position = if (top == null) "" else frame("a:xfrm", SLIDE_LEFT, top, width, height)
-    return """<p:sp><p:nvSpPr><p:cNvPr id="$id" name="${if (type == null) "Content" else "Title"} $id"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph${type?.let { " type=\"$it\"" }.orEmpty()}${index?.let { " idx=\"$it\"" }.orEmpty()}/></p:nvPr></p:nvSpPr><p:spPr>$position</p:spPr><p:txBody><a:bodyPr/><a:lstStyle/>$paragraphs</p:txBody></p:sp>"""
+private fun placeholder(id: Int, type: String?, paragraphs: String, index: Int? = null, top: Int? = null, height: Int = 0, width: Int = BODY_WIDTH, left: Int = SLIDE_LEFT, centered: Boolean = false): String {
+    val position = if (top == null) "" else frame("a:xfrm", left, top, width, height)
+    return """<p:sp><p:nvSpPr><p:cNvPr id="$id" name="${if (type == null) "Content" else "Title"} $id"/><p:cNvSpPr><a:spLocks noGrp="1"/></p:cNvSpPr><p:nvPr><p:ph${type?.let { " type=\"$it\"" }.orEmpty()}${index?.let { " idx=\"$it\"" }.orEmpty()}/></p:nvPr></p:nvSpPr><p:spPr>$position</p:spPr><p:txBody>${if (centered) """<a:bodyPr anchor="ctr"><a:normAutofit/></a:bodyPr>""" else "<a:bodyPr/>"}<a:lstStyle/>$paragraphs</p:txBody></p:sp>"""
 }
 
 private fun frame(tag: String, x: Int, y: Int, width: Int, height: Int) = """<$tag><a:off x="$x" y="$y"/><a:ext cx="$width" cy="$height"/></$tag>"""
@@ -702,7 +722,7 @@ private fun pptxParts(pages: List<Page>, theme: DocTheme, overrides: Map<String,
         "ppt/presentation.xml" to """<p:presentation $spaces><p:sldMasterIdLst><p:sldMasterId id="2147483648" r:id="rId1"/></p:sldMasterIdLst><p:sldIdLst>${numbers.joinToString("") { """<p:sldId id="${255 + it}" r:id="rId${it + 1}"/>""" }}</p:sldIdLst><p:sldSz cx="$SLIDE_WIDTH" cy="$SLIDE_HEIGHT"/><p:notesSz cx="$SLIDE_HEIGHT" cy="$SLIDE_WIDTH"/></p:presentation>""",
         "ppt/slideMasters/_rels/slideMaster1.xml.rels" to relationships(Triple("rId1", "slideLayout", "../slideLayouts/slideLayout1.xml"), Triple("rId2", "slideLayout", "../slideLayouts/slideLayout2.xml"), Triple("rId3", "theme", "../theme/theme1.xml"), Triple("rId4", "slideLayout", "../slideLayouts/slideLayout3.xml")),
         "ppt/slideMasters/slideMaster1.xml" to """<p:sldMaster $spaces><p:cSld>${background("bg1")}${tree(title + content)}</p:cSld><p:clrMap bg1="lt1" tx1="dk1" bg2="lt2" tx2="dk2" accent1="accent1" accent2="accent2" accent3="accent3" accent4="accent4" accent5="accent5" accent6="accent6" hlink="hlink" folHlink="folHlink"/><p:sldLayoutIdLst><p:sldLayoutId id="2147483649" r:id="rId1"/><p:sldLayoutId id="2147483650" r:id="rId2"/><p:sldLayoutId id="2147483651" r:id="rId4"/></p:sldLayoutIdLst><p:txStyles><p:titleStyle><a:lvl1pPr algn="l"><a:buNone/><a:defRPr sz="3200" b="1"><a:solidFill><a:schemeClr val="tx1"/></a:solidFill><a:latin typeface="+mj-lt"/></a:defRPr></a:lvl1pPr></p:titleStyle><p:bodyStyle>$bodyLevels</p:bodyStyle><p:otherStyle/></p:txStyles></p:sldMaster>""",
-        "ppt/slideLayouts/slideLayout1.xml" to layout("Title slide", "title", background("tx2"), circles + box(2, "ctrTitle", null, 1_900_000, 1_700_000, "b", plain("bg1", 48, true)) + box(3, "subTitle", 1, 3_950_000, 1_300_000, "t", plain("bg2", 22, false)) + bar(3_730_000, 1_100_000)),
+        "ppt/slideLayouts/slideLayout1.xml" to layout("Title slide", "title", background("tx2"), circles + box(2, "ctrTitle", null, 1_900_000, 1_700_000, "b", plain("bg1", 48, true)) + box(3, "subTitle", 1, 3_950_000, 2_100_000, "t", plain("bg2", 22, false)) + bar(3_730_000, 1_100_000)),
         "ppt/slideLayouts/slideLayout2.xml" to layout("Title and content", "obj", "", title + box(3, "body", 1, BODY_TOP, BODY_HEIGHT, "t", "").replace(""" type="body"""", "") + bar(1_360_000, 700_000) + pageNumber),
         "ppt/slideLayouts/slideLayout3.xml" to layout("Section", "secHead", background("tx2"), circle(20, -1_500_000, 3_900_000, 4_600_000, 26_000) + box(2, "ctrTitle", null, 2_200_000, 1_500_000, "b", plain("bg1", 40, true)) + box(3, "subTitle", 1, 4_050_000, 1_200_000, "t", plain("bg2", 20, false)) + bar(3_830_000, 900_000)),
         "ppt/theme/theme1.xml" to """<a:theme xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main" name="Natter"><a:themeElements><a:clrScheme name="Natter">$colors</a:clrScheme><a:fontScheme name="Natter"><a:majorFont>$font</a:majorFont><a:minorFont>$font</a:minorFont></a:fontScheme><a:fmtScheme name="Natter"><a:fillStyleLst>${fill.repeat(3)}</a:fillStyleLst><a:lnStyleLst>${listOf(6350, 12700, 19050).joinToString("") { """<a:ln w="$it">$fill</a:ln>""" }}</a:lnStyleLst><a:effectStyleLst>${"<a:effectStyle><a:effectLst/></a:effectStyle>".repeat(3)}</a:effectStyleLst><a:bgFillStyleLst>${fill.repeat(3)}</a:bgFillStyleLst></a:fmtScheme></a:themeElements></a:theme>""",

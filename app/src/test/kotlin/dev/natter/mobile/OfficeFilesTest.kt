@@ -232,4 +232,22 @@ class OfficeFilesTest {
         assertEquals(3L, picked.first().id)
         assertTrue(picked.sumOf { it.content.length } <= 3_000 && picked[1].id == 60L)
     }
+
+    @Test
+    fun aDeckFromASmallModelStillLooksDesigned() {
+        val written = "<!-- theme: green -->\n# Tea: The World's Most Popular Beverage\n**Origin • History • Types**\n- Drunk by billions daily\n- Comes from China\n- Grown in warm regions\n" +
+            "## How Tea Began\n**The Legend & Discovery**\n> A prince discovered tea when leaves floated in his boiled water\n- Traders took tea seeds from China to Sri Lanka in the 12th century\n- Arab traders spread tea culture through the Middle East\n- It reached Britain in the 1600s and changed social customs\n" +
+            "## Tea Production by Country\n- **India**: ~1.4M tons (second)\n- **China**: ~3.1 million tons\n- **Kenya**: 570,000 tons\n![Bar chart of tea by country](chart_data.jpg)\n## Next\n- One\n- Two"
+        val clean = cleanDocument("pptx", written)
+        assertTrue("China: 3100000" in clean && "Kenya: 570000" in clean && "chart_data" !in clean)
+        assertTrue("chart_data" in cleanDocument("pptx", written) { true })
+        assertEquals("![A graph](x.png)", cleanDocument("docx", "![A graph](x.png)"))
+        val deck = file("tea.pptx")
+        writePptx(deck, clean)
+        assertWellFormed(deck)
+        ZipFile(deck).use { zip ->
+            assertTrue("slideLayout1" in zip.getInputStream(zip.getEntry("ppt/slides/_rels/slide1.xml.rels")).reader().readText())
+            assertTrue(zip.getEntry("ppt/charts/chart1.xml") != null && zip.getEntry("ppt/slides/slide4.xml") != null && zip.getEntry("ppt/slides/slide5.xml") == null)
+        }
+    }
 }

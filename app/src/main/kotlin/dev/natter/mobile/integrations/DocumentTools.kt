@@ -59,6 +59,8 @@ class DocumentFiles(context: Context, private val attachments: List<ChatAttachme
     private val pictures = DocPictures { wanted -> image(wanted)?.let { runCatching { File(it.localPath!!).readBytes() }.getOrNull() } }
     private fun image(wanted: String) = wanted.substringAfterLast('/').let { name -> images.lastOrNull { it.name.equals(name, true) } ?: images.lastOrNull { it.name.substringBeforeLast('.').equals(name.substringBeforeLast('.'), true) } }
 
+    fun hasImage(name: String) = image(name) != null
+
     /** Tells the model about pictures that were left out, or an empty text. */
     fun missingPictures(markdown: String): String {
         val missing = docBlocks(markdown).filterIsInstance<DocBlock.Image>().map { it.name }.filter { image(it) == null }
@@ -201,9 +203,9 @@ private const val MAX_DOCUMENT_CHARS = 200_000
 private const val READ_PAGE = 6_000
 
 /** Types built from Markdown, which is kept so the file can be changed later. */
-private fun isBuilt(extension: String) = extension in DOCUMENT_MIMES || extension == "html"
+internal fun isBuilt(extension: String) = extension in DOCUMENT_MIMES || extension == "html"
 
-private const val DONE_NOTE = "The file is finished. Do not create it again; use edit_document only if something must change."
+private const val DONE_NOTE = "The file is finished and the user sees it. Do not create it again. Tell the user in one or two sentences, without listing what is in it."
 
 class CreateDocumentTool(private val files: DocumentFiles) : Tool {
     override val name = "create_document"
@@ -213,7 +215,7 @@ class CreateDocumentTool(private val files: DocumentFiles) : Tool {
     override val inputSchema = JSONObject(
         """{"type":"object","properties":{
         "filename":{"type":"string","description":"Name with its ending, e.g. trip-plan.pptx"},
-        "content":{"type":"string","description":"The whole file in Markdown, with real content and no placeholders. pptx: # title slide with one line under it, then ## for each slide with 3-5 short bullets. '- **Term**: explanation' bullets become cards, '- **70%** meaning' big figures, '1.' steps, '>' a quote slide. xlsx: one table per sheet under a # heading that names it; the first column is A, row 1 the header; totals as formulas, e.g. =SUM(B2:B5). Real numbers as a chart, any type: ```chart, then lines type: bar (or line, pie), title: Sales, Jan: 12, Feb: 15, then ```. An attached picture: ![caption](its file name). csv, txt: plain text."},
+        "content":{"type":"string","description":"The whole file in Markdown, with real content and no placeholders. pptx: # title slide with one line under it, then ## for each slide with 3-5 short bullets. The title slide counts, so 5 slides are one # and four ##. '- **Term**: explanation' bullets become cards, '- **70%** meaning' big figures, '1.' steps, '>' a quote slide. xlsx: one table per sheet under a # heading that names it; the first column is A, row 1 the header; totals as formulas, e.g. =SUM(B2:B5). Real numbers as a chart, any type: ```chart, then lines type: bar (or line, pie), title: Sales, Jan: 12, Feb: 15, then ```. An attached picture: ![caption](its file name). csv, txt: plain text."},
         "theme":{"type":"string","description":"blue, green, warm, purple, red or mono. Left out, it follows the topic"},
         "separate_file":{"type":"boolean","description":"true only when the user asked for several files"}},
         "required":["filename","content"]}""",
@@ -259,7 +261,7 @@ class CreateDocumentTool(private val files: DocumentFiles) : Tool {
     }
 
     private fun content(arguments: JSONObject): String =
-        cleanDocument(fileName(arguments).substringAfterLast('.'), arguments.getString("content")).let { if (isBuilt(fileName(arguments).substringAfterLast('.'))) withTheme(it, arguments.optString("theme")) else it }
+        cleanDocument(fileName(arguments).substringAfterLast('.'), arguments.getString("content"), files::hasImage).let { if (isBuilt(fileName(arguments).substringAfterLast('.'))) withTheme(it, arguments.optString("theme")) else it }
 
     // Older prompts and some models send the type on its own.
     private fun fileName(arguments: JSONObject) = DocumentFiles.safeFileName(arguments.getString("filename"), arguments.optString("format"))
@@ -331,15 +333,20 @@ class EditDocumentTool(private val files: DocumentFiles) : Tool {
         }
         if (source == null && file.length() > MAX_DOCUMENT_CHARS * 4L) throw IOException("This file is too large to edit.")
         var changed = source ?: file.readText()
-        val numbered = edits.mapNotNull { (part, edit) -> part?.let { it to cleanDocument(file.extension, edit.newText) } }
-        val added = cleanDocument(file.extension, append)
+        val numbered = edits.mapNotNull { (part, edit) -> part?.let { it to cleanDocument(file.extension, edit.newText, files::hasImage) } }
+        val added = cleanDocument(file.extension, append, files::hasImage)
         changed = when {
             numbered.isNotEmpty() || added.isNotBlank() && source != null -> changeParts(changed, file.extension == "pptx", numbered, added, arguments.optInt("after", -1).takeIf { it >= 0 })
             added.isBlank() -> changed
             "</body>" in changed -> changed.substringBeforeLast("</body>") + added + "</body>" + changed.substringAfterLast("</body>")
             else -> changed.trimEnd('\n') + "\n" + added
         }
-        if (texts.isNotEmpty()) changed = editText(changed, texts)
+        if (texts.isNotEmpty()) changed = try {
+            editText(changed, texts)
+        } catch (failure: IllegalArgumentException) {
+            if (source == null) throw failure
+            throw IllegalArgumentException("${failure.message} Or replace a whole one by its number: edits [{\"part\": 3, \"new_text\": \"## Title\\n- ...\"}]. ${outline(file.extension, changed)}")
+        }
         if (theme.isNotBlank() && source != null) changed = withTheme(changed, theme)
         require(changed.length <= MAX_DOCUMENT_CHARS) { "The file would be too large. Keep it under $MAX_DOCUMENT_CHARS characters." }
         val saved = files.save(target, changed.takeIf { source != null }, replace) { files.write(it, changed) }

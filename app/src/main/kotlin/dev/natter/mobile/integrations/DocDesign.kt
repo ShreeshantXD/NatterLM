@@ -43,7 +43,36 @@ internal fun withTheme(markdown: String, theme: String): String {
 
 internal data class DocChart(val type: String, val title: String, val labels: List<String>, val series: List<Pair<String, List<Double>>>)
 
-private val chartNumber = Regex("""[^\d.\-]""")
+private val chartNumber = Regex("""(?<![\w.])-?\d[\d,]*(?:\.\d+)?|(?<![\w.])-?\.\d+""")
+private val chartScales = listOf("k|thousand" to 1e3, "m|mn|million" to 1e6, "b|bn|billion" to 1e9, "lakh|lakhs" to 1e5, "crore|crores" to 1e7)
+    .map { (names, scale) -> Regex("""\s?(?:$names)\b.*""", setOf(RegexOption.IGNORE_CASE, RegexOption.DOT_MATCHES_ALL)) to scale }
+
+/** The first number in the text: "~5M tons" is 5000000. */
+internal fun chartValue(text: String): Double? {
+    val found = chartNumber.find(text) ?: return null
+    val rest = text.substring(found.range.last + 1)
+    return found.value.replace(",", "").toDoubleOrNull()?.times(chartScales.firstOrNull { it.first.matches(rest) }?.second ?: 1.0)
+}
+
+private val chartPicture = Regex("""^\s*!\[([^\]]*)]\(([^)]*)\)\s*$""")
+private val chartWord = Regex("""chart|graph|plot""", RegexOption.IGNORE_CASE)
+private val listedFigure = Regex("""^\s*(?:[-*•]|\d+[.)])\s+\**([^:*]{1,40}?)\**\s*[:–—-]\s*\**\s*(.+)$""")
+
+/** Models that cannot draw link to a chart picture that does not exist. The figures listed beside it make the real chart. */
+internal fun drawListedCharts(markdown: String, attached: (String) -> Boolean): String {
+    val lines = markdown.lines()
+    if (lines.none { chartPicture.matches(it) }) return markdown
+    return lines.withIndex().joinToString("\n") { (index, line) ->
+        val (alt, name) = chartPicture.matchEntire(line)?.destructured ?: return@joinToString line
+        if (!chartWord.containsMatchIn("$alt $name") || attached(name)) return@joinToString line
+        fun ends(text: String) = headingPattern.matches(text.trim()) || text.trim().matches(Regex("-{3,}"))
+        val section = lines.subList(0, index).takeLastWhile { !ends(it) } + lines.drop(index + 1).takeWhile { !ends(it) }
+        val figures = section.mapNotNull { text -> listedFigure.matchEntire(text)?.destructured?.let { (label, value) -> chartValue(value)?.let { label.trim() to it } } }
+        if (figures.size < 2) return@joinToString line
+        val type = Regex("pie|line|dough?nut").find(alt.lowercase(Locale.ROOT))?.value ?: "bar"
+        "```chart\ntype: $type\ntitle: ${alt.trim()}\n" + figures.joinToString("\n") { (label, value) -> "$label: ${value.toBigDecimal().toPlainString()}" } + "\n```"
+    }
+}
 
 /** Reads the lines of a ```chart block: optional type, title and series, then `Label: 12` or `Label: 12, 15`. */
 internal fun parseChart(text: String): DocChart? {
@@ -61,7 +90,7 @@ internal fun parseChart(text: String): DocChart? {
             "title" -> title = value.trim('"')
             "series" -> names = value.split(',').map { it.trim().trim('"') }
             else -> {
-                val numbers = value.split(Regex(""",\s+|\s*\|\s*""")).map { it.replace(chartNumber, "").toDoubleOrNull() ?: return@forEach }
+                val numbers = value.split(Regex(""",\s+|\s*\|\s*""")).map { chartValue(it) ?: return@forEach }
                 if (key.isNotEmpty()) rows += key to numbers
             }
         }
@@ -73,10 +102,11 @@ internal fun parseChart(text: String): DocChart? {
 }
 
 /** Small models wrap, escape or number what they write. This puts it back into the Markdown the writers expect. */
-internal fun cleanDocument(extension: String, content: String): String {
+internal fun cleanDocument(extension: String, content: String, attached: (String) -> Boolean = { false }): String {
     var text = content.replace("\r\n", "\n").trim('\n', ' ')
     if ('\n' !in text && "\\n" in text) text = text.replace("\\n", "\n").replace("\\t", "\t").replace("\\\"", "\"")
     Regex("""^```(?:markdown|md|html|csv|text)?[ \t]*\n([\s\S]*?)\n?```\s*$""").find(text)?.groupValues?.get(1)?.takeIf { "\n```" !in it }?.let { text = it }
+    if (isBuilt(extension)) text = drawListedCharts(text, attached)
     if (extension != "pptx") return text
     val slideLine = Regex("""^\s*(#{1,6}\s*)?\**\s*slide\s+\d+\s*[:.\-–—]?\s*(.*?)\**\s*$""", RegexOption.IGNORE_CASE)
     var lines = text.lines()
