@@ -1500,7 +1500,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                     ?.let { key -> visibleModels.firstOrNull { it.key == key } }
                     ?.let { pickModel(it) }
             },
-            sources = listOf(ModelSource("opencode", "NatterCode free models", "No laptop needed"), OLLAMA_SOURCE) + apiProviders.asModelSources(),
+            sources = listOf(ModelSource("opencode", "OpenCode free models", "No laptop needed"), OLLAMA_SOURCE) + apiProviders.asModelSources(),
             activeSourceId = activeProviderId,
             sourcesEnabled = client != null && !busy && !projectSwitching,
             error = error.takeIf { it.isNotBlank() },
