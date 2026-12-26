@@ -22,23 +22,23 @@ Status of NatterLM release readiness. Items marked **decision** need owner input
 
 - [ ] Everything except model inference stays on the phone: runtime binaries, git/rg/bun, workspace, sessions in `files/opencode/home`. No laptop/remote harness.
 - [x] **Workspace location decided and implemented offline (verify on device):** `Documents/NatterLM` via SAF folder picker; each immediate subfolder is a project mirrored under `files/opencode/home/projects/<slug>`, synced with Documents around turns and on Activity stop. Local workspace remains as fallback. Note: scoped storage prevents direct POSIX access, hence mirroring; generated dirs (`.git`, `node_modules`, `build`, etc.) stay on-device; agent deletions are not pushed back yet.
-- [x] **Model/provider configuration decided and implemented offline (verify on device):** Code model picker sheet lists OpenCode free models, Ollama (from Natter's `endpoint` pref), and Natter API profiles from `ApiProviderStore` (keys decrypted from Android Keystore at config-generation time, never logged). Runtime config uses `providers` (`@opencode/ai/providers/openai-compatible`, `settings.baseURL`/`apiKey`, `discovery.format=openai`) and `providers.ollama.settings.baseURL`. New sessions default to Natter chat's selected model; last Code model is remembered.
+- [x] **Model/provider configuration decided and implemented offline (verify on device):** Code model picker sheet lists Ollama (from Natter's `endpoint` pref), and Natter API profiles from `ApiProviderStore` (keys decrypted from Android Keystore at config-generation time, never logged). Runtime config uses `providers` (`@opencode/ai/providers/openai-compatible`, `settings.baseURL`/`apiKey`, `discovery.format=openai`) and `providers.ollama.settings.baseURL`. New sessions default to Natter chat's selected model; last Code model is remembered.
 - [x] **System prompt customization decided and implemented offline:** rebranded OpenCode v2.3.2 Build prompt lives in `app/src/main/assets/nattercode-system-prompt.md` and is written to `agents.build.system` before each runtime start (light edits only).
 - [x] **Code UI integration decided and implemented offline:** separate `CodeActivity`, restyled with a NatterLM-style navigation drawer, composer with model pill, model picker bottom sheet, project pill/sheet, and auto-start (Stop/Resume/Retry remain). Still portrait-locked; verify layout and polish on device.
 
 ## Licensing and notices
 
-- [ ] OpenCode v2.3.2 is MIT (`sst/opencode`) — include copyright/license text.
-- [ ] `hi77x/opencode-android` is MIT — include notice for its launcher/build pieces used to source `librg.so`, `libgit*.so`, `libbun.so`, `git-runtime.zip`.
-- [ ] Bundled git runtime is GPLv2 — provide license text and a written source offer / source link (git-scm.com and the exact Termux/hi77x build source) valid for three years, or replace git with a permissively licensed option. **Decision: legal review before publishing.**
-- [ ] ripgrep (MIT/Unlicense) and Bun (MIT) notices.
-- [ ] Add in-app "Open source licenses" screen based on `THIRD_PARTY_NOTICES.md`; ensure Play Data safety matches actual behavior.
+- [x] Licence texts for OpenCode, its packages, Bun, Git, Git's libraries, ripgrep and the Android libraries, in the app under Settings, About (`scripts/collect-licences.mjs`).
+- [ ] For every release with the runtime, run `node scripts/fetch-runtime-sources.mjs` and attach the files to the release, as in [third-party notices](../THIRD_PARTY_NOTICES.md). **Decision: the app promises the source for three years; legal review before publishing.**
+- [ ] Decide how to get a verified OpenCode build. See [runtime provenance](RUNTIME_PROVENANCE.md).
+- [ ] Ensure Play Data safety matches actual behavior.
+- [ ] Google Play asks apps with AI-generated content for a way to report offensive replies inside the app. There is none yet; check the current policy.
 
 ## Testing before upload
 
 - [ ] Install signed release build on arm64 device; test auto-start, first-run extraction, prompts, tools, permissions, Stop/Resume, notification Stop, app restart/session persistence, network loss, and runtime crash/restart.
 - [ ] Verify the offline additions on device: generated `providers` in `/api/model`, model switching, `agents.build.system` prompt, SAF project picker + two-way sync + project switching restart, idle watchdog background behavior, drawer/sheets layout.
-- [ ] Test with API provider key and Ollama endpoint; test with no credentials (default free model) and rate-limit/error states.
+- [ ] Test with API provider key and Ollama endpoint; test with nothing set up (setup screen) and rate-limit/error states.
 - [ ] Test small-screen portrait and tablet/landscape layouts; fix CodeActivity portrait lock if landscape is supported.
 - [ ] Verify no secrets in logs (`opencode.log`, logcat), `allowBackup=false`, FileProvider scope, and no exported components beyond launcher.
 - [ ] Replace the temporary debug signing key on the `release` build type with the upload key.

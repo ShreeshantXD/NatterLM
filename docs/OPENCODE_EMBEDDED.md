@@ -14,7 +14,7 @@ NatterLM embeds the real OpenCode v2.3.2 harness as a native arm64 Android proce
 - `OpencodeStorage.kt` — sizes and deletion. It never follows links, and a Documents project is synced up before its copy is removed.
 - `app/src/main/assets/natter-tools/` — runtime plugin that repairs the tool calls of small models (wrong field names, lists sent as text, flat questions). Check it with `node scripts/check-natter-tools.mjs`.
 - `NatterProjects.kt` — project/workspace manager. Keeps a local workspace plus a SAF-picked `Documents/NatterLM` tree; each immediate subfolder is a project mirrored under `files/opencode/home/projects/<slug>`. Syncs SAF → mirror when opening a project, and mirror → SAF after tool completions, execution end, project switch, and Activity stop. Generated dirs (`.git`, `node_modules`, `build`, `.gradle`, `.idea`, `.cxx`, `__pycache__`, `.dart_tool`, `target`, `.venv`, `venv`) stay on-device and are not synced. Sync is capped at 5,000 files / 250 MB per pass. Deletions in Documents propagate to the mirror; agent deletions are not yet propagated back to Documents.
-- `CodeActivity.kt` — self-contained Compose screen launched from the drawer entry "Code agent · beta". It auto-starts the runtime when UI is visible and stopped (Stop/Cancel, Resume after manual stop, Retry on error, no Start button), has a NatterLM-style navigation drawer (New session, Projects, Back to chat, Recent sessions), a project pill + project sheet (choose `Documents/NatterLM`, create/switch project), a model pill + bottom sheet (OpenCode free models, Ollama, Natter API providers), logs, agent chips, session chips, message/tool/reasoning cards, live streaming text, and permission cards. New sessions default to the same model selected in Natter chat when available, and remember the last Code model in `natter_code` prefs. It is portrait-locked for now.
+- `CodeActivity.kt` — self-contained Compose screen launched from the drawer entry "Code agent · beta". It auto-starts the runtime when UI is visible and stopped (Stop/Cancel, Resume after manual stop, Retry on error, no Start button), has a NatterLM-style navigation drawer (New session, Projects, Back to chat, Recent sessions), a project pill + project sheet (choose `Documents/NatterLM`, create/switch project), a model pill + bottom sheet (Ollama, Natter API providers), logs, agent chips, session chips, message/tool/reasoning cards, live streaming text, and permission cards. New sessions default to the same model selected in Natter chat when available, and remember the last Code model in `natter_code` prefs. It is portrait-locked for now.
 - `app/src/main/assets/nattercode-system-prompt.md` — OpenCode v2.3.2 Build prompt extracted from the binary and lightly rebranded to NatterCode/NatterLM chat UI.
 - `scripts/fetch-opencode-runtime.ps1` — downloads the pinned arm64 package and companion APK, verifies SHA256 hashes, and stages binaries into `app/src/main/jniLibs/arm64-v8a/` and `app/src/main/assets/git-runtime.zip`. Those staged files are gitignored.
 
@@ -23,11 +23,11 @@ NatterLM embeds the real OpenCode v2.3.2 harness as a native arm64 Android proce
 Staged by the fetch script (verified on device, arm64-v8a):
 
 - `libopencode.so` — OpenCode 2.3.2 server binary (renamed `.so` so it is packaged as an extractable native lib).
-- `libopencode-crhandler.so` — crash handler bundled with the package.
+- `libopencode-crhandler.so` — answers system calls that older Android versions block; `libopencode.so` loads it. See [runtime provenance](RUNTIME_PROVENANCE.md).
 - `librg.so`, `libgit.so`, `libgit-remote-http.so`, `libbun.so` — ripgrep, git, and Bun/node helper runtimes from the companion APK.
 - `assets/git-runtime.zip` — git runtime tree extracted on first start into `files/opencode/usr`.
 
-Environment set for the child process: random 48-hex-char `OPENCODE_PASSWORD` (Basic auth user `opencode`), `OPENCODE_DISABLE_FFF=true`, `OPENCODE_DISABLE_AUTOUPDATE=true`, `HOME=<app files>/opencode/home`, workspace `<HOME>/workspace`, user runtime `<app files>/opencode/usr`, PATH with `<app files>/opencode/bin` symlinks (`rg`, `git`, `bun`, `node`), and `GIT_SSL_CAINFO` pointing at the extracted CA bundle.
+Environment set for the child process: random 48-hex-char `OPENCODE_PASSWORD` (Basic auth user `opencode`), `OPENCODE_DISABLE_FFF=true`, `OPENCODE_DISABLE_AUTOUPDATE=true`, `OPENCODE_DISABLE_FREE_MODELS=1`, `HOME=<app files>/opencode/home`, workspace `<HOME>/workspace`, user runtime `<app files>/opencode/usr`, PATH with `<app files>/opencode/bin` symlinks (`rg`, `git`, `bun`, `node`), and `GIT_SSL_CAINFO` pointing at the extracted CA bundle.
 
 On-device data under `files/opencode/home/`:
 
@@ -69,7 +69,7 @@ Important SSE detail: v2.3.2 sends only `data: {json}` frames (plus `: heartbeat
 ## Verified behavior (Realme P3, Android 16 / API 36)
 
 - Runtime starts from the app sandbox and reports version 2.3.2 on loopback.
-- No credentials are needed: the default `opencode/big-pickle` free model responds and uses tools.
+- OpenCode's free models are off. Without a key the runtime offers nine of them by itself, so the app sets `OPENCODE_DISABLE_FREE_MODELS=1` and `policies` in `opencode.json` that allow only `ollama` and `natter-*`. Tested on the real 2.3.2 binary: each one alone removes them, and a session saved with `opencode/big-pickle` fails with "Model unavailable" instead of using another model.
 - File writes and shell commands execute in the workspace; sessions persist in `opencode.db` and reload after app restart.
 - Live SSE updates render streaming text, completion, auto-rename, and tool results; the chat auto-follows the newest item unless the user scrolls up.
 - With `"permission":{"bash":"ask"}` in `opencode.json`, a shell command raises a permission card (Allow once / Always / Reject); Allow once resumes execution.

@@ -15,8 +15,11 @@
 - Questions from the coding agent appear as a card you can tap to answer
 - Timers, alarms and other phone actions, each with a confirmation
 - Font picker, and a new logo and opening animation
+- A setup screen when there is no model yet, in both chats
+- An About page with the limits of AI, all open-source licences and how to get the source code, and a short reminder below replies
 
 ### Changed
+- NatterCode uses only your own models: Ollama or your API key. OpenCode's free models are gone, because OpenCode does not allow apps to offer them. Old sessions stay readable and continue with the model you choose
 - The app connects and picks your last model by itself, and looks for new models on its own
 - NatterCode starts answering much sooner with local thinking models: sessions are named by the app instead of the model
 - Every step has an icon and a plain name, and a dot-matrix animation shows when the model is thinking

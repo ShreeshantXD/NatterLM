@@ -11,6 +11,8 @@ NatterLM's own code is licensed under the [Apache License 2.0](LICENSE). It also
 | [OkHttp](https://github.com/square/okhttp) | Apache-2.0 |
 | [PdfBox-Android](https://github.com/TomRoush/PdfBox-Android) | Apache-2.0 |
 | [jsoup](https://github.com/jhy/jsoup) | MIT |
+| [Bouncy Castle](https://www.bouncycastle.org/) 1.72, used by PdfBox-Android | MIT |
+| Okio, kotlinx.serialization, Guava ListenableFuture, JSpecify, JetBrains annotations | Apache-2.0 |
 
 The rules for how models use tools follow [oppi](https://github.com/huggingface/oppi) (Apache-2.0) and are written separately in Kotlin.
 
@@ -22,16 +24,37 @@ DM Sans, Geist, Hanken Grotesk, Inter, Manrope and Plus Jakarta Sans use the SIL
 
 ## NatterCode runtime
 
-These programs are not stored in this repository. `scripts/fetch-opencode-runtime.ps1` downloads them, and any APK built afterwards contains them.
+These programs are not stored in this repository. `scripts/fetch-opencode-runtime.ps1` downloads them, and any APK built afterwards contains them. What we could and couldn't check about these files is in [runtime provenance](docs/RUNTIME_PROVENANCE.md).
 
 | Project | Licence | Source of the binary |
 |---|---|---|
-| [OpenCode](https://github.com/anomalyco/opencode) 2.3.2 | MIT | [opencode-termux](https://github.com/Hope2333/opencode-termux) |
-| [Git](https://git-scm.com/) | GPL-2.0-only | [opencode-android](https://github.com/hi77x/opencode-android) 0.1.1 |
-| [ripgrep](https://github.com/BurntSushi/ripgrep) | MIT or Unlicense | opencode-android 0.1.1 |
-| [Bun](https://github.com/oven-sh/bun) | MIT, with parts under other licences including LGPL | opencode-android 0.1.1 |
+| [OpenCode](https://github.com/anomalyco/opencode) 2.3.2, with the npm packages it bundles | MIT, packages under several licences | [opencode-termux](https://github.com/Hope2333/opencode-termux) |
+| [Bun](https://github.com/oven-sh/bun) 1.4.0 (inside OpenCode) and 1.4.2 | MIT, with JavaScriptCore/WebKit (LGPL-2.0), TinyCC (LGPL-2.1) and others | opencode-termux and [opencode-android](https://github.com/hi77x/opencode-android) 0.1.1 |
+| `libopencode-crhandler` | MIT | opencode-termux |
+| [Git](https://git-scm.com/) 2.55.0 | GPL-2.0-only, parts LGPL-2.1 | [Termux](https://github.com/termux/termux-packages), through opencode-android 0.1.1 |
+| [libiconv and libcharset](https://www.gnu.org/software/libiconv/) 1.19 | LGPL-2.1 | the same |
+| [OpenSSL](https://www.openssl.org/) 3.6.3 | Apache-2.0 | the same |
+| [curl](https://curl.se/) 8.22.0 | curl | the same |
+| [Expat](https://libexpat.github.io/) 2.8.4, [nghttp2](https://nghttp2.org/) 1.70.0, nghttp3 1.18.0, ngtcp2 1.25.0 | MIT | the same |
+| [PCRE2](https://www.pcre.org/) 10.47, [libssh2](https://libssh2.org/) 1.11.1 | BSD-3-Clause | the same |
+| [zlib](https://zlib.net/) 1.3.2 | Zlib | the same |
+| Mozilla's certificate list | MPL-2.0 | the same |
+| [ripgrep](https://github.com/BurntSushi/ripgrep) 15.1.0 | MIT or Unlicense | opencode-android 0.1.1 |
 
-Anyone who distributes an APK containing Git must also meet the GPL's terms, including making the matching source code available.
+OpenCode's name is used only to say which program this is. The OpenCode project did not make, review or endorse NatterLM.
+
+## Giving out an APK
+
+The full licence texts are in [`app/src/main/assets/licences/`](app/src/main/assets/licences/) and in the app under Settings, About. `node scripts/collect-licences.mjs` collects them again from the pinned versions.
+
+An APK that contains the runtime must come with the source code of its GPL and LGPL parts. For every such release:
+
+1. Run `node scripts/fetch-runtime-sources.mjs`.
+2. Attach everything in `outputs/runtime-sources/` to the same GitHub release as the APK: Git, libiconv, the Termux build scripts and patches, Bun, its WebKit folders and TinyCC.
+3. Keep those files for at least three years after the last time that version was given out. The app contains a [written offer](app/src/main/assets/licences/source-code.txt) that promises this, which is also what covers other places such as Google Play.
+4. When a runtime version changes, update the versions in both scripts, in `source-code.txt` and in the table above.
+
+This is our reading of the licences, not legal advice.
 
 ## OpenCode licence
 
