@@ -13,6 +13,7 @@ class WebSearchTool(
     override val name = "web_search"
     override val description = "Search the public web for recent or live information. Search terms are sent to ${provider.name}."
     override val permission = ToolPermission.ALLOW
+    override val outsideContent = true
     override val inputSchema = JSONObject()
         .put("type", "object")
         .put("properties", JSONObject().put("query", JSONObject().put("type", "string").put("description", "A concise search query")))

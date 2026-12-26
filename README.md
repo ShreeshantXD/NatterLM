@@ -20,7 +20,7 @@ Android may ask you to allow installation from the app used to open the APK. The
 - **Chat with Ollama over your local network.** Discover Ollama on the current Wi-Fi or enter the laptop's private address, browse installed models, refresh the list, and receive streamed replies.
 - **Keep conversations on your phone.** Chats remain available while the laptop is offline. Incognito chats are not saved and do not use saved memories.
 - **Use compatible API services when you choose.** Add an OpenAI-compatible endpoint and optional key. NatterLM does not switch to a hosted service automatically.
-- **Attach content.** Capture a photo, select photos, or attach PDF, Word (`.docx`), text, code, and data files. Image understanding depends on the selected model and provider.
+- **Attach content.** Capture a photo, select photos, or attach PDF, Word, PowerPoint, Excel, text, code, and data files. Image understanding depends on the selected model and provider.
 - **Read rich replies.** Markdown, code blocks, and wide tables are rendered for mobile screens.
 - **Personalize the chat.** Choose Default, Light, or Dark appearance, adjust text size and spacing, and manage local memories and model thinking controls.
 - **Search the web if you turn it on.** It is off by default, and search queries leave your phone.

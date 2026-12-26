@@ -13,7 +13,6 @@ import dev.natter.mobile.search.WebSearchTool
 import dev.natter.mobile.tools.Tool
 import dev.natter.mobile.tools.ToolApprovalRequest
 import dev.natter.mobile.tools.ToolContext
-import dev.natter.mobile.tools.ToolPermission
 import dev.natter.mobile.tools.ToolRuntime
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CompletableDeferred
@@ -184,22 +183,14 @@ class ReplyViewModel : ViewModel() {
                     val runtime = ToolRuntime(
                         tools = tools,
                         authorize = { tool, toolContext, arguments ->
-                            when (tool.permission) {
-                                ToolPermission.ALLOW -> true
-                                ToolPermission.DENY -> false
-                                ToolPermission.ASK -> {
-                                    val approvalReq = withContext(Dispatchers.IO) {
-                                        tool.describeApproval(toolContext, arguments)
-                                    }
-                                    val decision = CompletableDeferred<Boolean>()
-                                    mutablePendingApproval.value = PendingToolApproval(chatId, approvalReq, decision)
-                                    try {
-                                        decision.await()
-                                    } finally {
-                                        if (mutablePendingApproval.value?.deferred === decision) {
-                                            mutablePendingApproval.value = null
-                                        }
-                                    }
+                            val approvalReq = withContext(Dispatchers.IO) { tool.describeApproval(toolContext, arguments) }
+                            val decision = CompletableDeferred<Boolean>()
+                            mutablePendingApproval.value = PendingToolApproval(chatId, approvalReq, decision)
+                            try {
+                                decision.await()
+                            } finally {
+                                if (mutablePendingApproval.value?.deferred === decision) {
+                                    mutablePendingApproval.value = null
                                 }
                             }
                         },

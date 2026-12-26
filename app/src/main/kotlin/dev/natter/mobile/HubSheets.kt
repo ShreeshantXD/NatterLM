@@ -53,6 +53,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
@@ -94,7 +95,7 @@ fun ToolApprovalDialog(
                         Column(Modifier.padding(10.dp).horizontalScroll(rememberScrollState())) {
                             approval.diffPreview.lines().forEach { line ->
                                 val color = when {
-                                    line.startsWith("+") && !line.startsWith("+++") -> Color(0xFF4ADE80)
+                                    line.startsWith("+") && !line.startsWith("+++") -> if (MaterialTheme.colorScheme.surface.luminance() > 0.5f) Color(0xFF15803D) else Color(0xFF4ADE80)
                                     line.startsWith("-") && !line.startsWith("---") -> MaterialTheme.colorScheme.error
                                     line.startsWith("@@") -> MaterialTheme.colorScheme.primary
                                     else -> MaterialTheme.colorScheme.onSurface

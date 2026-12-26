@@ -50,7 +50,7 @@ Sources: Claude Help Center (artifacts, Docs, mobile availability), claudekit.ai
 
 ## Gaps / follow-ups
 
-- Office formats (`.docx`, `.pptx`, `.xlsx`) are not generated natively yet; `create_document` covers MD/TXT/HTML/PDF. Adding a pure-Kotlin OOXML writer (zip of XML parts) is the smallest next step for Word/PowerPoint-like output.
+- An attached PDF cannot be edited in place; the model reads it and makes a new one. Pictures cannot be put into made documents yet, and Excel dates are read as day numbers.
 - `create_document` publishes to `Downloads/Natter` only on API 29+; older devices rely on the in-app Open button.
 - OpenCode edited-file Open buttons resolve only files inside the active workspace (path traversal and outside paths are ignored) and only for finalized `write`/`edit` tool calls.
 - Reminders on a specific future date go through `calendar_create_event` (opens the Calendar app); an in-app AlarmManager reminder with notification + boot receiver is not implemented.

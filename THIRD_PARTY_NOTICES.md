@@ -12,6 +12,8 @@ NatterLM's own code is licensed under the [Apache License 2.0](LICENSE). It also
 | [PdfBox-Android](https://github.com/TomRoush/PdfBox-Android) | Apache-2.0 |
 | [jsoup](https://github.com/jhy/jsoup) | MIT |
 
+The rules for how models use tools follow [oppi](https://github.com/huggingface/oppi) (Apache-2.0) and are written separately in Kotlin.
+
 The word-by-word reply pacing follows the idea of `smoothStream` in the [AI SDK](https://github.com/vercel/ai) and is written separately in Kotlin.
 
 ## Fonts

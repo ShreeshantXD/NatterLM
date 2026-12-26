@@ -16,24 +16,38 @@ import androidx.core.content.FileProvider
 import com.tom_roush.pdfbox.android.PDFBoxResourceLoader
 import com.tom_roush.pdfbox.pdmodel.PDDocument
 import com.tom_roush.pdfbox.text.PDFTextStripper
+import dev.natter.mobile.integrations.parseXml
+import dev.natter.mobile.integrations.readPptx
+import dev.natter.mobile.integrations.readXlsx
 import java.io.ByteArrayOutputStream
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
 import java.io.InputStream
 import java.util.zip.ZipInputStream
-import javax.xml.parsers.DocumentBuilderFactory
 import kotlin.math.ceil
 import org.w3c.dom.Element
 import org.w3c.dom.Node
 
 private const val ATTACHMENT_DIRECTORY = "attachments"
-private const val MAX_TEXT_BYTES = 200 * 1024
+// Four bytes a character at most, so a cut file always shows as shortened.
+private const val MAX_TEXT_BYTES = 4 * 80_000 + 4
 private const val MAX_TEXT_CHARACTERS = 80_000
 private const val MAX_IMAGE_EDGE = 1800
-private const val MAX_PDF_BYTES = 64 * 1024 * 1024
+private const val MAX_DOCUMENT_BYTES = 64 * 1024 * 1024
 private const val MAX_DOCX_XML_BYTES = 8 * 1024 * 1024
-private const val DOCX_MIME = "application/vnd.openxmlformats-officedocument.wordprocessingml.document"
+private const val OFFICE_MIME = "application/vnd.openxmlformats-officedocument"
+internal val DOCUMENT_MIMES = mapOf(
+    "pdf" to "application/pdf",
+    "docx" to "$OFFICE_MIME.wordprocessingml.document",
+    "pptx" to "$OFFICE_MIME.presentationml.presentation",
+    "xlsx" to "$OFFICE_MIME.spreadsheetml.sheet",
+)
+
+/** An unknown type stays generic, because Android adds an ending of its own when the type and name disagree. */
+internal fun documentMime(extension: String): String = DOCUMENT_MIMES[extension.lowercase()]
+    ?: android.webkit.MimeTypeMap.getSingleton().getMimeTypeFromExtension(extension.lowercase())
+    ?: "application/octet-stream"
 
 data class CameraCapture(val uri: Uri, val path: String)
 
@@ -67,6 +81,10 @@ fun ChatMessage.toChatTurn(): ChatTurn {
             append(" ---\n")
             append(attachment.textContent)
             append("\n--- End of attached file ---")
+        }
+        // Without names, a model shown several pictures guesses which is which.
+        attachments.filter { it.mimeType.startsWith("image/") }.takeIf { it.size > 1 }?.let { images ->
+            append("\n\nAttached images, in order: ").append(images.joinToString { it.name.replace(Regex("[\\r\\n]"), " ") })
         }
     }
     return ChatTurn(
@@ -130,60 +148,82 @@ private fun decodeWithImageDecoder(context: Context, uri: Uri): Bitmap? {
     }.getOrNull()
 }
 
+internal val TEXT_EXTENSIONS = setOf(
+    "txt", "md", "markdown", "csv", "json", "xml", "yaml", "yml", "log", "kt", "kts", "java", "py",
+    "js", "ts", "html", "css", "c", "h", "cpp", "hpp", "rs", "go", "sh", "sql", "toml", "properties",
+    "ini", "conf", "env", "rst", "tex", "diff", "patch", "graphql", "proto", "ipynb", "gradle",
+)
+
+/** Reads a document's text and keeps a private copy, so it can be opened again and the model can edit it. */
 fun importTextAttachment(context: Context, uri: Uri, remainingCharacterBudget: Int = MAX_TEXT_CHARACTERS, temporary: Boolean = false): ChatAttachment {
     if (remainingCharacterBudget <= 0) throw IOException("This message already uses its text-file size limit.")
     val name = queryDisplayName(context, uri)
     val mimeType = context.contentResolver.getType(uri).orEmpty().lowercase()
-    val extension = name.substringAfterLast('.', "").lowercase()
-    if (mimeType == "application/pdf" || extension == "pdf") {
-        return importPdfAttachment(context, uri, remainingCharacterBudget, temporary)
+    val named = name.substringAfterLast('.', "").lowercase()
+    val extension = when {
+        named in DOCUMENT_MIMES || named in TEXT_EXTENSIONS -> named
+        named in setOf("doc", "ppt", "xls") -> throw IOException("Old .$named files aren't supported. Save it as .${named}x or PDF and attach it again.")
+        else -> DOCUMENT_MIMES.entries.firstOrNull { it.value == mimeType }?.key ?: "txt".takeIf {
+            mimeType.startsWith("text/") || mimeType in setOf("application/json", "application/xml", "application/yaml", "application/x-yaml", "application/javascript")
+        } ?: throw IOException("Choose a PDF, Word, PowerPoint, Excel or text file.")
     }
-    if (mimeType == DOCX_MIME || extension == "docx") {
-        return importDocxAttachment(context, uri, remainingCharacterBudget)
-    }
-    if (mimeType == "application/msword" || extension == "doc") {
-        throw IOException("Old .doc files aren't supported. Save the document as .docx or PDF and attach it again.")
-    }
-    val knownTextExtension = extension in setOf(
-        "txt", "md", "markdown", "csv", "json", "xml", "yaml", "yml", "log", "kt", "kts", "java", "py",
-        "js", "ts", "html", "css", "c", "h", "cpp", "hpp", "rs", "go", "sh", "sql", "toml", "properties",
-        "ini", "conf", "env", "rst", "tex", "diff", "patch", "graphql", "proto", "ipynb", "gradle",
-    )
-    val isTextMime = mimeType.startsWith("text/") || mimeType in setOf(
-        "application/json", "application/xml", "application/yaml", "application/x-yaml", "application/javascript",
-    )
-    if (!isTextMime && !knownTextExtension) throw IOException("Choose a plain text file, such as TXT, Markdown, JSON, or source code.")
-
-    val stream = context.contentResolver.openInputStream(uri) ?: throw IOException("Could not open this file.")
-    val output = ByteArrayOutputStream()
-    val buffer = ByteArray(8192)
-    var total = 0
-    var truncated = false
-    stream.use { input ->
-        while (true) {
-            val count = input.read(buffer)
-            if (count < 0) break
-            val accepted = minOf(count, MAX_TEXT_BYTES - total)
-            if (accepted > 0) output.write(buffer, 0, accepted)
-            total += accepted
-            if (accepted < count || total >= MAX_TEXT_BYTES) {
-                truncated = true
-                break
+    val directory = File(if (temporary) context.cacheDir else context.filesDir, ATTACHMENT_DIRECTORY)
+    if (!directory.exists() && !directory.mkdirs()) throw IOException("Could not save this file on the phone.")
+    val file = File(directory, "${java.util.UUID.randomUUID()}.$extension")
+    try {
+        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Could not open this file.")
+        input.use { source ->
+            file.outputStream().use { target ->
+                val buffer = ByteArray(64 * 1024)
+                var total = 0L
+                while (true) {
+                    val count = source.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > MAX_DOCUMENT_BYTES) throw IOException("This file is larger than ${MAX_DOCUMENT_BYTES / (1024 * 1024)} MB.")
+                    target.write(buffer, 0, count)
+                }
             }
         }
+        val text = readDocumentText(context, file)
+        if (text.isBlank()) throw IOException(if (extension == "pdf") "This PDF has no selectable text. Scanned image PDFs are not supported yet." else "This file does not contain readable text.")
+        val limit = minOf(MAX_TEXT_CHARACTERS, remainingCharacterBudget)
+        val note = "\n… (file shortened to fit the attachment limit)"
+        val shown = if (text.length > limit) text.take((limit - note.length).coerceAtLeast(0)) + note.take(limit) else text
+        return ChatAttachment(name = name, mimeType = DOCUMENT_MIMES[extension] ?: mimeType.ifBlank { "text/plain" }, localPath = file.absolutePath, textContent = shown)
+    } catch (failure: Exception) {
+        file.delete()
+        throw failure
     }
-    val text = output.toString(Charsets.UTF_8.name())
-        .replace("\u0000", "")
-        .take(minOf(MAX_TEXT_CHARACTERS, remainingCharacterBudget))
-    val limit = minOf(MAX_TEXT_CHARACTERS, remainingCharacterBudget)
-    val shortenedNote = "\n… (file shortened to fit the attachment limit)"
-    val finalText = if (truncated || text.length >= limit) {
-        if (limit > shortenedNote.length) text.take(limit - shortenedNote.length) + shortenedNote else text
-    } else {
-        text
-    }
-    if (finalText.isBlank()) throw IOException("This file does not contain readable text.")
-    return ChatAttachment(name = name, mimeType = mimeType.ifBlank { "text/plain" }, textContent = finalText)
+}
+
+private val pdfBoxReady = java.util.concurrent.atomic.AtomicBoolean(false)
+
+/** The text of a file kept by the app, chosen by its extension. */
+internal fun readDocumentText(context: Context, file: File): String = try {
+    when (file.extension.lowercase()) {
+        "pdf" -> {
+            if (pdfBoxReady.compareAndSet(false, true)) PDFBoxResourceLoader.init(context.applicationContext)
+            PDDocument.load(file).use { PDFTextStripper().getText(it) }
+        }
+        "docx" -> file.inputStream().use(::extractDocxText)
+        "pptx" -> readPptx(file)
+        "xlsx" -> readXlsx(file, MAX_TEXT_CHARACTERS)
+        else -> file.inputStream().use { input ->
+            val bytes = ByteArray(MAX_TEXT_BYTES)
+            var size = 0
+            while (size < bytes.size) {
+                val count = input.read(bytes, size, bytes.size - size)
+                if (count < 0) break
+                size += count
+            }
+            String(bytes, 0, size, Charsets.UTF_8)
+        }
+    }.replace("\u0000", "").replace(Regex("[ \\t]+\\n"), "\n").trim()
+} catch (failure: IOException) {
+    throw failure
+} catch (failure: Exception) {
+    throw IOException("Could not read this ${file.extension.uppercase()} file: ${failure.message ?: "invalid file"}", failure)
 }
 
 /** Extracts visible paragraph text from a .docx (OOXML) document. */
@@ -208,14 +248,7 @@ fun extractDocxText(stream: InputStream): String {
         }
     }
     val xml = documentXml ?: throw IOException("This file is not a valid .docx document.")
-    val factory = DocumentBuilderFactory.newInstance().apply {
-        isNamespaceAware = false
-        isExpandEntityReferences = false
-        runCatching { setFeature("http://apache.org/xml/features/disallow-doctype-decl", true) }
-        runCatching { setFeature("http://xml.org/sax/features/external-general-entities", false) }
-        runCatching { setFeature("http://xml.org/sax/features/external-parameter-entities", false) }
-    }
-    val document = factory.newDocumentBuilder().parse(xml.inputStream())
+    val document = parseXml(xml)
     val output = StringBuilder()
     fun visit(node: Node) {
         if (node is Element) {
@@ -234,72 +267,6 @@ fun extractDocxText(stream: InputStream): String {
     }
     document.documentElement?.let(::visit)
     return output.toString().replace("\u0000", "").replace(Regex("[ \\t]+\\n"), "\n").trim()
-}
-
-fun importDocxAttachment(context: Context, uri: Uri, remainingCharacterBudget: Int = MAX_TEXT_CHARACTERS): ChatAttachment {
-    if (remainingCharacterBudget <= 0) throw IOException("This message already uses its text-file size limit.")
-    val name = queryDisplayName(context, uri)
-    val rawText = try {
-        val stream = context.contentResolver.openInputStream(uri) ?: throw IOException("Could not open this DOCX.")
-        stream.use { extractDocxText(it) }
-    } catch (failure: IOException) {
-        throw failure
-    } catch (failure: Exception) {
-        throw IOException("Could not read this DOCX: ${failure.message ?: "invalid file"}", failure)
-    }
-    if (rawText.isBlank()) throw IOException("This document does not contain readable text.")
-    val limit = minOf(MAX_TEXT_CHARACTERS, remainingCharacterBudget)
-    val note = "\n… (DOCX shortened to fit the attachment limit)"
-    val finalText = if (rawText.length > limit) {
-        if (limit > note.length) rawText.take(limit - note.length) + note else rawText.take(limit)
-    } else rawText
-    return ChatAttachment(name = name, mimeType = DOCX_MIME, textContent = finalText)
-}
-
-private val pdfBoxReady = java.util.concurrent.atomic.AtomicBoolean(false)
-
-/** Extracts selectable text from a PDF and keeps a local copy so the chip can reopen it. */
-fun importPdfAttachment(context: Context, uri: Uri, remainingCharacterBudget: Int = MAX_TEXT_CHARACTERS, temporary: Boolean = false): ChatAttachment {
-    if (remainingCharacterBudget <= 0) throw IOException("This message already uses its text-file size limit.")
-    val name = queryDisplayName(context, uri)
-    val directory = File(if (temporary) context.cacheDir else context.filesDir, ATTACHMENT_DIRECTORY)
-    if (!directory.exists() && !directory.mkdirs()) throw IOException("Could not save this PDF on the phone.")
-    val file = File(directory, "${java.util.UUID.randomUUID()}.pdf")
-    try {
-        val input = context.contentResolver.openInputStream(uri) ?: throw IOException("Could not open this PDF.")
-        input.use { src ->
-            file.outputStream().use { dst ->
-                val buffer = ByteArray(64 * 1024)
-                var total = 0L
-                while (true) {
-                    val count = src.read(buffer)
-                    if (count < 0) break
-                    total += count
-                    if (total > MAX_PDF_BYTES) throw IOException("This PDF is larger than ${MAX_PDF_BYTES / (1024 * 1024)} MB.")
-                    dst.write(buffer, 0, count)
-                }
-            }
-        }
-        if (pdfBoxReady.compareAndSet(false, true)) PDFBoxResourceLoader.init(context.applicationContext)
-        val raw = try {
-            PDDocument.load(file).use { doc -> PDFTextStripper().getText(doc) }
-        } catch (failure: Exception) {
-            throw IOException("Could not read this PDF: ${failure.message ?: "invalid or encrypted file"}", failure)
-        }
-        val text = raw.replace("\u0000", "").replace(Regex("[ \\t]+\\n"), "\n").trim()
-        if (text.isBlank()) throw IOException("This PDF has no selectable text. Scanned image PDFs are not supported yet.")
-        val limit = minOf(MAX_TEXT_CHARACTERS, remainingCharacterBudget)
-        val shortenedNote = "\n… (PDF shortened to fit the attachment limit)"
-        val finalText = if (text.length > limit) {
-            if (limit > shortenedNote.length) text.take(limit - shortenedNote.length) + shortenedNote else text.take(limit)
-        } else {
-            text
-        }
-        return ChatAttachment(name = name, mimeType = "application/pdf", localPath = file.absolutePath, textContent = finalText)
-    } catch (failure: Exception) {
-        file.delete()
-        throw failure
-    }
 }
 
 /** Opens an app-managed file (attachments, generated docs) in whatever viewer the phone has. */

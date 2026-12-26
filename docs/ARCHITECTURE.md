@@ -16,6 +16,11 @@ Important source files:
 - `app/src/main/kotlin/dev/natter/mobile/ApiProviderStore.kt` — saved custom API provider profiles and encrypted API key handling.
 - `app/src/main/kotlin/dev/natter/mobile/ChatStore.kt` — local conversation persistence and message/context metadata.
 - `app/src/main/kotlin/dev/natter/mobile/Attachments.kt` — attachment import, local storage, and content extraction.
+- `app/src/main/kotlin/dev/natter/mobile/integrations/DocumentTools.kt` — the model's document tools, where files are stored, and PDF layout. Made files keep their Markdown in `documents/.source`, and edits rebuild from it.
+- `app/src/main/kotlin/dev/natter/mobile/integrations/OfficeWriter.kt` — Markdown to Word, Excel, and PowerPoint, without a library.
+- `app/src/main/kotlin/dev/natter/mobile/integrations/OfficeEditor.kt` — reads Office files and changes attached ones in place.
+- `app/src/main/kotlin/dev/natter/mobile/integrations/MemoryTool.kt` — lets the model save, update, and forget facts, and picks the ones to send.
+- `app/src/main/kotlin/dev/natter/mobile/agent/ToolCallingLoop.kt` and `tools/ToolRuntime.kt` — the tool loop, its rules (`TOOL_RULES`), input repair, and output limits, following oppi.
 - `app/src/main/kotlin/dev/natter/mobile/ReplyForegroundService.kt` — foreground service used to keep an active reply alive in the background.
 - `scripts/setup-ollama-wifi.ps1` — laptop-side helper for LAN access to Ollama.
 

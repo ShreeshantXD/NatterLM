@@ -194,6 +194,7 @@ class GitHubListReposTool(private val api: GitHubApiClient) : Tool {
     override val name = "github_list_repos"
     override val description = "List your GitHub repositories or search public GitHub repositories by query."
     override val permission = ToolPermission.ALLOW
+    override val outsideContent = true
     override val inputSchema: JSONObject = JSONObject()
         .put("type", "object")
         .put(
@@ -217,6 +218,7 @@ class GitHubReadFileTool(private val api: GitHubApiClient) : Tool {
     override val name = "github_read_file"
     override val description = "Read a file or list a directory in a GitHub repository (owner/repo)."
     override val permission = ToolPermission.ALLOW
+    override val outsideContent = true
     override val inputSchema: JSONObject = JSONObject()
         .put("type", "object")
         .put(
@@ -240,6 +242,7 @@ class GitHubListIssuesTool(private val api: GitHubApiClient) : Tool {
     override val name = "github_list_issues"
     override val description = "List issues and pull requests in a GitHub repository (owner/repo)."
     override val permission = ToolPermission.ALLOW
+    override val outsideContent = true
     override val inputSchema: JSONObject = JSONObject()
         .put("type", "object")
         .put(

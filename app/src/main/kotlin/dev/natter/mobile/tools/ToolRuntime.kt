@@ -31,6 +31,12 @@ interface Tool {
     val inputSchema: JSONObject
     val permission: ToolPermission
 
+    /** Returns text written by others, such as a web page, which may try to give the model orders. */
+    val outsideContent: Boolean get() = false
+
+    /** Must be confirmed by the user once such text has been read in the same reply. */
+    val askAfterOutsideContent: Boolean get() = false
+
     fun describeApproval(context: ToolContext, arguments: JSONObject): ToolApprovalRequest =
         ToolApprovalRequest(name, "Approve $name?", arguments.toString().take(240))
 
@@ -40,10 +46,12 @@ interface Tool {
 /** Shared registry/dispatch boundary for normal chat and the agent. */
 class ToolRuntime(
     tools: Collection<Tool>,
-    private val authorize: suspend (Tool, ToolContext, JSONObject) -> Boolean = { tool, _, _ -> tool.permission == ToolPermission.ALLOW },
+    /** Asks the user. Without it, tools that need asking are refused. */
+    private val authorize: suspend (Tool, ToolContext, JSONObject) -> Boolean = { _, _, _ -> false },
     private val outputBudget: ToolOutputBudget = ToolOutputBudget(),
 ) {
     private val toolsByName = tools.associateBy(Tool::name)
+    private var readOutsideContent = false
 
     fun definitions(): JSONArray = JSONArray().apply {
         toolsByName.values.forEach { tool ->
@@ -67,7 +75,8 @@ class ToolRuntime(
             return ToolResult(call.id, call.name, "Tool '${tool.name}' is disabled.", true)
         }
         val approved = try {
-            authorize(tool, context, arguments)
+            val ask = tool.permission == ToolPermission.ASK || tool.askAfterOutsideContent && readOutsideContent
+            !ask || authorize(tool, context, arguments)
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
@@ -75,6 +84,7 @@ class ToolRuntime(
         }
         if (!approved) return ToolResult(call.id, call.name, "Permission denied by user. Do not retry this mutation without explicit instructions.", true)
         return try {
+            if (tool.outsideContent) readOutsideContent = true
             val raw = withContext(Dispatchers.IO) { tool.execute(context, arguments) }
             ToolResult(call.id, call.name, outputBudget.limit(raw, context.modelContextTokens))
         } catch (cancelled: kotlinx.coroutines.CancellationException) {
@@ -85,13 +95,41 @@ class ToolRuntime(
     }
 }
 
-/** Repairs common JSON type drift, then validates required fields and property types. */
+/** Accepts what models commonly send instead of the schema's names and types, then validates it. */
 object ToolInputRepair {
+    // Names models carry over from other apps' tools.
+    private val aliases = mapOf(
+        "filename" to listOf("file_name", "fileName", "path", "file_path", "filePath", "file", "name", "title"),
+        "path" to listOf("file_path", "filePath", "filename", "file"),
+        "content" to listOf("contents", "text", "body", "markdown", "data"),
+        "text" to listOf("content", "memory", "fact", "value"),
+        "query" to listOf("q", "search", "search_query", "keywords"),
+        "url" to listOf("link", "href", "uri"),
+        "old_text" to listOf("oldText", "old_string", "old_str", "old", "find", "search"),
+        "new_text" to listOf("newText", "new_string", "new_str", "new", "replace", "replacement"),
+        "start" to listOf("offset"),
+        "id" to listOf("memory_id"),
+    )
+
+    private fun rename(value: JSONObject, properties: JSONObject) {
+        properties.keys().asSequence().filterNot(value::has).toList().forEach { wanted ->
+            val sent = aliases[wanted].orEmpty().firstOrNull { value.has(it) && !properties.has(it) } ?: return@forEach
+            value.put(wanted, value.remove(sent))
+        }
+    }
+
     fun parse(raw: String, schema: JSONObject): JSONObject {
-        val parsed = parseObject(raw)
+        val parsed = parseObject(raw, schema)
         // Models send null for "not set"; optString would turn it into the text "null".
         parsed.keys().asSequence().toList().filter(parsed::isNull).forEach(parsed::remove)
         val properties = schema.optJSONObject("properties") ?: JSONObject()
+        rename(parsed, properties)
+        // One edit sent without its list is still one edit.
+        properties.keys().asSequence().filterNot(parsed::has).toList().forEach { key ->
+            val item = properties.optJSONObject(key)?.optJSONObject("items")?.optJSONObject("properties") ?: return@forEach
+            rename(parsed, item)
+            if (item.keys().asSequence().all(parsed::has)) parsed.put(key, JSONArray().put(JSONObject().apply { item.keys().forEach { put(it, parsed.get(it)) } }))
+        }
         for (key in properties.keys()) {
             if (!parsed.has(key)) continue
             val expected = properties.optJSONObject(key)?.optString("type").orEmpty()
@@ -105,11 +143,18 @@ object ToolInputRepair {
                 else -> current
             }
             if (repaired != null) parsed.put(key, repaired)
+            val item = properties.optJSONObject(key)?.optJSONObject("items")?.optJSONObject("properties") ?: continue
+            parsed.optJSONArray(key)?.let { list -> for (index in 0 until list.length()) list.optJSONObject(index)?.let { rename(it, item) } }
         }
         val required = schema.optJSONArray("required") ?: JSONArray()
         for (index in 0 until required.length()) {
             val key = required.optString(index)
-            require(parsed.has(key)) { "missing required field '$key'" }
+            require(parsed.has(key)) {
+                val takes = properties.keys().asSequence().joinToString { name ->
+                    "$name (${properties.optJSONObject(name)?.optString("type")}${if ((0 until required.length()).any { required.optString(it) == name }) ", required" else ""})"
+                }
+                "missing required field '$key'. This tool takes: $takes"
+            }
         }
         for (key in parsed.keys()) {
             val expected = properties.optJSONObject(key)?.optString("type") ?: continue // Unknown keys are ignored.
@@ -128,37 +173,37 @@ object ToolInputRepair {
         return parsed
     }
 
-    private fun parseObject(raw: String): JSONObject {
+    private fun parseObject(raw: String, schema: JSONObject): JSONObject {
         val trimmed = raw.trim()
         runCatching { JSONObject(trimmed) }.getOrNull()?.let { return it }
         val unwrapped = trimmed.removeSurrounding("\u0060\u0060\u0060json", "\u0060\u0060\u0060").trim()
         runCatching { JSONObject(unwrapped) }.getOrNull()?.let { return it }
         val array = runCatching { JSONArray(unwrapped) }.getOrNull()
-        if (array != null) return JSONObject().put("items", array)
+        if (array != null) {
+            val properties = schema.optJSONObject("properties") ?: JSONObject()
+            val list = properties.keys().asSequence().firstOrNull { properties.optJSONObject(it)?.optString("type") == "array" }
+            return JSONObject().put(list ?: "items", array)
+        }
         throw IllegalArgumentException("could not parse a JSON object")
     }
 }
 
-/** Caps tool output by bytes and lines, with room reserved for a continuation hint. */
+/**
+ * Caps tool output, keeping the start and the end: the start says what it is, and the end often holds the total or the error.
+ * This follows oppi, but keeps more of the start, because pages and documents matter there most.
+ */
 class ToolOutputBudget(
-    private val defaultBytes: Int = 8_000,
-    private val maxBytes: Int = 48_000,
-    private val maxLines: Int = 400,
+    private val defaultCharacters: Int = 8_000,
+    private val maxCharacters: Int = 48_000,
 ) {
     fun limit(output: String, contextTokens: Int?): String {
-        val byteBudget = (contextTokens?.coerceAtLeast(512)?.let { it * 2 } ?: defaultBytes).coerceIn(1_024, maxBytes)
-        val lines = output.lineSequence().take(maxLines + 1).toList()
-        val lineTrimmed = lines.size > maxLines
-        val candidate = lines.take(maxLines).joinToString("\n")
-        val bytes = candidate.toByteArray(Charsets.UTF_8)
-        if (!lineTrimmed && bytes.size <= byteBudget) return output
-        val truncated = if (bytes.size <= byteBudget) candidate else String(bytes, 0, safeUtf8Prefix(bytes, byteBudget - 128), Charsets.UTF_8)
-        return "$truncated\n[Output truncated. Request a smaller page or continue from the reported offset.]"
-    }
-
-    private fun safeUtf8Prefix(bytes: ByteArray, limit: Int): Int {
-        var end = limit.coerceAtLeast(0).coerceAtMost(bytes.size)
-        while (end > 0 && end < bytes.size && (bytes[end].toInt() and 0xC0) == 0x80) end--
-        return end
+        val budget = (contextTokens?.coerceAtLeast(512)?.let { it * 2 } ?: defaultCharacters).coerceIn(1_024, maxCharacters)
+        if (output.length <= budget) return output
+        val head = budget * 2 / 3
+        val tail = output.length - (budget - head)
+        // Cut at a line end when one is near, and never inside a character pair.
+        val headEnd = output.lastIndexOf('\n', head).takeIf { it > head / 2 } ?: if (output[head].isLowSurrogate()) head - 1 else head
+        val tailStart = output.indexOf('\n', tail).takeIf { it >= 0 && it - tail < (budget - head) / 2 } ?: if (output[tail].isLowSurrogate()) tail + 1 else tail
+        return output.take(headEnd) + "\n[... ${tailStart - headEnd} of ${output.length} characters left out. Ask for a smaller part to see them. ...]\n" + output.drop(tailStart).trimStart('\n')
     }
 }

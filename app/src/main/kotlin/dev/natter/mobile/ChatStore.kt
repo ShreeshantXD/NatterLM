@@ -341,6 +341,15 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
         return LocalMemory(id, normalized, createdAt)
     }
 
+    /** False when another memory already says exactly this. */
+    fun updateMemory(id: Long, content: String): Boolean {
+        val values = ContentValues().apply {
+            put("content", content.trim().take(500))
+            put("created_at", System.currentTimeMillis())
+        }
+        return writableDatabase.updateWithOnConflict("memories", values, "id = ?", arrayOf(id.toString()), SQLiteDatabase.CONFLICT_IGNORE) > 0
+    }
+
     fun deleteMemory(id: Long) {
         writableDatabase.delete("memories", "id = ?", arrayOf(id.toString()))
     }

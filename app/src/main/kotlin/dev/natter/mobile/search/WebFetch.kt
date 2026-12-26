@@ -299,6 +299,7 @@ class WebFetchTool(
     override val description =
         "Fetch and read the main text of a public http/https web page URL. Use after web_search to inspect a promising result or when the user asks about a specific URL."
     override val permission = ToolPermission.ALLOW
+    override val outsideContent = true
     override val inputSchema: JSONObject = JSONObject()
         .put("type", "object")
         .put(

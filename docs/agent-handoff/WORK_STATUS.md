@@ -84,3 +84,12 @@ Measured on the Realme P3 (Android 16, 120 Hz) with `dumpsys gfxinfo`, same scri
 ## Next-step guidance
 
 Before changing the current chat animation, read `ReplyMotion.kt` and its test, and keep touch cancelling `followEnd`. Do not add a second status indicator or put reply state in the composer. For the icon pass, inventory all icon call sites first and preserve fallbacks for missing Mono glyphs (for example, bulb-like thinking and some close/visibility actions may not have direct matches). For the embedded OpenCode SSE client, note that v2.3.2 sends only `data: {json}` frames with the event type at `data.type` (no `event:` line); prefer `payload.optString("type")` over the SSE event name default.
+
+## Redesign, documents and memory (2026-12-26)
+
+- **Redesign** (`3db2f33`): shared panels, menu, dialogs, empty chats and message field for Natter and NatterCode. Checked in the emulator in dark and light themes; installed on the Realme P3 before the last small fixes (suggestions focus the message field, one tap opens "Thought", dark status icons on light sheets).
+- **Documents**: `create_document`, `read_document`, `edit_document`. Generated Word, Excel and PowerPoint files open in Microsoft Office without repair, and formulas recalculate. Creating, editing an attached `.docx`, and the PDF were checked in the emulator with a scripted model; `qwen3.5:4b` picked the right tools when given the same prompts over the Ollama API.
+- **Memory**: the `memory` tool adds, updates and deletes. It asks first when the chat has attachments or a web page, repository or document was read in the same reply. It is not offered in incognito.
+- **oppi rules** are in `TOOL_RULES`, `ToolInputRepair`, `ToolOutputBudget`, and the shorter NatterCode prompt.
+- **Not checked**: anything after `3db2f33` on the phone; NatterCode with the new prompt (its runtime cannot run in the x86 emulator); attached Excel and PowerPoint editing on Android (unit tests and Office only); OpenAI-compatible services with `reasoning_content` replay.
+- **Limits**: attached PDFs cannot be edited in place; made documents have no pictures; models without tool calling cannot use documents or memory.

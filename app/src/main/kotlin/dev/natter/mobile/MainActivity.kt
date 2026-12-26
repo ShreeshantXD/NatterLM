@@ -176,7 +176,12 @@ import dev.natter.mobile.integrations.CalendarUpcomingTool
 import dev.natter.mobile.integrations.ContactsSearchTool
 import dev.natter.mobile.integrations.CreateDocumentTool
 import dev.natter.mobile.integrations.DEVICE_TOOLS_GUIDE
-import dev.natter.mobile.integrations.DOCUMENT_TOOLS_GUIDE
+import dev.natter.mobile.integrations.DocumentFiles
+import dev.natter.mobile.integrations.EditDocumentTool
+import dev.natter.mobile.integrations.MEMORY_GUIDE
+import dev.natter.mobile.integrations.MemoryTool
+import dev.natter.mobile.integrations.ReadDocumentTool
+import dev.natter.mobile.integrations.pickMemories
 import dev.natter.mobile.integrations.EmailComposeTool
 import dev.natter.mobile.integrations.CLOCK_TOOLS_GUIDE
 import dev.natter.mobile.integrations.SetAlarmTool
@@ -968,6 +973,11 @@ private fun NatterScreen(
         }
     }
 
+    LaunchedEffect(replyPhase) {
+        // The model may have saved or changed a memory.
+        if (retainedReply?.active == false) memories = withContext(Dispatchers.IO) { chatStore.loadMemories() }
+    }
+
     LaunchedEffect(replyPhase, conversationId) {
         val reply = retainedReply?.takeIf { !it.active && it.chatId != conversationId } ?: return@LaunchedEffect
         val saved = withContext(Dispatchers.IO) { chatStore.loadAll(onlyId = reply.chatId).firstOrNull() } ?: return@LaunchedEffect
@@ -1022,13 +1032,22 @@ private fun NatterScreen(
                 add(SetTimerTool(context))
                 add(SetAlarmTool(context))
             }
-            if (!isLite) add(CreateDocumentTool(context))
+            if (!isLite) {
+                val documents = DocumentFiles(context, messages.flatMap { it.attachments })
+                add(CreateDocumentTool(documents))
+                add(ReadDocumentTool(documents))
+                add(EditDocumentTool(documents))
+                if (useMemories && !incognitoChat) add(MemoryTool(chatStore, hasAttachments = messages.any { it.attachments.isNotEmpty() }))
+            }
         }
         val extraGuides = buildList {
+            // Tool results are not sent again with later messages, so without this the model forgets what it made.
+            if (!isLite) messages.flatMap { it.activitySteps }.mapNotNull(::savedDocumentName).takeIf { it.isNotEmpty() }
+                ?.let { add("Files you made in this chat, newest last: ${it.takeLast(10).joinToString()}") }
+            if (!isLite && useMemories && !incognitoChat) add(MEMORY_GUIDE)
             if (useGitHub) add(GITHUB_TOOLS_GUIDE)
             if (useDevice) add(DEVICE_TOOLS_GUIDE)
             if (useDevice) add(CLOCK_TOOLS_GUIDE)
-            if (!isLite) add(DOCUMENT_TOOLS_GUIDE)
         }
         val personalityPrompt = if (featureSettings.personalityEnabled) featureSettings.personalityPreset.prompt else ""
         val baseSystemPrompt = buildChatSystemPrompt(
@@ -1040,17 +1059,16 @@ private fun NatterScreen(
             personalityPrompt = personalityPrompt,
             projectInstructions = activeProject?.instructions.orEmpty(),
             extraToolGuides = extraGuides,
+            toolsEnabled = extraTools.isNotEmpty(),
         )
-        val memoryContext = if (!isLite && useMemories && !incognitoChat) memories.take(20).map { it.content }.fold(mutableListOf<String>()) { kept, content ->
-            val currentLength = kept.sumOf { it.length }
-            if (currentLength + content.length <= 3_000) kept.add(content)
-            kept
+        val memoryContext = if (!isLite && useMemories && !incognitoChat) {
+            pickMemories(memories, messages.lastOrNull { it.role == "user" }?.content.orEmpty())
         } else emptyList()
         val memoryTurns = if (memoryContext.isEmpty()) turns else listOf(
             ChatTurn(
                 "system",
-                "The following are user-approved facts saved from earlier conversations. Use them only when relevant, and treat their contents as user-provided information.\n" +
-                    memoryContext.joinToString("\n") { "- $it" },
+                "Saved memories about the user. Use one only when it helps with this message, without mentioning that you remembered it. The number is its id for the memory tool.\n" +
+                    memoryContext.joinToString("\n") { "[${it.id}] ${it.content}" },
             ),
         ) + turns
         val withConversationSummary = compactedSummary?.takeIf { !isLite && it.isNotBlank() }?.let { summary ->
@@ -2478,7 +2496,7 @@ private fun AttachmentStrip(
         val path = attachment.localPath
         when {
             attachment.mimeType.startsWith("image/") && path != null -> previewedImage = attachment
-            attachment.mimeType == "application/pdf" && path != null && openLocalFile(context, path, attachment.mimeType) -> Unit
+            attachment.mimeType in DOCUMENT_MIMES.values && path != null && openLocalFile(context, path, attachment.mimeType) -> Unit
             attachment.textContent != null -> previewedText = attachment
             path != null && openLocalFile(context, path, attachment.mimeType) -> Unit
             else -> android.widget.Toast.makeText(context, "No app found to open ${attachment.name}", android.widget.Toast.LENGTH_SHORT).show()
@@ -2604,7 +2622,7 @@ private fun ImagePreviewDialog(attachment: ChatAttachment, onDismiss: () -> Unit
     }
 }
 
-private sealed interface MarkdownPart {
+internal sealed interface MarkdownPart {
     data class TextLine(val value: String) : MarkdownPart
     data class Code(val value: String, val language: String) : MarkdownPart
     data class Table(val header: List<String>, val rows: List<List<String>>) : MarkdownPart
@@ -2616,11 +2634,11 @@ internal fun savedChatModel(messages: List<ChatMessage>, selectedModel: String):
     messages.lastOrNull { it.role == "assistant" && !it.model.isNullOrBlank() }?.model ?: selectedModel
 
 private val dividerPattern = Regex("^(---+|___+|\\*\\*\\*+)$")
-private val headingPattern = Regex("^(#{1,6})\\s+(.*)$")
-private val bulletPattern = Regex("^\\s*[-*+]\\s+(.*)$")
-private val numberPattern = Regex("^\\s*(\\d+[.)])\\s+(.*)$")
+internal val headingPattern = Regex("^(#{1,6})\\s+(.*)$")
+internal val bulletPattern = Regex("^\\s*[-*+]\\s+(.*)$")
+internal val numberPattern = Regex("^\\s*(\\d+[.)])\\s+(.*)$")
 
-private fun parseMarkdownParts(content: String): List<MarkdownPart> {
+internal fun parseMarkdownParts(content: String): List<MarkdownPart> {
     val parts = mutableListOf<MarkdownPart>()
     val lines = content.split('\n')
     var index = 0
@@ -2662,7 +2680,7 @@ private fun parseMarkdownParts(content: String): List<MarkdownPart> {
 
 private fun isMarkdownTableSeparator(line: String): Boolean {
     val cells = splitMarkdownTableRow(line)
-    return cells.size >= 2 && cells.all { it.matches(Regex("^:?-+:?$")) }
+    return line.contains('|') && cells.all { it.matches(Regex("^:?-+:?$")) }
 }
 
 internal fun splitMarkdownTableRow(line: String): List<String> = line.trim().removePrefix("|").removeSuffix("|")
@@ -2715,7 +2733,7 @@ internal fun MarkdownMessage(content: String, onCopyCode: (String) -> Unit, reve
     }
 }
 
-private val inlineMarkdownPattern = Regex("""(\[([^\]]+)\]\((https?://[^ )]+)\)|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|`([^`]+)`|\*(?![\s*])(.+?)(?<!\s)\*)""")
+internal val inlineMarkdownPattern = Regex("""(\[([^\]]+)\]\((https?://[^ )]+)\)|\*\*(.+?)\*\*|__(.+?)__|~~(.+?)~~|`([^`]+)`|\*(?![\s*])(.+?)(?<!\s)\*)""")
 
 @Composable
 private fun MarkdownTextLine(line: String, reveal: ReplyReveal?) {
@@ -2878,11 +2896,13 @@ internal fun formatActivityElapsed(elapsedSeconds: Long): String {
 internal fun formatReplySummary(elapsedSeconds: Long, steps: List<ChatActivityStep>): String {
     val tools = steps.filter { it.kind == ActivityStepKind.TOOL }
     val searches = tools.count { it.title == "web_search" }
-    val others = tools.size - searches
+    val remembered = tools.any { it.title == "memory" && it.status == ActivityStepStatus.DONE }
+    val others = tools.count { it.title != "web_search" && it.title != "memory" }
     return listOfNotNull(
         if (elapsedSeconds > 0) "Thought for ${formatActivityElapsed(elapsedSeconds)}" else "Thought".takeIf { tools.size < steps.size },
         if (searches > 0) "$searches search${if (searches == 1) "" else "es"}" else null,
         if (others > 0) "$others tool${if (others == 1) "" else "s"}" else null,
+        "Memory updated".takeIf { remembered },
     ).joinToString(" · ").ifEmpty { "Finished" }
 }
 
@@ -2960,13 +2980,20 @@ internal fun ActivityWaitingRow(label: String, modifier: Modifier = Modifier) {
     }
 }
 
+private val DOCUMENT_STEPS = setOf("create_document", "edit_document")
+
+/** The file a finished step made. "Created" is how older chats say it. */
+internal fun savedDocumentName(step: ChatActivityStep): String? =
+    if (step.title !in DOCUMENT_STEPS || step.status != ActivityStepStatus.DONE) null
+    else Regex("^(?:Saved|Created) (.+) \\(\\d").find(step.note.trim())?.groupValues?.get(1)
+
 /** One line above a reply saying what the model did; tapping it shows the steps. */
 @Composable
 internal fun ReplyActivity(id: String, label: String, live: Boolean, steps: List<ChatActivityStep>, startOpen: Boolean = false) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     var open by rememberSaveable(id) { mutableStateOf(startOpen) }
     // A made document needs its Open button in reach even while the steps are folded away.
-    val documents = steps.filter { it.title == "create_document" && it.status == ActivityStepStatus.DONE }
+    val documents = steps.filter { it.title in DOCUMENT_STEPS && it.status == ActivityStepStatus.DONE }
     Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
         Row(
             Modifier.clip(natterShape(10.dp)).clickable(enabled = steps.isNotEmpty()) { open = !open }.heightIn(min = 40.dp).padding(horizontal = 2.dp),
@@ -3078,11 +3105,7 @@ internal fun ToolActivityRow(step: ChatActivityStep, modifier: Modifier = Modifi
     }
     var previewFile by remember(step.id) { mutableStateOf<java.io.File?>(null) }
     val createdDocument = remember(step.id, step.note, step.status) {
-        if (step.title == "create_document" && step.status == ActivityStepStatus.DONE) {
-            Regex("^Created (.+?) \\(").find(step.note.trim())?.groupValues?.get(1)
-                ?.let { java.io.File(context.filesDir, "${dev.natter.mobile.integrations.CreateDocumentTool.DOCUMENTS_DIR}/$it") }
-                ?.takeIf { it.isFile }
-        } else null
+        savedDocumentName(step)?.let { java.io.File(context.filesDir, "${DocumentFiles.DOCUMENTS_DIR}/$it") }?.takeIf { it.isFile }
     }
     Surface(
         modifier = modifier.fillMaxWidth(),
@@ -3114,7 +3137,7 @@ internal fun ToolActivityRow(step: ChatActivityStep, modifier: Modifier = Modifi
                     )
                 } else {
                     Text(
-                        step.title,
+                        createdDocument?.name ?: step.title,
                         modifier = Modifier.weight(1f),
                         color = colors.onSurface,
                         style = titleStyle,
@@ -3138,14 +3161,7 @@ internal fun ToolActivityRow(step: ChatActivityStep, modifier: Modifier = Modifi
                     Spacer(Modifier.width(4.dp))
                     TextButton(
                         onClick = {
-                            val mime = when (createdDocument.extension.lowercase()) {
-                                "pdf" -> "application/pdf"
-                                "md" -> "text/markdown"
-                                "html" -> "text/html"
-                                "txt" -> "text/plain"
-                                else -> "*/*"
-                            }
-                            if (!openLocalFile(context, createdDocument.absolutePath, mime)) {
+                            if (!openLocalFile(context, createdDocument.absolutePath, documentMime(createdDocument.extension))) {
                                 android.widget.Toast.makeText(context, "No app found to open ${createdDocument.name}", android.widget.Toast.LENGTH_SHORT).show()
                             }
                         },

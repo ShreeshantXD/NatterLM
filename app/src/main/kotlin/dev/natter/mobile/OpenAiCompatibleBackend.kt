@@ -30,6 +30,9 @@ class OpenAiCompatibleBackend(
     private val supportsReasoningEffort: Boolean = false,
 ) : InferenceBackend {
     private val baseUrl = normalizeOpenAiEndpoint(endpoint)
+
+    /** Some services reject this field, so it goes back only to one that sent it. */
+    @Volatile private var sendsReasoningContent = false
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
@@ -88,6 +91,7 @@ class OpenAiCompatibleBackend(
                 val message = JSONObject().put("role", turn.role).put("content", content)
                 turn.toolName?.let { message.put("name", it) }
                 turn.toolCallId?.let { message.put("tool_call_id", it) }
+                if (sendsReasoningContent && turn.thinking.isNotEmpty()) message.put("reasoning_content", turn.thinking)
                 if (turn.toolCalls.isNotEmpty()) message.put("tool_calls", JSONArray().apply {
                     turn.toolCalls.forEach { call ->
                         put(JSONObject().put("id", call.id).put("type", "function")
@@ -151,6 +155,7 @@ class OpenAiCompatibleBackend(
                                 close(IOException(it))
                                 return
                             }
+                            if (parsed.reasoningContent) sendsReasoningContent = true
                             if (parsed.thinking != null && trySend(ApiStreamEvent(thinking = parsed.thinking)).isFailure) {
                                 call.cancel(); return
                             }
@@ -206,12 +211,13 @@ internal fun parseOpenAiSseDataLine(data: String, toolFragments: MutableMap<Int,
     val thinking = sequenceOf("reasoning_content", "thinking", "reasoning")
         .mapNotNull { field -> delta.optNonNullString(field) }
         .firstOrNull(String::isNotEmpty)
-    return OpenAiParsedDelta(token = token, thinking = thinking)
+    return OpenAiParsedDelta(token = token, thinking = thinking, reasoningContent = !delta.optNonNullString("reasoning_content").isNullOrEmpty())
 }
 
 internal data class OpenAiParsedDelta(
     val token: String? = null,
     val thinking: String? = null,
+    val reasoningContent: Boolean = false,
     val error: String? = null,
 )
 

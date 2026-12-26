@@ -191,10 +191,47 @@ class WebToolsTest {
     }
 
     @Test
-    fun toolOutputIsCutBetweenCharacters() {
-        val cut = ToolOutputBudget(defaultBytes = 1_024).limit("a" + "é".repeat(2_000), null).substringBefore('\n')
-        assertFalse(cut.contains('\uFFFD'))
-        assertEquals(895, cut.toByteArray().size)
+    fun longToolOutputKeepsBothEndsAndWholeCharacters() {
+        val lines = (1..1_000).joinToString("\n") { "line $it" }
+        val cut = ToolOutputBudget().limit(lines, null)
+        assertTrue(cut.length < 8_200)
+        assertTrue(cut.startsWith("line 1\n") && cut.endsWith("\nline 1000"))
+        assertTrue(cut.lines().filterNot { it.startsWith("[...") }.all { it in lines.lines() })
+        val emoji = ToolOutputBudget().limit("a" + "\uD83D\uDE00".repeat(6_000), null)
+        assertFalse(String(emoji.toByteArray()).contains('?'))
+    }
+
+    @Test
+    fun toolInputAcceptsNamesFromOtherApps() {
+        val schema = JSONObject("""{"properties":{"filename":{"type":"string"},"edits":{"type":"array","items":{"type":"object","properties":{"old_text":{"type":"string"},"new_text":{"type":"string"}}}}},"required":["filename","edits"]}""")
+        val listed = ToolInputRepair.parse("""{"file_path":"a.docx","edits":[{"oldText":"x","new_string":"y"}]}""", schema)
+        assertEquals("a.docx", listed.getString("filename"))
+        assertEquals("y", listed.getJSONArray("edits").getJSONObject(0).getString("new_text"))
+        val single = ToolInputRepair.parse("""{"path":"a.docx","old_string":"x","new_string":"y"}""", schema)
+        assertEquals("x", single.getJSONArray("edits").getJSONObject(0).getString("old_text"))
+        val error = runCatching { ToolInputRepair.parse("""{"filename":"a.docx"}""", schema) }.exceptionOrNull()
+        assertTrue(error!!.message!!.contains("edits (array, required)"))
+    }
+
+    @Test
+    fun rememberingAsksOnceOutsideTextWasRead() = runBlocking {
+        fun tool(label: String, outside: Boolean) = object : dev.natter.mobile.tools.Tool {
+            override val name = label
+            override val description = label
+            override val inputSchema = JSONObject()
+            override val permission = dev.natter.mobile.tools.ToolPermission.ALLOW
+            override val outsideContent = outside
+            override val askAfterOutsideContent = !outside
+            override suspend fun execute(context: ToolContext, arguments: JSONObject) = "ok"
+        }
+        var asked = 0
+        val runtime = ToolRuntime(listOf(tool("page", true), tool("memory", false)), authorize = { _, _, _ -> asked++; false })
+        suspend fun call(name: String) = runtime.execute(ToolContext("chat"), dev.natter.mobile.tools.ToolCall("1", name, "{}"))
+        assertFalse(call("memory").isError)
+        assertEquals(0, asked)
+        call("page")
+        assertTrue(call("memory").isError)
+        assertEquals(1, asked)
     }
 
     @Test

@@ -73,4 +73,13 @@ class ActivityFormattingTest {
             groups.map { (name, rows) -> name to rows.map { it.id } },
         )
     }
+
+    @Test
+    fun finishedDocumentStepsNameTheirFile() {
+        fun step(title: String, note: String, status: ActivityStepStatus = ActivityStepStatus.DONE) = ChatActivityStep(kind = ActivityStepKind.TOOL, title = title, note = note, status = status)
+        assertEquals("plan (1).pdf", savedDocumentName(step("create_document", "Saved plan (1).pdf (85 KB) in Downloads/Natter.")))
+        assertEquals("old.md", savedDocumentName(step("create_document", "Created old.md (120 bytes). Saved to Downloads/Natter/old.md.")))
+        assertEquals(null, savedDocumentName(step("edit_document", "Permission denied by user.", ActivityStepStatus.ERROR)))
+        assertEquals("Thought for 3s · 1 tool · Memory updated", formatReplySummary(3, listOf(step("create_document", ""), step("memory", ""))))
+    }
 }

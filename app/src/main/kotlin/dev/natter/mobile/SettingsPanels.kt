@@ -206,11 +206,11 @@ internal fun MemoryPanel(
         "Memory", onDismiss, onCloseAll = onCloseAll,
         footer = { PanelButton("Save memory", { onAdd(draft); draft = "" }, enabled = draft.isNotBlank()) },
     ) {
-        PanelGroup { PanelSwitchRow("Use memories", "Added to normal chats, never incognito", enabled, onEnabledChange) }
+        PanelGroup { PanelSwitchRow("Use memories", "Natter remembers lasting facts by itself, never in incognito", enabled, onEnabledChange) }
         PanelField(draft, { draft = it.take(500) }, "Add a memory", "I prefer short answers", minLines = 2, maxLines = 4)
         PanelLabel("Saved")
         if (memories.isEmpty()) {
-            PanelNote("Nothing saved yet. You can also tap the bookmark under a message.")
+            PanelNote("Nothing saved yet. Tell Natter something about you, or tap the bookmark under a message.")
         } else PanelGroup {
             memories.forEach { memory ->
                 PanelRow(memory.content.take(300), trailing = {
@@ -220,7 +220,7 @@ internal fun MemoryPanel(
                 })
             }
         }
-        PanelNote("Memories are stored only on this phone.")
+        PanelNote("Memories are stored on this phone. The ones that may help are sent to the model you chat with.")
     }
 }
 
