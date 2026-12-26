@@ -26,7 +26,7 @@ object NatterProjects {
     private const val LOCAL_SLUG = "local"
     private const val MAX_SYNC_FILES = 5_000
     private const val MAX_SYNC_BYTES = 250L * 1024L * 1024L
-    private val SKIP_DIRS = setOf(
+    internal val SKIP_DIRS = setOf(
         ".git",
         "node_modules",
         ".gradle",
@@ -142,7 +142,7 @@ object NatterProjects {
         if (!folder.canRead()) throw IOException("Natter cannot read \"${project.name}\".")
         project.directory.mkdirs()
         val present = mutableSetOf<String>()
-        syncDirDown(ctx, folder, project.directory, SyncBudget(), "", present)
+        syncDirDown(ctx, folder.uri, project.directory, SyncBudget(), "", present)
         // Only files that were in Documents at the last sync count as deleted there; anything else is new, unsynced work.
         // An empty listing is ignored because Android also returns one when Documents cannot be read.
         val manifest = manifestFile(project)
@@ -169,7 +169,7 @@ object NatterProjects {
             ?: root.createDirectory(project.name)
             ?: throw IOException("Could not recreate the \"${project.name}\" folder in Documents.")
         val present = mutableSetOf<String>()
-        syncDirUp(ctx, project.directory, folder, SyncBudget(), "", present)
+        syncDirUp(ctx, project.directory, folder.uri, SyncBudget(), "", present)
         manifestFile(project).writeText(present.joinToString("\n"))
     }
 
@@ -187,6 +187,13 @@ object NatterProjects {
         }
         if (project.directory.isDirectory) walk(project.directory)
         return out
+    }
+
+    /** Keeps generated folders and keys out of the history the app makes for undo. */
+    fun ignoreGenerated(project: File) {
+        val exclude = File(project, ".git/info/exclude")
+        exclude.parentFile?.mkdirs()
+        exclude.appendText((SKIP_DIRS - ".git").joinToString("\n", "\n", "\n") { "$it/" } + ".env\n.env.*\n*.pem\n*.key\n*.p12\n*.natter-tmp\n")
     }
 
     fun relativePath(root: File, file: File): String = runCatching {
@@ -241,31 +248,53 @@ object NatterProjects {
         return name
     }
 
-    private fun syncDirDown(ctx: Context, docDir: DocumentFile, destDir: File, budget: SyncBudget, prefix: String, present: MutableSet<String>) {
-        val children = runCatching { docDir.listFiles() }.getOrElse {
+    private class DocEntry(val uri: Uri, val name: String, val isDirectory: Boolean, val length: Long, val modified: Long)
+
+    /**
+     * Lists a Documents folder with one question to Android. DocumentFile asks again for every name, size and date,
+     * which took over a minute for 300 files. Fails instead of returning a list that only looks empty.
+     */
+    private fun listDocs(ctx: Context, folder: Uri): List<DocEntry> {
+        val children = DocumentsContract.buildChildDocumentsUriUsingTree(folder, DocumentsContract.getDocumentId(folder))
+        val columns = arrayOf(
+            DocumentsContract.Document.COLUMN_DOCUMENT_ID, DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE,
+            DocumentsContract.Document.COLUMN_SIZE, DocumentsContract.Document.COLUMN_LAST_MODIFIED,
+        )
+        val cursor = runCatching { ctx.contentResolver.query(children, columns, null, null, null) }.getOrElse {
             throw IOException("Cannot list a folder in Documents: ${it.message ?: "permission denied"}")
+        } ?: throw IOException("Cannot list a folder in Documents.")
+        return cursor.use {
+            buildList {
+                while (it.moveToNext()) {
+                    val name = safeName(it.getString(1)) ?: continue
+                    add(DocEntry(DocumentsContract.buildDocumentUriUsingTree(folder, it.getString(0)), name, it.getString(2) == DocumentsContract.Document.MIME_TYPE_DIR, it.getLong(3), it.getLong(4)))
+                }
+            }
         }
-        for (doc in children) {
-            val name = safeName(doc.name) ?: continue
+    }
+
+    private fun syncDirDown(ctx: Context, docDir: Uri, destDir: File, budget: SyncBudget, prefix: String, present: MutableSet<String>) {
+        for (doc in listDocs(ctx, docDir)) {
+            val name = doc.name
             if (isCredentialFile(name)) continue
             if (doc.isDirectory) {
                 if (name in SKIP_DIRS) continue
                 val subDir = File(destDir, name)
                 if (!subDir.isDirectory && subDir.exists()) subDir.delete()
                 subDir.mkdirs()
-                syncDirDown(ctx, doc, subDir, budget, "$prefix$name/", present)
-            } else if (doc.isFile) {
+                syncDirDown(ctx, doc.uri, subDir, budget, "$prefix$name/", present)
+            } else {
                 present += prefix + name
-                budget.addFile(doc.length())
+                budget.addFile(doc.length)
                 copyDocToFile(ctx, doc, File(destDir, name))
             }
         }
         budget.check()
     }
 
-    private fun copyDocToFile(ctx: Context, doc: DocumentFile, dest: File) {
-        val docModified = doc.lastModified()
-        if (dest.isFile && !shouldReplace(dest.length(), dest.lastModified(), doc.length(), docModified)) return
+    private fun copyDocToFile(ctx: Context, doc: DocEntry, dest: File) {
+        val docModified = doc.modified
+        if (dest.isFile && !shouldReplace(dest.length(), dest.lastModified(), doc.length, docModified)) return
         val parent = dest.parentFile ?: return
         val tmp = File(parent, ".${dest.name}.natter-tmp")
         val input = ctx.contentResolver.openInputStream(doc.uri)
@@ -284,27 +313,24 @@ object NatterProjects {
         if (docModified > 0) dest.setLastModified(docModified)
     }
 
-    private fun syncDirUp(ctx: Context, localDir: File, docDir: DocumentFile, budget: SyncBudget, prefix: String, present: MutableSet<String>) {
+    private fun syncDirUp(ctx: Context, localDir: File, docDir: Uri, budget: SyncBudget, prefix: String, present: MutableSet<String>) {
         val entries = localDir.listFiles()?.sortedBy { it.name } ?: return
+        val docs = listDocs(ctx, docDir).associateBy { it.name }
         for (local in entries) {
             val name = safeName(local.name) ?: continue
             if (name in SKIP_DIRS || name.endsWith(".natter-tmp") || isCredentialFile(name)) continue
             if (local.isDirectory) {
-                val subDoc = docDir.findFile(name)?.takeIf { it.isDirectory }
-                    ?: docDir.createDirectory(name)
+                val subDoc = docs[name]?.takeIf { it.isDirectory }?.uri
+                    ?: runCatching { DocumentsContract.createDocument(ctx.contentResolver, docDir, DocumentsContract.Document.MIME_TYPE_DIR, name) }.getOrNull()
                     ?: throw IOException("Could not create folder $name in Documents.")
                 syncDirUp(ctx, local, subDoc, budget, "$prefix$name/", present)
             } else if (local.isFile) {
                 budget.addFile(local.length())
-                var doc = docDir.findFile(name)?.takeIf { it.isFile }
-                val created = doc == null || doc.name != name
-                if (doc == null || doc.name != name) {
-                    if (doc != null) runCatching { doc.delete() }
-                    doc = createNamedFile(ctx, docDir, name)
-                        ?: throw IOException("Could not create $name in Documents.")
-                }
-                if (created || shouldReplace(doc.length(), doc.lastModified(), local.length(), local.lastModified())) {
-                    writeFileToDoc(ctx, doc, local)
+                val doc = docs[name]?.takeIf { !it.isDirectory }
+                if (doc == null) {
+                    writeFileToDoc(ctx, createNamedFile(ctx, docDir, name) ?: throw IOException("Could not create $name in Documents."), local)
+                } else if (shouldReplace(doc.length, doc.modified, local.length(), local.lastModified())) {
+                    writeFileToDoc(ctx, doc.uri, local)
                 }
                 present += prefix + name
                 budget.check()
@@ -312,23 +338,16 @@ object NatterProjects {
         }
     }
 
-    private fun createNamedFile(ctx: Context, parent: DocumentFile, name: String): DocumentFile? {
-        var doc = parent.createFile(mimeFor(name), name) ?: return null
-        if (doc.name != name) {
-            val renamed = runCatching { doc.renameTo(name) }.getOrDefault(false)
-            if (!renamed) {
-                val newUri = runCatching {
-                    DocumentsContract.renameDocument(ctx.contentResolver, doc.uri, name)
-                }.getOrNull()
-                if (newUri != null) doc = DocumentFile.fromSingleUri(ctx, newUri) ?: doc
-            }
-        }
-        return doc
+    private fun createNamedFile(ctx: Context, parent: Uri, name: String): Uri? {
+        val created = runCatching { DocumentsContract.createDocument(ctx.contentResolver, parent, mimeFor(name), name) }.getOrNull() ?: return null
+        // Android may add an extension that fits the file type.
+        if (DocumentFile.fromSingleUri(ctx, created)?.name == name) return created
+        return runCatching { DocumentsContract.renameDocument(ctx.contentResolver, created, name) }.getOrNull() ?: created
     }
 
-    private fun writeFileToDoc(ctx: Context, doc: DocumentFile, local: File) {
-        val output = runCatching { ctx.contentResolver.openOutputStream(doc.uri, "wt") }.getOrNull()
-            ?: runCatching { ctx.contentResolver.openOutputStream(doc.uri, "w") }.getOrNull()
+    private fun writeFileToDoc(ctx: Context, doc: Uri, local: File) {
+        val output = runCatching { ctx.contentResolver.openOutputStream(doc, "wt") }.getOrNull()
+            ?: runCatching { ctx.contentResolver.openOutputStream(doc, "w") }.getOrNull()
             ?: throw IOException("Cannot write ${local.name} to Documents.")
         try {
             output.use { dst ->
@@ -339,7 +358,7 @@ object NatterProjects {
             local.setLastModified(System.currentTimeMillis() + 2_000)
             throw failure
         }
-        val writtenModified = runCatching { doc.lastModified() }.getOrDefault(0L)
+        val writtenModified = runCatching { DocumentFile.fromSingleUri(ctx, doc)?.lastModified() }.getOrNull() ?: 0L
         if (writtenModified > 0) local.setLastModified(writtenModified)
     }
 
