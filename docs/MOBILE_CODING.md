@@ -9,7 +9,7 @@ Research notes (Dec 2026) on running a coding/document agent from an Android pho
 | Read a sent PDF | Reads/analyses PDFs attached to chat | Reads/analyses PDFs attached to chat | `importPdfAttachment` extracts text with PdfBox-Android and passes it to the model; the PDF is copied into app storage so the chip reopens it via FileProvider |
 | Create documents | Artifacts: Docs/PDF export, Slides deck (PowerPoint/PDF), designs, HTML pages | Apps/Canvas: generate documents & PDFs (often via PDF apps), code/text artifacts, copy or export | `create_document` writes MD, TXT, HTML, or PDF directly on the phone (`PdfDocument`), saves to `files/documents`, mirrors to `Downloads/Natter` (API 29+), and shows an **Open** button on the tool row |
 | Timers / alarms / reminders | Android: set alarms & timers via Clock app; iOS: Reminders lists (no alarm on iPhone) | Tasks/scheduled tasks with notifications; reminders live inside ChatGPT unless connected apps allow device actions | `set_timer` (`ACTION_SET_TIMER`, label = message) and `set_alarm` (`ACTION_SET_ALARM`, hour/minute, optional repeat days) with confirmation; `calendar_create_event` for dated reminders |
-| Device/connected apps | Android: Clock, Calendar, Messages/Mail, Maps integrations (free tier); iOS Reminders/Siri | Connected apps / tasks | Existing `contacts_search`, `calendar_upcoming`, `email_compose`, `calendar_create_event`; timers/alarms added |
+| Device/connected apps | Android: Clock, Calendar, Messages/Mail, Maps integrations (free tier); iOS Reminders/Siri | Connected apps / tasks | `contacts_search`, `calendar_upcoming`, `calendar_create_event`, `calendar_change_event`, `email_search`, `email_read`, `email_send`; timers/alarms added |
 | Mobile file access | Files live in app/project storage; preview inside app | Files in app storage; share to other apps | PDF chip opens viewer; created docs get an Open button; OpenCode tool rows get an Open preview for edited files; drawer/menu has an in-app **Workspace** file browser |
 
 Notes:
@@ -53,6 +53,6 @@ Sources: Claude Help Center (artifacts, Docs, mobile availability), claudekit.ai
 - An attached PDF cannot be edited in place; the model reads it and makes a new one. Pictures cannot be put into made documents yet, and Excel dates are read as day numbers.
 - `create_document` publishes to `Downloads/Natter` only on API 29+; older devices rely on the in-app Open button.
 - OpenCode edited-file Open buttons resolve only files inside the active workspace (path traversal and outside paths are ignored) and only for finalized `write`/`edit` tool calls.
-- Reminders on a specific future date go through `calendar_create_event` (opens the Calendar app); an in-app AlarmManager reminder with notification + boot receiver is not implemented.
+- Reminders on a specific future date go through `calendar_create_event`, which adds the event itself after a confirmation.
 - Per-profile phone usage counters (requests/tokens) are not tracked; provider dashboards remain the source of truth.
 - On-device verification of runtime lifecycle, SAF sync, and the new tool rows is still pending on hardware.

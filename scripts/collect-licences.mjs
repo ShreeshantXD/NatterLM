@@ -184,6 +184,7 @@ const files = {
     ["PdfBox, which PdfBox-Android is made from", "apache/pdfbox", "2.0.27", "NOTICE.txt"],
     ["PdfBox, licences of its parts", "apache/pdfbox", "2.0.27", "LICENSE.txt"],
     ["jsoup 1.20.1", "jhy/jsoup", "jsoup-1.20.1", "LICENSE"],
+    ["Jakarta Mail and Jakarta Activation 1.6.8 for Android, used under the Eclipse Public License 2.0. Unchanged; source code: https://github.com/eclipse-ee4j/mail", "eclipse-ee4j/mail", "1.6.8", "LICENSE.md"],
     ["Bouncy Castle 1.72", "bcgit/bc-java", "r1rv72", "LICENSE.html"],
   ]).then((parts) => parts.map((part) => part.replace(/<\/?(html|body|p|br)\b[^>]*>\n?/gi, ""))),
 }

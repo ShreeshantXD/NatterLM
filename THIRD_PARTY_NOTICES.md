@@ -13,6 +13,7 @@ NatterLM's own code is licensed under the [Apache License 2.0](LICENSE). It also
 | [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM) 0.21.0 and [LiteRT](https://github.com/google-ai-edge/LiteRT) 2.5.0, with the parts listed in `litert.txt` | Apache-2.0, parts under several licences |
 | [Gson](https://github.com/google/gson) | Apache-2.0 |
 | [jsoup](https://github.com/jhy/jsoup) | MIT |
+| [Jakarta Mail and Jakarta Activation](https://github.com/eclipse-ee4j/mail) 1.6.8 for Android | EPL-2.0 (also offered under GPL-2.0 with the Classpath Exception) |
 | [Bouncy Castle](https://www.bouncycastle.org/) 1.72, used by PdfBox-Android | MIT |
 | Okio, kotlinx.serialization, Guava ListenableFuture, JSpecify, JetBrains annotations | Apache-2.0 |
 

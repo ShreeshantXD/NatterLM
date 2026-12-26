@@ -46,11 +46,13 @@ The Ollama workflow needs no internet once the app and model are available local
 - Ollama chats go from the phone directly to the Ollama server you configure. NatterLM has no account requirement, analytics, or automatic cloud fallback.
 - Chat history, preferences, and memories are stored locally in the app. API keys for compatible providers are encrypted with Android Keystore.
 - Adding an API provider is optional. When selected, the conversation and any attachments you send are transmitted to that provider; review its privacy and retention policies.
+- Plugins such as calendar, contacts and email are off until you turn them on. What they read is sent to the model you chat with, so with an online model it goes to that provider. The email app password is encrypted with Android Keystore.
 - The local Ollama server does not require authentication. Use only a network you trust, keep its firewall scoped to that network, and never port-forward Ollama to the internet.
 
 ## Limitations
 
-- This alpha is an Android client for models running elsewhere, such as Ollama on a laptop. It does not yet run models on the phone.
+- Models that run on the phone itself are new and need a recent phone with enough memory. Larger models still need Ollama on a laptop or an API provider.
+- Android does not let apps read the Clock app's alarms, so NatterLM only lists the ones it set. Outlook and Hotmail accounts cannot be connected for email.
 - API support covers OpenAI-compatible `/models` and `/chat/completions` endpoints, not every vendor's proprietary API.
 - Vision and reasoning depend on the chosen model and backend. Context token counts and compaction are currently Ollama-specific; compatible API providers may not expose the information needed for them.
 - LAN discovery works on the phone's current Wi-Fi subnet. Guest Wi-Fi, client isolation, firewall settings, VPNs, or a sleeping laptop can prevent connection.

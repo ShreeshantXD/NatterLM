@@ -34,7 +34,6 @@ Checked on the Realme P3: rotation keeps an incognito chat and its running reply
 - Documents sync (`NatterProjects`): the newer file wins in both directions. A `<slug>.synced` list beside each project records what existed on both sides, and only listed, unmodified files are removed locally when they disappear from Documents. Agent deletions are still not propagated to Documents.
 - NatterCode: event stream reconnects after a drop, and the busy state comes from `/api/session/active` when a session is opened or the stream reconnects.
 - Chat: replies finished in the background are saved by `ReplyViewModel`; `MainActivity` now handles rotation and theme changes itself (`configChanges`).
-- `HubSheets.kt` (projects, library, customise, plugins, scheduled tasks) is not opened from any screen, so the GitHub, device, scheduled-task, and SAF-agent fixes have no UI path to test for new users.
 - `lintDebug` still fails on the machine-local `local.properties` path escaping, which is not app code.
 
 ## Smoothness pass (2026-12-25)
@@ -115,3 +114,11 @@ Before changing the current chat animation, read `ReplyMotion.kt` and its test, 
 - Unit tests cover the starter list, engine choice, allowed hosts, resume and file checks, the memory label, and trimming.
 - **Not checked**: no model has run yet, on a phone or an emulator. Loading, chatting, stopping, tools, the graphics chip, background downloads and memory release all need a real phone.
 - The next release is a pre-release, `v0.1.0-alpha.2`, not `v0.1.0`.
+
+## Plugins, calendar, email, scheduled tasks and the file viewer (2026-12-27)
+
+Branch `feat/plugins-and-files`, on top of `feat/on-device-models`.
+
+- Plugins, Scheduled tasks and Files are rows in the chat settings; Plugins and the document shortcuts are also in the "+" menu.
+- Checked: unit tests, and sample Office files in a desktop browser.
+- **Not checked on a phone**: everything else. Most likely to need work: how ColorOS's Clock answers a request to turn off an alarm, calendar changes reaching Google, an email account with an app password, a scheduled task while the phone sleeps, and pinch zoom in PDFs.

@@ -13,7 +13,7 @@ Status of NatterLM release readiness. Items marked **decision** need owner input
 ## Manifest, policy, permissions
 
 - [ ] Review `usesCleartextTraffic="true"`; keep for localhost + user-configured Ollama endpoints, or replace with a network security config and document.
-- [ ] `READ_CONTACTS` and `READ_CALENDAR` power device tools (not the Code agent). Play requires sensitive-permission declarations and prominent disclosure; **decision:** keep and declare, or gate/remove for first release.
+- [ ] `READ_CONTACTS`, `READ_CALENDAR` and `WRITE_CALENDAR` power device tools (not the Code agent). Play requires sensitive-permission declarations and prominent disclosure; **decision:** keep and declare, or gate/remove for first release.
 - [ ] Foreground services: `OpencodeRuntimeService` uses `specialUse|dataSync` with property "on-device coding agent runtime server". Prepare Play Console declaration/justification; `ReplyForegroundService` also uses `dataSync`. Confirm `POST_NOTIFICATIONS` runtime request flow and FGS notification behavior.
 - [ ] Confirm runtime lifecycle policy: CodeActivity auto-starts the runtime when UI is visible; the FGS idle watchdog keeps it alive while `/api/session/active` has running sessions and stops it ~60 s after the UI closes when idle. Verify on device and align the Play FGS declaration with this behavior.
 - [ ] Add Play Console forms: Data safety (prompts and file contents leave device to the selected model provider; no analytics currently), privacy policy URL, content rating, ads declaration (none), app access instructions (no login), target audience, government/financial declarations (none).

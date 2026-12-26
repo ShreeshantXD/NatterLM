@@ -14,7 +14,13 @@
 - A Tools panel in the NatterCode menu shows the most useful commands under plain names
 - NatterCode plugins, MCP servers and skills, a storage page that shows and frees space, and a context meter
 - Questions from the coding agent appear as a card you can tap to answer
-- Timers, alarms and other phone actions, each with a confirmation
+- Plugins in Chat, each with its own switch: alarms and timers, calendar, contacts, email, scheduled tasks and GitHub
+- Alarms can be set, changed and turned off in the phone's own Clock app. Android does not let apps see alarms made elsewhere
+- The model can see, add, change and delete events in the phone's calendars, including Google Calendar, and asks before every change
+- Email: search, read and send from your own account with an app password. Sending always asks first
+- Scheduled tasks: the model does something at a set time and tells you the result. Make one in the settings or by asking in a chat
+- PDF, Word, PowerPoint, Excel, web page and text files open inside the app, and a Files screen lists everything your chats made
+- After a reply has read something private, such as an email, and something from outside, the app asks before anything goes to the web
 - Font picker, and a new logo and opening animation
 - A setup screen when there is no model yet, in both chats
 - An About page with the limits of AI, all open-source licences and how to get the source code, and a short reminder below replies
@@ -24,7 +30,7 @@
 - NatterCode uses only your own models: Ollama or your API key. OpenCode's free models are gone, because OpenCode does not allow apps to offer them. Old sessions stay readable and continue with the model you choose
 - The app connects and picks your last model by itself, and looks for new models on its own
 - NatterCode starts answering much sooner with local thinking models: sessions are named by the app instead of the model
-- Every step has an icon and a plain name, and a dot-matrix animation shows when the model is thinking
+- Every step has an icon and a plain name, and a dot-matrix animation shows when the model is thinking or NatterCode is starting
 - Messages fade out behind the message box, sending closes the keyboard, and the jump-to-latest button is smaller and sits in the corner
 - NatterCode glides from its start screen into your session, without flashing an empty one
 - Saving a NatterCode project to Documents and switching projects is many times faster
