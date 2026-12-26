@@ -3,6 +3,7 @@ package dev.natter.mobile.opencode
 import android.content.Context
 import dev.natter.mobile.ApiProviderProfile
 import dev.natter.mobile.ApiProviderStore
+import dev.natter.mobile.isOpenCodeFreeModel
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -39,7 +40,7 @@ internal object OpencodeModelCatalog {
 
     fun cached(context: Context, profile: ApiProviderProfile, baseUrl: String, apiKey: String): List<String> {
         val entry = read(context.applicationContext, profile.id) ?: return emptyList()
-        return if (entry.signature == signature(baseUrl, apiKey)) entry.ids else emptyList()
+        return if (entry.signature == signature(baseUrl, apiKey)) entry.ids.filterNot { isOpenCodeFreeModel(baseUrl, it) } else emptyList()
     }
 
     fun forget(context: Context, profileId: String) {

@@ -28,7 +28,7 @@ Sources: Claude Help Center (artifacts, Docs, mobile availability), claudekit.ai
    - Natter: `OpencodeRuntimeService` is a `specialUse|dataSync` foreground service with an idle watchdog; `ReplyForegroundService` (`dataSync`) keeps chat replies alive.
 2. **CPU/RAM/thermal**
    - Phone RAM is shared with the OS and camera/UI; local model inference competes with the agent process. Long builds/tests heat the phone and trigger thermal throttling.
-   - Natter does not run local LLM weights inside the app; inference is remote (Ollama on LAN, custom OpenAI-compatible providers, or OpenCode free models).
+   - Natter does not run local LLM weights inside the app; inference is remote (Ollama on LAN, or OpenAI-compatible providers with the user's own key).
 3. **Storage & package format**
    - Runtime binaries are arm64-only (`libopencode.so`, `libgit*`, `librg.so`, `libbun.so`) plus a ~30 MB SQLite DB; debug APK with all binaries is ~200 MB. 16 KB page-size devices need 16 KB-aligned native libraries.
    - Google Play limits APK size; an embedded runtime should be trimmed, split by ABI, or downloaded via Play Asset Delivery.
@@ -43,7 +43,7 @@ Sources: Claude Help Center (artifacts, Docs, mobile availability), claudekit.ai
    - API providers meter usage per API key/account, not per device. If the same key is entered on the phone and the laptop, both draw from the same quota and the phone's requests can rate-limit the laptop and vice versa.
    - Phone keys therefore live only in `ApiProviderStore` (Android-Keystore-encrypted shared prefs, app-private). `OpencodeConfig` writes them only into `files/opencode/home/.config/opencode/opencode.json`, never into the SAF-synced project tree (`Documents/NatterLM`). Use a **separate API key/profile for the phone** so phone usage has its own limit.
    - Project sync skips `.env*`, `auth.json`, `opencode.json`, `.npmrc`, `.netrc`, `.pypirc`, `*.pem`, `*.key`, `*.p12`, `id_rsa*`, `id_ed25519*` so laptop credentials in a project folder are not mirrored onto the phone (and phone-generated secrets stay on the phone).
-   - OpenCode free models (`opencode/*`) need no key but are rate-limited by the OpenCode service; add a custom provider profile with your own key if you need predictable, separate limits.
+   - OpenCode's free models are blocked, because OpenCode does not allow apps to offer them. Every model comes from the user's own Ollama server or API key.
 7. **Tool safety**
    - Phone tools touch real device state (alarms, calendar, contacts, email). Natter gates mutations behind `ToolPermission.ASK` with a confirmation card (`describeApproval`), validates arguments, and bounds outputs.
    - Files edited by the agent can be opened from the tool row (`Open` → in-app preview; HTML renders in a WebView, other text scrolls, "Open with" hands off via FileProvider). The **Workspace** browser lists the active project's files without exposing private app storage paths.

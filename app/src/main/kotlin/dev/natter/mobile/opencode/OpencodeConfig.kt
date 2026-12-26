@@ -23,6 +23,7 @@ internal object OpencodeConfig {
         val previous = runCatching { if (file.isFile) file.readText() else null }.getOrNull()
         val root = runCatching { previous?.let { JSONObject(it) } }.getOrNull() ?: JSONObject()
         root.put("\$schema", "https://opencode.ai/config.json")
+        root.put("policies", ownProvidersOnly())
         if (root.optString("shell").isBlank()) root.put("shell", "/system/bin/sh")
 
         val prompt = runCatching {
@@ -82,6 +83,13 @@ internal object OpencodeConfig {
         if (rendered == previous) return false
         file.writeText(rendered)
         return true
+    }
+
+    /** The runtime's own provider works without a key, so only the user's providers are allowed. The last match wins. */
+    internal fun ownProvidersOnly() = JSONArray().apply {
+        listOf("*" to "deny", "ollama" to "allow", "natter-*" to "allow").forEach { (provider, effect) ->
+            put(JSONObject().put("action", "provider.use").put("resource", provider).put("effect", effect))
+        }
     }
 
     /** Copies the app's own plugin, which repairs the tool calls of small models, next to the config. */

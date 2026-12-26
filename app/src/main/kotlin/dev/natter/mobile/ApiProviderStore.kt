@@ -43,6 +43,7 @@ class ApiProviderStore(context: Context) {
         val cleanName = name.trim().take(60)
         require(cleanName.isNotBlank()) { "Enter a name for this provider." }
         require(endpoint.trim().isNotBlank()) { "Enter the provider's OpenAI-compatible base URL." }
+        require(apiKey.isNotBlank() || !isOpenCodeHost(endpoint)) { "OpenCode needs your own API key." }
         val profile = ApiProviderProfile(UUID.randomUUID().toString(), cleanName, endpoint.trim().trimEnd('/'), supportsReasoningEffort)
         val rows = JSONArray()
         val currentRows = loadRows()

@@ -23,6 +23,18 @@ import java.net.URI
 import java.util.Base64
 import java.util.concurrent.TimeUnit
 
+private val OPENCODE_FREE_MODELS = setOf("big-pickle", "grok-code", "beam-contributor")
+
+internal fun isOpenCodeHost(endpoint: String): Boolean =
+    runCatching { URI(endpoint.trim()).host?.lowercase() }.getOrNull().let { it == "opencode.ai" || it?.endsWith(".opencode.ai") == true }
+
+/**
+ * OpenCode does not let apps give their users its free models, so they are hidden and refused, also with a key.
+ * shortcut: its list has no prices, so this goes by name, add new names that don't end in "-free" by hand.
+ */
+internal fun isOpenCodeFreeModel(endpoint: String, model: String): Boolean =
+    isOpenCodeHost(endpoint) && model.substringAfterLast('/').lowercase().let { it.endsWith("-free") || it in OPENCODE_FREE_MODELS }
+
 /** Client for providers that implement the OpenAI /v1/models and /v1/chat/completions APIs. */
 class OpenAiCompatibleBackend(
     endpoint: String,
@@ -44,7 +56,7 @@ class OpenAiCompatibleBackend(
             val body = response.body?.string().orEmpty()
             if (!response.isSuccessful) throw IOException("Provider returned HTTP ${response.code}: ${body.take(500)}")
             val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
-            buildList { for (i in 0 until data.length()) data.optJSONObject(i)?.optString("id")?.takeIf(String::isNotBlank)?.let(::add) }.distinct()
+            buildList { for (i in 0 until data.length()) data.optJSONObject(i)?.optString("id")?.takeIf(String::isNotBlank)?.let(::add) }.distinct().filterNot { isOpenCodeFreeModel(baseUrl, it) }
         }
     }
 
@@ -75,6 +87,7 @@ class OpenAiCompatibleBackend(
         onToolCall: suspend (BackendToolCall) -> Unit,
         onToken: suspend (String) -> Unit,
     ): ContextUsage? {
+        if (isOpenCodeFreeModel(baseUrl, model)) throw IOException("OpenCode's free models can't be used in this app. Choose another model.")
         val messages = JSONArray()
         withContext(Dispatchers.IO) {
             turns.forEach { turn ->
