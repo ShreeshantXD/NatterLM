@@ -44,6 +44,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,8 +57,10 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.pow
+import kotlin.math.sin
 
 /** How a tool is shown to people: a picture, and plain words while it runs and once it is done. */
 internal class ToolLook(val icon: ImageVector, val running: String, val done: String)
@@ -132,6 +138,29 @@ internal fun ThinkingMatrix(working: Boolean = false) {
             val across = (column + row * 0.45f) / (GRID * 1.45f)
             fun wave(place: Float) = (0.5f + 0.5f * cos(TURN * (clock.value - place))).pow(2.4f)
             matrixDot(column, row, size.width / GRID, wave(spiral) * (1 - sweep.value) + wave(across) * sweep.value, dim, lit)
+        }
+    }
+}
+
+private const val LOADER_COLUMNS = 25
+
+/** The dot matrix as a wide loader: a ribbon of light flows through the dots from left to right and fades out at both ends. */
+@Composable
+internal fun LoadingMatrix(label: String, modifier: Modifier = Modifier) {
+    val lit = MaterialTheme.colorScheme.primary
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    val clock = matrixClock(2_600)
+    Canvas(modifier.size(150.dp, 30.dp).semantics { contentDescription = label; progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }) {
+        for (column in 0 until LOADER_COLUMNS) {
+            val x = (column + 0.5f) / LOADER_COLUMNS
+            // Whole turns of the clock, so the loop has no visible seam.
+            val height = (GRID - 1) / 2f * (1 + 0.85f * sin(TURN * (x * 1.25f - clock.value)))
+            val crest = 0.35f + 0.65f * (0.5f + 0.5f * cos(TURN * (x * 0.8f - clock.value))).pow(1.6f)
+            val edge = sin(PI.toFloat() * x).pow(0.6f)
+            for (row in 0 until GRID) {
+                val away = row - height
+                matrixDot(column, row, size.width / LOADER_COLUMNS, exp(-away * away * 0.9f) * crest * edge, dim, lit)
+            }
         }
     }
 }
