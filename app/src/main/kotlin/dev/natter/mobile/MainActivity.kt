@@ -8,7 +8,6 @@ import android.content.pm.PackageManager
 import androidx.activity.ComponentActivity
 import androidx.activity.SystemBarStyle
 import androidx.activity.enableEdgeToEdge
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.compose.setContent
 import androidx.activity.result.PickVisualMediaRequest
@@ -21,8 +20,6 @@ import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.shrinkVertically
-import androidx.compose.animation.slideInVertically
-import androidx.compose.animation.slideOutVertically
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.CubicBezierEasing
 import androidx.compose.animation.core.animateFloatAsState
@@ -53,7 +50,6 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.WindowInsets
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.imePadding
@@ -65,20 +61,20 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.itemsIndexed
-import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
-import androidx.compose.foundation.text.BasicTextField
-import androidx.compose.foundation.text.KeyboardOptions
-import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.selection.SelectionContainer
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Check
+import androidx.compose.material.icons.filled.Checklist
+import androidx.compose.material.icons.filled.Cloud
+import androidx.compose.material.icons.filled.Laptop
+import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
 import androidx.compose.material.icons.filled.Add
@@ -87,30 +83,19 @@ import androidx.compose.material.icons.filled.PhotoCamera
 import androidx.compose.material.icons.filled.Lightbulb
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.BookmarkBorder
-import androidx.compose.material.icons.filled.Bolt
 import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.ExpandMore
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.Edit
-import androidx.compose.material.icons.filled.Extension
-import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Menu
 import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.PhotoLibrary
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material.icons.filled.Schedule
-import androidx.compose.material.icons.filled.Search
 import androidx.compose.material.icons.filled.Stop
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.VisibilityOff
-import androidx.compose.material.icons.filled.Wifi
-import androidx.compose.material3.Button
-import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.AlertDialog
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
@@ -120,10 +105,7 @@ import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
-import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
-import androidx.compose.material3.NavigationDrawerItem
-import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -156,16 +138,16 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.CompositingStrategy
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.geometry.Offset
-import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.SolidColor
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.input.pointer.pointerInput
@@ -176,13 +158,11 @@ import androidx.compose.ui.viewinterop.AndroidView
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.withStyle
 import androidx.compose.ui.text.withLink
-import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.sp
 import androidx.compose.ui.unit.dp
-import dev.natter.mobile.agent.DEFAULT_WEB_TOOLS_PROMPT
 import dev.natter.mobile.agent.SafWorkspace
 import dev.natter.mobile.agent.WorkspaceEditTool
 import dev.natter.mobile.agent.WorkspaceGrepTool
@@ -210,7 +190,6 @@ import dev.natter.mobile.plugins.GitHubListReposTool
 import dev.natter.mobile.plugins.GitHubReadFileTool
 import dev.natter.mobile.search.DuckDuckGoHtmlSearchProvider
 import dev.natter.mobile.search.SafeWebFetcher
-import dev.natter.mobile.tasks.ScheduledTaskRunner
 import dev.natter.mobile.tasks.ScheduledTaskScheduler
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.layout.ContentScale
@@ -229,58 +208,72 @@ import kotlinx.coroutines.withContext
 private val Mint = Color(0xFFA6E8C4)
 private val Warning = Color(0xFFF2CB7E)
 private val XBlue = Color(0xFF1D9BF0)
-private const val AUTO_COMPACTION_THRESHOLD = 0.80f
+internal const val AUTO_COMPACTION_THRESHOLD = 0.80f
 private const val MAX_CHAT_ATTACHMENTS = 4
+private val CHAT_STARTERS = listOf(
+    Starter("Help me write a message", "Help me write a message to ", Icons.Default.Edit),
+    Starter("Explain something simply", "Explain in simple words: ", Icons.Default.Lightbulb),
+    Starter("Make a plan for my week", "Make a plan for my week. I need to ", Icons.Default.Checklist),
+)
 private fun ollamaContextWindowPreferenceKey(model: String) = "ollama_context_window_${model.ifBlank { "default" }}"
 
-private data class NatterUiPreferences(
+internal data class NatterUiPreferences(
     val theme: String = "Default",
     val textSize: String = "Default",
     val spacing: String = "Compact",
     val font: String = NATTER_FONT_DEFAULT,
 )
 
-private fun NatterUiPreferences.textScale(): Float = when (textSize) {
+internal fun natterTextScale(textSize: String): Float = when (textSize) {
     "Small" -> 0.92f
     "Large" -> 1.10f
     else -> 1f
 }
 
+/** surface is panels and menus, surfaceContainer the rows on them, surfaceContainerHighest a pressed or chosen part. */
 internal fun natterColorScheme(isDark: Boolean, themeName: String) = if (isDark) {
-    val defaultTheme = themeName == "Default"
+    val black = themeName == "Default"
+    val card = if (black) Color(0xFF1A1D21) else Color(0xFF26282C)
+    val panel = if (black) Color(0xFF0F1113) else Color(0xFF191A1D)
+    val muted = if (black) Color(0xFF929EAA) else Color(0xFFA9AAAF)
+    val ink = if (black) Color(0xFFE7E9EA) else Color(0xFFE9E9EB)
     darkColorScheme(
         primary = XBlue,
         onPrimary = Color.White,
-        background = if (defaultTheme) Color(0xFF000000) else Color(0xFF101113),
-        surface = if (defaultTheme) Color(0xFF000000) else Color(0xFF191A1D),
-        surfaceVariant = if (defaultTheme) Color(0xFF16181C) else Color(0xFF26282C),
-        surfaceContainerHigh = if (defaultTheme) Color(0xFF16181C) else Color(0xFF26282C),
-        surfaceContainerHighest = if (defaultTheme) Color(0xFF16181C) else Color(0xFF26282C),
-        onSurface = if (defaultTheme) Color(0xFFE7E9EA) else Color(0xFFE9E9EB),
-        onSurfaceVariant = if (defaultTheme) Color(0xFF8B98A5) else Color(0xFFA9AAAF),
-        secondary = if (defaultTheme) Color(0xFF8B98A5) else Color(0xFFA9AAAF),
-        outline = if (defaultTheme) Color(0xFF2F3336) else Color(0xFF3A3C41),
+        background = if (black) Color.Black else Color(0xFF101113),
+        onBackground = ink,
+        surface = panel,
+        surfaceVariant = card,
+        surfaceContainer = card,
+        surfaceContainerHigh = panel,
+        surfaceContainerHighest = if (black) Color(0xFF2A2F35) else Color(0xFF383B41),
+        onSurface = ink,
+        onSurfaceVariant = muted,
+        secondary = muted,
+        outline = if (black) Color(0xFF2A2E33) else Color(0xFF383B41),
         surfaceTint = XBlue,
-        tertiary = if (defaultTheme) Color(0xFFFFD166) else Warning,
-        error = if (defaultTheme) Color(0xFFF4212E) else Color(0xFFFF8F83),
+        tertiary = if (black) Color(0xFFFFD166) else Warning,
+        error = Color(0xFFFF6B72),
     )
 } else {
-    val defaultTheme = themeName == "Default"
     lightColorScheme(
-        primary = XBlue,
+        // Darker than the dark theme's blue, so it stays readable as text on white.
+        primary = Color(0xFF1277C4),
         onPrimary = Color.White,
-        background = if (defaultTheme) Color.White else Color(0xFFF7F7F8),
-        surface = Color.White,
-        surfaceVariant = if (defaultTheme) Color(0xFFF7F9F9) else Color(0xFFECEDEF),
-        surfaceContainerHigh = Color.White,
-        surfaceContainerHighest = if (defaultTheme) Color(0xFFF7F9F9) else Color(0xFFECEDEF),
-        onSurface = if (defaultTheme) Color(0xFF0F1419) else Color(0xFF1B1C1F),
-        onSurfaceVariant = if (defaultTheme) Color(0xFF536471) else Color(0xFF62646A),
-        secondary = if (defaultTheme) Color(0xFF536471) else Color(0xFF62646A),
-        outline = if (defaultTheme) Color(0xFFE1E8ED) else Color(0xFFD4D6DA),
+        background = Color.White,
+        onBackground = Color(0xFF0F1419),
+        surface = Color(0xFFF3F5F7),
+        surfaceVariant = Color(0xFFEDF1F4),
+        surfaceContainer = Color.White,
+        surfaceContainerHigh = Color(0xFFF3F5F7),
+        surfaceContainerHighest = Color(0xFFDDE3E8),
+        onSurface = Color(0xFF0F1419),
+        onSurfaceVariant = Color(0xFF536471),
+        secondary = Color(0xFF536471),
+        outline = Color(0xFFE1E6EA),
         surfaceTint = XBlue,
-        tertiary = if (defaultTheme) Color(0xFFB7791F) else Color(0xFF8B5C00),
-        error = if (defaultTheme) Color(0xFFF4212E) else Color(0xFFB3261E),
+        tertiary = Color(0xFF8B5C00),
+        error = Color(0xFFC4141F),
     )
 }
 
@@ -313,20 +306,17 @@ internal fun android.view.Window.requestHighestRefreshRate() {
 internal fun NatterBottomSheet(
     onDismissRequest: () -> Unit,
     containerColor: Color,
+    sheetState: androidx.compose.material3.SheetState = androidx.compose.material3.rememberModalBottomSheetState(),
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
-    val outline = MaterialTheme.colorScheme.outline
     ModalBottomSheet(
         onDismissRequest = onDismissRequest,
+        sheetState = sheetState,
         containerColor = containerColor,
+        properties = MaterialTheme.colorScheme.background.luminance().let { androidx.compose.material3.ModalBottomSheetProperties(isAppearanceLightStatusBars = it > 0.5f, isAppearanceLightNavigationBars = it > 0.5f) },
         dragHandle = {
-            // The outline marks where a black sheet starts on a black screen.
-            Box(
-                Modifier.fillMaxWidth().height(28.dp)
-                    .border(1.dp, Brush.verticalGradient(listOf(outline, Color.Transparent)), RoundedCornerShape(topStart = 28.dp, topEnd = 28.dp)),
-                contentAlignment = Alignment.Center,
-            ) {
-                Box(Modifier.size(width = 32.dp, height = 4.dp).background(outline, CircleShape))
+            Box(Modifier.fillMaxWidth().height(24.dp), contentAlignment = Alignment.Center) {
+                Box(Modifier.size(width = 36.dp, height = 4.dp).background(MaterialTheme.colorScheme.surfaceContainerHighest, CircleShape))
             }
         },
     ) {
@@ -341,7 +331,8 @@ internal fun NatterBottomSheet(
 @Composable
 internal fun natterSwitchColors() = androidx.compose.material3.SwitchDefaults.colors(
     uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,
-    uncheckedBorderColor = MaterialTheme.colorScheme.onSurfaceVariant,
+    uncheckedBorderColor = Color.Transparent,
+    uncheckedTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
 )
 
 class MainActivity : ComponentActivity() {
@@ -401,7 +392,7 @@ class MainActivity : ComponentActivity() {
                 enableEdgeToEdge(statusBarStyle = style, navigationBarStyle = style)
             }
             androidx.compose.runtime.CompositionLocalProvider(
-                LocalDensity provides Density(density.density, density.fontScale * uiPreferences.textScale()),
+                LocalDensity provides Density(density.density, density.fontScale * natterTextScale(uiPreferences.textSize)),
             ) {
                 MaterialTheme(
                     colorScheme = natterColorScheme(isDark, uiPreferences.theme),
@@ -564,6 +555,7 @@ private fun NatterScreen(
     var discoveredServers by remember { mutableStateOf(emptyList<DiscoveredOllama>()) }
     var generating by remember { mutableStateOf(false) }
     var messageText by rememberSaveable { mutableStateOf("") }
+    val composerFocus = remember { FocusRequester() }
     var pendingAttachments by remember { mutableStateOf(emptyList<ChatAttachment>()) }
     var importingAttachments by remember { mutableStateOf(false) }
     var cameraCaptureUri by rememberSaveable { mutableStateOf<String?>(null) }
@@ -575,6 +567,9 @@ private fun NatterScreen(
     var error by remember { mutableStateOf<String?>(null) }
     var showSettings by rememberSaveable { mutableStateOf(false) }
     var showModelPicker by remember { mutableStateOf(false) }
+    var showSettingsHub by remember { mutableStateOf(false) }
+    var renamingChat by remember { mutableStateOf<HistoryEntry?>(null) }
+    var deletingChat by remember { mutableStateOf<HistoryEntry?>(null) }
     var showApiProviderSheet by remember { mutableStateOf(false) }
     var apiProviders by remember { mutableStateOf(apiProviderStore.load()) }
     var activeProviderId by rememberSaveable { mutableStateOf(preferences.getString("active_provider_id", "") ?: "") }
@@ -1615,50 +1610,45 @@ private fun NatterScreen(
         launchHintAlpha.animateTo(1f, tween(durationMillis = 650, easing = launchHintEase))
         launchHeroDone = true
     }
-    BackHandler(enabled = showSettings) { showSettings = false }
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(
-                drawerContainerColor = MaterialTheme.colorScheme.surface,
-                drawerContentColor = MaterialTheme.colorScheme.onSurface,
-                drawerTonalElevation = 0.dp,
-            ) {
-                ChatDrawer(
-                    conversations = conversations,
-                    selectedId = conversationId,
-                    connected = connected,
-                    connectionLabel = activeProviderName,
-                    onClose = { scope.launch { drawerState.close() } },
-                    onNewChat = { startNewChat(); showSettings = false; scope.launch { drawerState.close() } },
-                    onOpenChat = { chat ->
-                        openChat(chat)
-                        showSettings = false
-                        scope.launch {
-                            // Laying out a long chat takes a few frames of time, so do it before the drawer starts moving.
-                            repeat(2) { androidx.compose.runtime.withFrameNanos {} }
-                            drawerState.close()
-                        }
-                    },
-                    onRenameChat = ::renameChat,
-                    onDeleteChat = ::deleteChat,
-                    onAppearance = { scope.launch { drawerState.close() }; showAppearance = true },
-                    onMemories = { scope.launch { drawerState.close() }; showMemories = true },
-                    onTemporaryChat = { startNewChat(incognito = true); scope.launch { drawerState.close() } },
-                    onCodeAgent = {
-                        scope.launch { drawerState.close() }
-                        context.startActivity(android.content.Intent(context, dev.natter.mobile.opencode.CodeActivity::class.java))
-                    },
-                    onConnectionSettings = {
-                        scope.launch { drawerState.close() }
-                        if (activeProviderId.isNotBlank()) showModelPicker = true else showSettings = true
-                    },
-                    onDisconnect = {
-                        stopGeneration(); connected = false; models = emptyList(); backend = null; showSettings = false
-                        scope.launch { drawerState.close() }
-                    },
-                )
-            }
+            NatterDrawer(
+                isCode = false,
+                entries = remember(conversations) { conversations.map { HistoryEntry(it.id, it.title, "${it.title} ${it.model}", it.updatedAt) } },
+                selectedId = conversationId,
+                onSwitchApp = {
+                    scope.launch { drawerState.close() }
+                    context.startActivity(android.content.Intent(context, dev.natter.mobile.opencode.CodeActivity::class.java))
+                },
+                onClose = { scope.launch { drawerState.close() } },
+                newLabel = "New chat",
+                onNew = { startNewChat(); scope.launch { drawerState.close() } },
+                sideIcon = Icons.Default.VisibilityOff,
+                sideLabel = "Incognito chat",
+                onSide = { startNewChat(incognito = true); scope.launch { drawerState.close() } },
+                onOpen = { id ->
+                    conversations.firstOrNull { it.id == id }?.let(::openChat)
+                    scope.launch {
+                        // Laying out a long chat takes a few frames of time, so do it before the drawer starts moving.
+                        repeat(2) { androidx.compose.runtime.withFrameNanos {} }
+                        drawerState.close()
+                    }
+                },
+                statusIcon = if (activeProviderId.isBlank()) Icons.Default.Laptop else Icons.Default.Cloud,
+                statusTitle = if (activeProviderId.isBlank()) OLLAMA_SOURCE.name else activeProviderName,
+                statusText = if (connecting) "Connecting…" else if (connected) "Connected" else "Not connected",
+                statusOn = connected,
+                onStatus = {
+                    scope.launch { drawerState.close() }
+                    if (activeProviderId.isNotBlank()) showModelPicker = true else showSettings = true
+                },
+                onSettings = { scope.launch { drawerState.close() }; showSettingsHub = true },
+                entryMenu = { entry, close ->
+                    NatterMenuItem("Rename", Icons.Default.Edit) { close(); renamingChat = entry }
+                    NatterMenuItem("Delete chat", Icons.Default.Delete, destructive = true) { close(); deletingChat = entry }
+                },
+            )
         },
     ) {
     Surface(
@@ -1676,61 +1666,29 @@ private fun NatterScreen(
                 .imePadding(),
         ) {
             Column(Modifier.fillMaxSize()) {
-            AnimatedVisibility(
-                visible = showSettings,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                enter = fadeIn(tween(natterMotionDuration(220))) + slideInVertically(tween(natterMotionDuration(220))) { it / 18 },
-                exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 18 },
-            ) {
-                Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
-                    ConnectionPanel(
-                        modifier = Modifier.fillMaxWidth(),
-                        endpoint = endpoint,
-                        onEndpointChange = { endpoint = it; discoveredServers = emptyList() },
-                        connecting = connecting,
-                        discovering = discovering,
-                        discoveredServers = discoveredServers,
-                        error = error,
-                        connected = connected,
-                        onConnect = ::connectOllama,
-                        onDiscover = ::discover,
-                        onUseServer = { server -> endpoint = server.endpoint; discoveredServers = emptyList(); connectOllama() },
-                    )
-                }
-            }
-
-            AnimatedVisibility(
-                visible = !showSettings,
-                modifier = Modifier.weight(1f).fillMaxWidth(),
-                enter = fadeIn(tween(natterMotionDuration(220))) + slideInVertically(tween(natterMotionDuration(220))) { it / 24 },
-                exit = fadeOut(tween(160)) + slideOutVertically(tween(160)) { it / 24 },
-            ) {
-                Column(Modifier.fillMaxSize()) {
                     if (chatIsEmpty) {
-                        Column(
-                            modifier = Modifier.weight(1f).fillMaxWidth().padding(horizontal = 28.dp),
-                            horizontalAlignment = Alignment.CenterHorizontally,
-                            verticalArrangement = Arrangement.Center,
+                        EmptyChat(
+                            starters = if (incognitoChat) emptyList() else CHAT_STARTERS,
+                            onPick = {
+                                messageText = it
+                                composerFocus.requestFocus()
+                            },
+                            modifier = Modifier.weight(1f).graphicsLayer { alpha = launchHintAlpha.value },
                         ) {
-                            Box(
-                                modifier = Modifier
-                                    .size(96.dp)
-                                    .onGloballyPositioned { launchLogoSlotCenter = it.boundsInWindow().center },
-                            )
-                            Spacer(Modifier.height(14.dp))
-                            Text(
-                                if (incognitoChat) "This chat is not saved or used for memory" else "How can I help you today?",
-                                style = MaterialTheme.typography.bodyMedium,
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                modifier = Modifier.graphicsLayer {
-                                    alpha = launchHintAlpha.value
-                                    val settle = 1f - launchHintAlpha.value
-                                    translationY = settle * 10.dp.toPx()
-                                    val textScale = 1f - settle * 0.04f
-                                    scaleX = textScale
-                                    scaleY = textScale
-                                },
-                            )
+                            if (incognitoChat) {
+                                NatterHero(
+                                    "Incognito chat",
+                                    subtitle = "It won't be saved, and Natter won't use your memories.",
+                                    mark = {
+                                        Box(Modifier.size(84.dp).background(MaterialTheme.colorScheme.surfaceVariant, CircleShape), contentAlignment = Alignment.Center) {
+                                            Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = Muted, modifier = Modifier.size(34.dp))
+                                        }
+                                    },
+                                )
+                            } else {
+                                // The logo itself is drawn by the opening animation, which lands on this slot.
+                                NatterHero("How can I help?", mark = { Box(Modifier.size(84.dp).onGloballyPositioned { launchLogoSlotCenter = it.boundsInWindow().center }) })
+                            }
                         }
                     } else {
                         Box(Modifier.weight(1f).fillMaxWidth()) {
@@ -1760,13 +1718,6 @@ private fun NatterScreen(
                                         onCopy = { copyText("Natter message", message.content) },
                                         onCopyCode = { code -> copyText("Natter code", code) },
                                         onRemember = { rememberMessage(message) },
-                                        onOpenSource = { url ->
-                                            if (url.startsWith("https://") || url.startsWith("http://")) {
-                                                runCatching {
-                                                    context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW, android.net.Uri.parse(url)))
-                                                }
-                                            }
-                                        },
                                         onRetry = {
                                             if (index < messages.lastIndex) regeneratingMessage = message
                                             else regenerateReply(message.id)
@@ -1788,6 +1739,7 @@ private fun NatterScreen(
                         }
                     }
                     Composer(
+                        focus = composerFocus,
                         compacting = compacting,
                         value = messageText,
                         attachments = pendingAttachments,
@@ -1807,32 +1759,10 @@ private fun NatterScreen(
                         modelAvailable = selectedModel.isNotBlank(),
                         connected = connected,
                         model = selectedModel,
-                        models = models,
-                        refreshingModels = connecting,
-                        canRefreshModels = connected && !connecting && !generating,
-                        modelPickerVisible = showModelPicker,
                         onOpenModelPicker = { showModelPicker = true },
-                        onCloseModelPicker = { showModelPicker = false },
-                        onSelectModel = {
-                            stopGeneration()
-                            selectedModel = it
-                            ollamaContextWindow = preferences.getInt(ollamaContextWindowPreferenceKey(it), 0)
-                            preferences.edit().putString("model", it).putString("model_${activeProviderId.ifBlank { "ollama" }}", it).apply()
-                            contextUsage = null
-                            showModelPicker = false
-                        },
-                        onRefreshModels = ::connect,
-                        apiProviders = apiProviders,
-                        activeProviderId = activeProviderId,
-                        providerError = error,
-                        providersEnabled = !generating && !connecting,
-                        onSelectProvider = ::selectProvider,
-                        onAddProvider = { error = null; showModelPicker = false; showApiProviderSheet = true },
-                        onDeleteProvider = ::deleteApiProvider,
                         thinkingControls = thinkingControls,
                         thinkingControlsLoading = thinkingControlsLoading,
                         thinkingEffort = thinkingEffort,
-                        onThinkingEffortChange = ::setThinkingEffort,
                         onToggleThinking = {
                             val options = thinkingControls.options
                             val offOption = options.firstOrNull { it.value.equals("false", true) || it.value.equals("none", true) || it.value.equals("off", true) }
@@ -1882,12 +1812,9 @@ private fun NatterScreen(
                         onSend = { sendMessage() },
                         onStop = ::stopGeneration,
                     )
-                }
-            }
             }
             FloatingChatControls(
                 modifier = Modifier.align(Alignment.TopCenter),
-                chatTitle = conversationTitle,
                 canDeleteChat = conversationId != null && !incognitoChat,
                 incognito = incognitoChat,
                 contextUsage = contextUsage.takeIf { activeProviderId.isBlank() },
@@ -1897,15 +1824,80 @@ private fun NatterScreen(
                 actionsExpanded = chatActionMenu,
                 onActionsExpandedChange = { chatActionMenu = it },
                 onNewChat = { chatActionMenu = false; startNewChat() },
+                onShowModels = { chatActionMenu = false; showModelPicker = true },
                 onShowSystemPrompt = { chatActionMenu = false; showSystemPrompt = true },
-                onShowMemories = { chatActionMenu = false; showMemories = true },
-                onShowAppearance = { chatActionMenu = false; showAppearance = true },
-                onShowConnection = { chatActionMenu = false; showSettings = true },
+                onShowSettings = { chatActionMenu = false; showSettingsHub = true },
                 onDeleteChat = { conversationId?.let(::deleteChat) },
             )
         }
+        // A panel opened from Settings sits on top of it, so going back lands on Settings again.
+        val closeAll: (() -> Unit)? = if (!showSettingsHub) null else {
+            {
+                showSettingsHub = false; showModelPicker = false; showSettings = false
+                showAppearance = false; showMemories = false; showSystemPrompt = false; showApiProviderSheet = false
+            }
+        }
+        if (showSettingsHub) {
+            SettingsPanel(
+                model = selectedModel,
+                ollamaStatus = if (connected && activeProviderId.isBlank()) "Connected" else "Not connected",
+                memoryStatus = if (!useMemories) "Off" else "${memories.size} saved",
+                canDisconnect = connected,
+                onModels = { showModelPicker = true },
+                onOllama = { showSettings = true },
+                onAppearance = { showAppearance = true },
+                onMemory = { showMemories = true },
+                onInstructions = { showSystemPrompt = true },
+                onDisconnect = { stopGeneration(); connected = false; models = emptyList(); backend = null },
+                onDismiss = { showSettingsHub = false },
+            )
+        }
+        if (showSettings) {
+            OllamaPanel(
+                endpoint = endpoint,
+                onEndpointChange = { endpoint = it; discoveredServers = emptyList() },
+                connecting = connecting,
+                discovering = discovering,
+                discoveredServers = discoveredServers,
+                error = error,
+                connected = connected && activeProviderId.isBlank(),
+                modelCount = models.size,
+                onConnect = ::connectOllama,
+                onDiscover = ::discover,
+                onUseServer = { server -> endpoint = server.endpoint; discoveredServers = emptyList(); connectOllama() },
+                onDismiss = { showSettings = false },
+                onCloseAll = closeAll,
+            )
+        }
+        if (showModelPicker) {
+            ModelPanel(
+                models = models,
+                selectedModel = selectedModel,
+                refreshing = connecting,
+                canRefresh = connected && !connecting && !generating,
+                onRefresh = ::connect,
+                onSelect = {
+                    stopGeneration()
+                    selectedModel = it
+                    ollamaContextWindow = preferences.getInt(ollamaContextWindowPreferenceKey(it), 0)
+                    preferences.edit().putString("model", it).putString("model_${activeProviderId.ifBlank { "ollama" }}", it).apply()
+                    contextUsage = null
+                    showModelPicker = false
+                },
+                sources = listOf(OLLAMA_SOURCE) + apiProviders.asModelSources(),
+                activeSourceId = activeProviderId,
+                sourcesEnabled = !generating && !connecting,
+                error = error,
+                onSelectSource = ::selectProvider,
+                onAddProvider = { error = null; showApiProviderSheet = true },
+                onDeleteProvider = ::deleteApiProvider,
+                onDismiss = { showModelPicker = false },
+                onCloseAll = closeAll,
+                thinking = { ThinkingSection(thinkingControls, thinkingControlsLoading, thinkingEffort, ::setThinkingEffort) },
+            )
+        }
         if (contextDetailsVisible) {
-            ModelSettingsSheet(
+            ContextPanel(
                 model = selectedModel,
                 usage = contextUsage.takeIf { activeProviderId.isBlank() },
                 contextWindow = ollamaContextWindow,
@@ -1920,21 +1912,18 @@ private fun NatterScreen(
             )
         }
         if (showAppearance) {
-            AppearanceSheet(
-                preferences = uiPreferences,
-                onDismiss = { showAppearance = false },
-                onChange = onUiPreferencesChange,
-            )
+            AppearancePanel(uiPreferences, { showAppearance = false }, closeAll, onUiPreferencesChange)
         }
         if (showApiProviderSheet) {
-            ApiProviderSheet(
+            ApiProviderPanel(
                 errorMessage = error,
                 onDismiss = { showApiProviderSheet = false },
+                onCloseAll = closeAll ?: { showApiProviderSheet = false; showModelPicker = false },
                 onSave = ::saveApiProvider,
             )
         }
         if (showMemories) {
-            MemorySheet(
+            MemoryPanel(
                 memories = memories,
                 enabled = useMemories,
                 onEnabledChange = { enabled ->
@@ -1954,10 +1943,11 @@ private fun NatterScreen(
                     }
                 },
                 onDismiss = { showMemories = false },
+                onCloseAll = closeAll,
             )
         }
         if (showSystemPrompt) {
-            SystemPromptSheet(
+            InstructionsPanel(
                 customPrompt = customSystemPrompt,
                 webToolsEnabled = webSearchEnabled,
                 webToolsPromptOverride = webToolsPromptOverride,
@@ -1975,88 +1965,62 @@ private fun NatterScreen(
                     showSystemPrompt = false
                 },
                 onDismiss = { showSystemPrompt = false },
+                onCloseAll = closeAll,
+            )
+        }
+        renamingChat?.let { chat ->
+            RenameDialog("Rename chat", chat.title, { renameChat(chat.id, it); renamingChat = null }, { renamingChat = null })
+        }
+        deletingChat?.let { chat ->
+            NatterDialog(
+                "Delete this chat?", { deletingChat = null }, "Delete", { deleteChat(chat.id); deletingChat = null },
+                "“${chat.title}” will be removed from this phone. You can't undo this.", destructive = true,
             )
         }
         if (searchDisclosureVisible) {
-            AlertDialog(
-                onDismissRequest = {
+            NatterDialog(
+                title = "Turn on web search?",
+                onDismiss = {
                     searchDisclosureVisible = false
                     pendingSendAfterDisclosure = false
                 },
-                title = { Text("Allow web search and page reading?") },
-                text = {
-                    Text(
-                        "When Web access is on, the model can send search queries to DuckDuckGo and read public http/https web pages over the internet. Queries and requested URLs leave your local network, and web content is treated as untrusted reference text. In incognito chats, search caches and sources are not saved.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    )
+                message = "The model can then search DuckDuckGo and read public web pages. Your searches and the pages it opens go over the internet, outside your Wi-Fi. Incognito chats don't save them.",
+                confirmLabel = "Turn on",
+                onConfirm = {
+                    searchDisclosureAccepted = true
+                    webSearchEnabled = true
+                    searchDisclosureVisible = false
+                    preferences.edit()
+                        .putBoolean("web_search_disclosure_accepted", true)
+                        .putBoolean("web_search_enabled", true)
+                        .apply()
+                    if (pendingSendAfterDisclosure) {
+                        pendingSendAfterDisclosure = false
+                        sendMessage()
+                    }
                 },
-                confirmButton = {
-                    TextButton(
-                        onClick = {
-                            searchDisclosureAccepted = true
-                            webSearchEnabled = true
-                            searchDisclosureVisible = false
-                            preferences.edit()
-                                .putBoolean("web_search_disclosure_accepted", true)
-                                .putBoolean("web_search_enabled", true)
-                                .apply()
-                            if (pendingSendAfterDisclosure) {
-                                pendingSendAfterDisclosure = false
-                                sendMessage()
-                            }
-                        },
-                    ) { Text("Turn on") }
-                },
-                dismissButton = {
-                    TextButton(
-                        onClick = {
-                            searchDisclosureVisible = false
-                            pendingSendAfterDisclosure = false
-                            webSearchEnabled = false
-                            preferences.edit().putBoolean("web_search_enabled", false).apply()
-                        },
-                    ) { Text("Not now") }
+                dismissLabel = "Not now",
+                onDismissButton = {
+                    searchDisclosureVisible = false
+                    pendingSendAfterDisclosure = false
+                    webSearchEnabled = false
+                    preferences.edit().putBoolean("web_search_enabled", false).apply()
                 },
             )
         }
         editingMessage?.let { message ->
-            AlertDialog(
-                onDismissRequest = { editingMessage = null },
-                title = { Text("Edit message") },
-                text = {
-                    Column {
-                        Text("This replaces the message and removes every later message in this chat.", color = Muted)
-                        Spacer(Modifier.height(12.dp))
-                        OutlinedTextField(
-                            value = editDraft,
-                            onValueChange = { editDraft = it },
-                            modifier = Modifier.fillMaxWidth(),
-                            minLines = 3,
-                            maxLines = 8,
-                        )
-                    }
-                },
-                confirmButton = {
-                    TextButton(
-                        enabled = editDraft.isNotBlank() && !generating && connected,
-                        onClick = {
-                            editAndResend(message.id, editDraft)
-                            editingMessage = null
-                        },
-                    ) { Text("Edit and resend") }
-                },
-                dismissButton = { TextButton(onClick = { editingMessage = null }) { Text("Cancel") } },
-            )
+            NatterDialog(
+                "Edit message", { editingMessage = null }, "Send again",
+                { editAndResend(message.id, editDraft); editingMessage = null },
+                "Everything after this message will be replaced.",
+                confirmEnabled = editDraft.isNotBlank() && !generating && connected,
+            ) { PanelField(editDraft, { editDraft = it }, "Your message", minLines = 3, maxLines = 8) }
         }
         regeneratingMessage?.let { message ->
-            AlertDialog(
-                onDismissRequest = { regeneratingMessage = null },
-                title = { Text("Regenerate this response?") },
-                text = { Text("This replaces the answer and removes every later message in this chat.") },
-                confirmButton = {
-                    TextButton(onClick = { regenerateReply(message.id); regeneratingMessage = null }) { Text("Regenerate") }
-                },
-                dismissButton = { TextButton(onClick = { regeneratingMessage = null }) { Text("Cancel") } },
+            NatterDialog(
+                "Try this reply again?", { regeneratingMessage = null }, "Try again",
+                { regenerateReply(message.id); regeneratingMessage = null },
+                "The reply and everything after it will be replaced.",
             )
         }
         pendingToolApproval?.let { pending ->
@@ -2070,11 +2034,11 @@ private fun NatterScreen(
         // Launch logo overlay in a full-window layer: it is visible on the very first frame at
         // window centre (no hidden-alpha frame, no dependence on measured layout), then eases
         // into the measured empty-chat slot.
-        if (chatIsEmpty && !showSettings) {
+        if (chatIsEmpty && !incognitoChat) {
             Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 Box(
                     modifier = Modifier
-                        .size(96.dp)
+                        .size(84.dp)
                         .graphicsLayer {
                             val progress = launchLogoProgress.value
                             val slot = launchLogoSlotCenter
@@ -2086,15 +2050,9 @@ private fun NatterScreen(
                                 translationX = (slot.x - root.x) * progress
                                 translationY = (slot.y - root.y) * progress
                             }
-                            shape = RoundedCornerShape(24.dp)
-                            clip = true
                         },
                 ) {
-                    Image(
-                        imageVector = NatterLogo,
-                        contentDescription = "NatterLM",
-                        modifier = Modifier.fillMaxSize(),
-                    )
+                    NatterMark(84.dp, Modifier.semantics { contentDescription = "NatterLM" })
                 }
             }
         }
@@ -2106,7 +2064,6 @@ private fun NatterScreen(
 internal fun NatterMenu(
     expanded: Boolean,
     onDismissRequest: () -> Unit,
-    title: String? = null,
     offset: androidx.compose.ui.unit.DpOffset = androidx.compose.ui.unit.DpOffset.Zero,
     content: @Composable androidx.compose.foundation.layout.ColumnScope.() -> Unit,
 ) {
@@ -2114,22 +2071,12 @@ internal fun NatterMenu(
         expanded = expanded,
         onDismissRequest = onDismissRequest,
         offset = offset,
-        modifier = Modifier.widthIn(min = 236.dp, max = 288.dp),
-        shape = natterShape(22.dp),
-        containerColor = MaterialTheme.colorScheme.surface,
-        tonalElevation = 2.dp,
+        modifier = Modifier.widthIn(min = 220.dp, max = 288.dp),
+        shape = RoundedCornerShape(20.dp),
+        containerColor = MaterialTheme.colorScheme.surfaceContainer,
+        tonalElevation = 0.dp,
         border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
-        if (title != null) {
-            Text(
-                title,
-                modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 14.dp, bottom = 7.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.titleSmall,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis,
-            )
-        }
         content()
     }
 }
@@ -2168,46 +2115,6 @@ internal fun NatterMenuItem(
 }
 
 @Composable
-private fun AttachmentMenuItem(
-    label: String,
-    icon: ImageVector,
-    enabled: Boolean,
-    onClick: () -> Unit,
-) {
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .clip(natterShape(20.dp))
-            .clickable(enabled = enabled, onClick = onClick)
-            .padding(horizontal = 8.dp, vertical = 5.dp),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(12.dp),
-    ) {
-        Surface(
-            modifier = Modifier.size(44.dp),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.75f)),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(
-                    icon,
-                    contentDescription = null,
-                    tint = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
-                    modifier = Modifier.size(22.dp),
-                )
-            }
-        }
-        Text(
-            label,
-            color = MaterialTheme.colorScheme.onSurface.copy(alpha = if (enabled) 1f else 0.38f),
-            style = MaterialTheme.typography.bodyLarge,
-            fontWeight = FontWeight.Medium,
-        )
-    }
-}
-
-@Composable
 internal fun NatterMenuDivider() {
     HorizontalDivider(
         color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f),
@@ -2243,7 +2150,6 @@ internal fun ThinkingStatusIndicator(status: MessageStatus, thinking: Boolean) {
 @Composable
 private fun FloatingChatControls(
     modifier: Modifier = Modifier,
-    chatTitle: String,
     canDeleteChat: Boolean,
     incognito: Boolean,
     contextUsage: ContextUsage?,
@@ -2253,28 +2159,18 @@ private fun FloatingChatControls(
     actionsExpanded: Boolean,
     onActionsExpandedChange: (Boolean) -> Unit,
     onNewChat: () -> Unit,
+    onShowModels: () -> Unit,
     onShowSystemPrompt: () -> Unit,
-    onShowMemories: () -> Unit,
-    onShowAppearance: () -> Unit,
-    onShowConnection: () -> Unit,
+    onShowSettings: () -> Unit,
     onDeleteChat: () -> Unit,
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
     Row(
-        modifier = modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background, Color.Transparent))).height(52.dp).padding(horizontal = 12.dp),
+        modifier = modifier.fillMaxWidth().background(androidx.compose.ui.graphics.Brush.verticalGradient(listOf(MaterialTheme.colorScheme.background, Color.Transparent))).height(56.dp).padding(horizontal = 12.dp),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
-        Surface(
-            modifier = Modifier.size(42.dp).clip(CircleShape).clickable(onClick = onOpenChats),
-            shape = CircleShape,
-            color = MaterialTheme.colorScheme.surfaceVariant,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-        ) {
-            Box(contentAlignment = Alignment.Center) {
-                Icon(Icons.Default.Menu, contentDescription = "Open chat sidebar", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
-            }
-        }
+        TopCircleButton(Icons.Default.Menu, "Open menu", onOpenChats)
         if (incognito) {
             Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
@@ -2287,27 +2183,17 @@ private fun FloatingChatControls(
         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(8.dp)) {
             FloatingModelSettingsButton(contextUsage, onShowModelSettings)
             Box {
-                Surface(
-                    modifier = Modifier.size(42.dp).clip(CircleShape).clickable { onActionsExpandedChange(true) },
-                    shape = CircleShape,
-                    color = MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
-                ) {
-                    Box(contentAlignment = Alignment.Center) {
-                        Icon(Icons.Default.MoreVert, contentDescription = "Chat options", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(21.dp))
-                    }
-                }
-                NatterMenu(actionsExpanded, { onActionsExpandedChange(false) }, title = chatTitle.ifBlank { "Chat options" }) {
+                TopCircleButton(Icons.Default.MoreVert, "Chat options") { onActionsExpandedChange(true) }
+                NatterMenu(actionsExpanded, { onActionsExpandedChange(false) }) {
                     NatterMenuItem("New chat", Icons.Default.Add) { onActionsExpandedChange(false); onNewChat() }
                     NatterMenuItem(if (incognito) "Exit incognito chat" else "Incognito chat", Icons.Default.VisibilityOff) {
                         onActionsExpandedChange(false)
                         onIncognito()
                     }
                     NatterMenuDivider()
-                    NatterMenuItem("System prompt", Icons.Default.Tune) { onShowSystemPrompt() }
-                    NatterMenuItem("Memory", Icons.Default.BookmarkBorder) { onShowMemories() }
-                    NatterMenuItem("Theme", Icons.Default.Settings) { onShowAppearance() }
-                    NatterMenuItem("Model sources", Icons.Default.Wifi) { onShowConnection() }
+                    NatterMenuItem("Models", Icons.Default.Memory) { onShowModels() }
+                    NatterMenuItem("Instructions", Icons.Default.Tune) { onShowSystemPrompt() }
+                    NatterMenuItem("Settings", Icons.Default.Settings) { onShowSettings() }
                     if (canDeleteChat) {
                         NatterMenuDivider()
                         NatterMenuItem("Delete chat", Icons.Default.Delete, destructive = true) {
@@ -2320,17 +2206,7 @@ private fun FloatingChatControls(
         }
     }
     if (confirmDelete) {
-        AlertDialog(
-            onDismissRequest = { confirmDelete = false },
-            title = { Text("Delete chat?") },
-            text = { Text("This chat will be permanently deleted from this phone.") },
-            confirmButton = {
-                TextButton(onClick = { confirmDelete = false; onDeleteChat() }) {
-                    Text("Delete", color = MaterialTheme.colorScheme.error)
-                }
-            },
-            dismissButton = { TextButton(onClick = { confirmDelete = false }) { Text("Cancel") } },
-        )
+        NatterDialog("Delete this chat?", { confirmDelete = false }, "Delete", { confirmDelete = false; onDeleteChat() }, "It will be removed from this phone. You can't undo this.", destructive = true)
     }
 }
 
@@ -2412,115 +2288,6 @@ internal fun AssistantTypingDots(
 }
 
 @Composable
-private fun ConnectionPanel(
-    modifier: Modifier = Modifier,
-    endpoint: String,
-    onEndpointChange: (String) -> Unit,
-    connecting: Boolean,
-    discovering: Boolean,
-    discoveredServers: List<DiscoveredOllama>,
-    error: String?,
-    connected: Boolean,
-    onConnect: () -> Unit,
-    onDiscover: () -> Unit,
-    onUseServer: (DiscoveredOllama) -> Unit,
-) {
-    val Ink = MaterialTheme.colorScheme.onPrimary
-    val Panel = MaterialTheme.colorScheme.surface
-    val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
-    val Mint = MaterialTheme.colorScheme.primary
-    val Muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Card(
-        modifier = modifier
-            .fillMaxWidth()
-            .padding(horizontal = 18.dp, vertical = 12.dp)
-            .animateContentSize(),
-        shape = natterShape(28.dp),
-        colors = CardDefaults.cardColors(containerColor = Panel),
-    ) {
-        Column(Modifier.verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(22.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Box(Modifier.size(48.dp).clip(natterShape(17.dp)).background(SoftPanel), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Default.Wifi, contentDescription = null, tint = Mint, modifier = Modifier.size(23.dp))
-                }
-                Spacer(Modifier.width(14.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(if (connected) "Connection settings" else "Your model, your network", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text(if (connected) "Manage your Ollama server" else "Connect to Ollama on your laptop", color = Muted, style = MaterialTheme.typography.bodySmall)
-                }
-            }
-            Spacer(Modifier.height(12.dp))
-            Text(
-                "Your model stays on your computer. Chats travel over your local Wi-Fi and never use a cloud service.",
-                color = Muted,
-                style = MaterialTheme.typography.bodyMedium,
-            )
-            Spacer(Modifier.height(20.dp))
-            OutlinedTextField(
-                value = endpoint,
-                onValueChange = onEndpointChange,
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Laptop Ollama address") },
-                placeholder = { Text("http://192.168.1.20:11434") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                keyboardActions = KeyboardActions(onDone = { onConnect() }),
-                shape = natterShape(16.dp),
-            )
-            AnimatedVisibility(visible = error != null, enter = fadeIn(tween(160)), exit = fadeOut(tween(120))) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(top = 12.dp),
-                    shape = natterShape(14.dp),
-                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.10f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.25f)),
-                ) {
-                    Text(error.orEmpty(), color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-            Button(
-                onClick = onConnect,
-                enabled = endpoint.isNotBlank() && !connecting,
-                modifier = Modifier.fillMaxWidth().height(54.dp),
-                shape = natterShape(18.dp),
-                colors = ButtonDefaults.buttonColors(containerColor = Mint, contentColor = Ink),
-            ) {
-                if (connecting) CircularProgressIndicator(Modifier.size(19.dp), strokeWidth = 2.dp, color = Ink)
-                else Icon(if (connected) Icons.Default.Refresh else Icons.Default.Check, contentDescription = null)
-                Spacer(Modifier.width(8.dp))
-                Text(if (connecting) "Checking…" else if (connected) "Refresh models" else "Test connection")
-            }
-            TextButton(onClick = onDiscover, enabled = !discovering && !connecting, modifier = Modifier.fillMaxWidth().height(48.dp)) {
-                if (discovering) CircularProgressIndicator(Modifier.size(17.dp), strokeWidth = 2.dp, color = Mint)
-                else Icon(Icons.Default.Wifi, contentDescription = null, tint = Mint)
-                Spacer(Modifier.width(8.dp))
-                Text(if (discovering) "Searching this Wi-Fi…" else "Find Ollama on this Wi-Fi", color = Mint)
-            }
-            discoveredServers.forEach { server ->
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(top = 4.dp).clickable { onUseServer(server) },
-                    shape = natterShape(14.dp),
-                    color = SoftPanel,
-                ) {
-                    Column(Modifier.padding(horizontal = 14.dp, vertical = 10.dp)) {
-                        Text(server.endpoint, color = Mint, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium)
-                        Text("${server.modelCount} installed models · Tap to connect", color = Muted, style = MaterialTheme.typography.labelSmall)
-                    }
-                }
-            }
-            Spacer(Modifier.height(16.dp))
-            Surface(shape = natterShape(14.dp), color = SoftPanel) {
-                Row(Modifier.fillMaxWidth().padding(12.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.Wifi, contentDescription = null, tint = Mint, modifier = Modifier.size(18.dp))
-                    Spacer(Modifier.width(9.dp))
-                    Text("Keep your phone and laptop on the same Wi-Fi. Internet is not needed.", color = Muted, style = MaterialTheme.typography.labelSmall)
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun MessageBubble(
     message: ChatMessage,
     generating: Boolean,
@@ -2530,7 +2297,6 @@ private fun MessageBubble(
     onCopy: () -> Unit,
     onCopyCode: (String) -> Unit,
     onRemember: () -> Unit,
-    onOpenSource: (String) -> Unit = {},
     onRetry: () -> Unit,
     onEdit: () -> Unit,
 ) {
@@ -2584,18 +2350,13 @@ private fun MessageBubble(
     }
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = if (isUser) Arrangement.End else Arrangement.Start) {
         Column(Modifier.fillMaxWidth(if (isUser) 0.96f else 1f)) {
-            if (!isUser) {
-                Text(
-                    message.model ?: "Assistant",
-                    color = Muted,
-                    style = MaterialTheme.typography.labelSmall,
-                    modifier = Modifier.padding(start = 2.dp, bottom = 5.dp),
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis,
+            if (!isUser) ReplyPartVisibility(activityInProgress || effectiveSteps.isNotEmpty()) {
+                ReplyActivity(
+                    id = message.id,
+                    label = if (activityInProgress) toolStatus?.takeIf { it.isNotBlank() } ?: "Thinking..." else formatReplySummary(thinkingElapsedSeconds, effectiveSteps),
+                    live = activityInProgress,
+                    steps = effectiveSteps,
                 )
-                ReplyPartVisibility(activityInProgress && effectiveSteps.isEmpty()) {
-                    ActivityWaitingRow(toolStatus?.takeIf { it.isNotBlank() } ?: "Thinking...")
-                }
             }
             Surface(
                 color = if (isUser) SoftPanel else Color.Transparent,
@@ -2612,58 +2373,10 @@ private fun MessageBubble(
                             modifier = Modifier.padding(bottom = if (message.content.isNotBlank()) 8.dp else 0.dp),
                         )
                     }
-                    if (!isUser && effectiveSteps.isNotEmpty()) {
-                        val toolCount = effectiveSteps.count { it.kind == ActivityStepKind.TOOL }
-                        val headerLabel = when {
-                            !toolStatus.isNullOrBlank() -> toolStatus
-                            activityInProgress -> "Thinking..."
-                            else -> formatCompletedActivityHeader(thinkingElapsedSeconds, toolCount)
-                        }
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .animateContentSize(animationSpec = androidx.compose.animation.core.spring(stiffness = 900f))
-                                .padding(bottom = if (message.content.isNotBlank()) 10.dp else 0.dp),
-                        ) {
-                            Row(
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .padding(horizontal = 2.dp, vertical = 6.dp),
-                                verticalAlignment = Alignment.CenterVertically,
-                            ) {
-                                ThinkingStatusIndicator(message.status, activityInProgress)
-                                Spacer(Modifier.width(8.dp))
-                                if (activityInProgress) {
-                                    ActiveShimmerLabel(headerLabel, Modifier.weight(1f))
-                                } else {
-                                    Text(
-                                        headerLabel,
-                                        modifier = Modifier.weight(1f),
-                                        color = Muted,
-                                        style = MaterialTheme.typography.labelLarge,
-                                        fontWeight = FontWeight.Medium,
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                }
-                            }
-                            ActivityStepsColumn(
-                                steps = effectiveSteps,
-                                modifier = Modifier.padding(start = 2.dp, end = 2.dp, bottom = 8.dp),
-                            )
-                        }
-                    }
                     if (message.content.isNotBlank()) {
                         SelectionContainer {
                             MarkdownMessage(message.content, onCopyCode, reveal)
                         }
-                    }
-                    ReplyPartVisibility(!isUser && replySettled && message.sources.isNotEmpty()) {
-                        SourceChipsRow(
-                            sources = message.sources,
-                            onOpenSource = onOpenSource,
-                            modifier = Modifier.padding(top = 10.dp),
-                        )
                     }
                     if (replySettled) when (message.status) {
                         MessageStatus.STOPPED -> Text("Stopped · partial reply kept.", color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(top = 8.dp))
@@ -2732,6 +2445,9 @@ private fun MessageBubble(
                                 Text("Retry", color = Muted, style = MaterialTheme.typography.labelSmall)
                             }
                         }
+                    }
+                    if (!isUser && message.model != null) {
+                        Text(message.model, color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
             }
@@ -3153,404 +2869,21 @@ private fun syntaxHighlightedCode(code: String, language: String): AnnotatedStri
     } }
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun ChatHistorySheet(
-    conversations: List<LocalConversation>,
-    selectedId: String?,
-    onDismiss: () -> Unit,
-    onNewChat: () -> Unit,
-    onOpenChat: (LocalConversation) -> Unit,
-    onRenameChat: (String, String) -> Unit,
-    onDeleteChat: (String) -> Unit,
-) {
-    val Panel = MaterialTheme.colorScheme.surface
-    val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
-    val Muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val Mint = MaterialTheme.colorScheme.primary
-    var editingChat by remember { mutableStateOf<LocalConversation?>(null) }
-    var deletingChat by remember { mutableStateOf<LocalConversation?>(null) }
-    var editedTitle by rememberSaveable { mutableStateOf("") }
-
-    NatterBottomSheet(onDismissRequest = onDismiss, containerColor = Panel) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(bottom = 28.dp)) {
-            Row(
-                modifier = Modifier.fillMaxWidth(),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween,
-            ) {
-                Column {
-                    Text("Your chats", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-                    Text("Saved locally on this phone", color = Muted, style = MaterialTheme.typography.labelSmall)
-                }
-                TextButton(onClick = onNewChat) {
-                    Icon(Icons.Default.Add, contentDescription = null, tint = Mint)
-                    Spacer(Modifier.width(4.dp))
-                    Text("New chat", color = Mint)
-                }
-            }
-            if (conversations.isEmpty()) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(top = 18.dp),
-                    shape = natterShape(18.dp),
-                    color = SoftPanel,
-                ) {
-                    Text("Your saved conversations will appear here.", color = Muted, modifier = Modifier.padding(18.dp), style = MaterialTheme.typography.bodyMedium)
-                }
-            } else {
-                LazyColumn(modifier = Modifier.fillMaxWidth().height(420.dp).padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    items(conversations, key = { it.id }) { chat ->
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().animateContentSize(tween(160)).clickable { onOpenChat(chat) },
-                            shape = natterShape(17.dp),
-                            color = if (chat.id == selectedId) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
-                            border = BorderStroke(1.dp, if (chat.id == selectedId) MaterialTheme.colorScheme.primary.copy(alpha = 0.24f) else Color.Transparent),
-                        ) {
-                            Row(Modifier.padding(start = 12.dp, end = 4.dp, top = 6.dp, bottom = 6.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Column(Modifier.weight(1f).padding(end = 8.dp)) {
-                                    Text(chat.title, maxLines = 1, overflow = TextOverflow.Ellipsis, fontWeight = if (chat.id == selectedId) FontWeight.SemiBold else FontWeight.Medium)
-                                    Text(chat.model.ifBlank { "No model selected" }, maxLines = 1, color = Muted, style = MaterialTheme.typography.labelSmall)
-                                }
-                                IconButton(onClick = { editingChat = chat; editedTitle = chat.title }) {
-                                    Icon(Icons.Default.Edit, contentDescription = "Rename ${chat.title}", tint = Muted)
-                                }
-                                IconButton(onClick = { deletingChat = chat }) {
-                                    Icon(Icons.Default.Delete, contentDescription = "Delete ${chat.title}", tint = Muted)
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-    }
-
-    editingChat?.let { chat ->
-        AlertDialog(
-            onDismissRequest = { editingChat = null },
-            title = { Text("Rename chat") },
-            text = {
-                OutlinedTextField(
-                    value = editedTitle,
-                    onValueChange = { editedTitle = it },
-                    singleLine = true,
-                    label = { Text("Chat name") },
-                )
-            },
-            confirmButton = {
-                TextButton(onClick = { onRenameChat(chat.id, editedTitle); editingChat = null }) { Text("Save") }
-            },
-            dismissButton = {
-                TextButton(onClick = { editingChat = null }) { Text("Cancel") }
-            },
-        )
-    }
-
-    deletingChat?.let { chat ->
-        AlertDialog(
-            onDismissRequest = { deletingChat = null },
-            title = { Text("Delete chat?") },
-            text = { Text("\"${chat.title}\" will be permanently deleted from this phone.") },
-            confirmButton = {
-                TextButton(onClick = { onDeleteChat(chat.id); deletingChat = null }) { Text("Delete") }
-            },
-            dismissButton = { TextButton(onClick = { deletingChat = null }) { Text("Cancel") } },
-        )
-    }
-}
-
-@Composable
-private fun ChatDrawer(
-    conversations: List<LocalConversation>,
-    selectedId: String?,
-    connected: Boolean,
-    connectionLabel: String,
-    onClose: () -> Unit,
-    onNewChat: () -> Unit,
-    onOpenChat: (LocalConversation) -> Unit,
-    onRenameChat: (String, String) -> Unit,
-    onDeleteChat: (String) -> Unit,
-    onAppearance: () -> Unit,
-    onMemories: () -> Unit,
-    onTemporaryChat: () -> Unit,
-    onCodeAgent: () -> Unit,
-    onConnectionSettings: () -> Unit,
-    onDisconnect: () -> Unit,
-) {
-    var renameTarget by remember { mutableStateOf<LocalConversation?>(null) }
-    var deleteTarget by remember { mutableStateOf<LocalConversation?>(null) }
-    var draftTitle by rememberSaveable { mutableStateOf("") }
-    var searchQuery by rememberSaveable { mutableStateOf("") }
-    val visibleConversations = remember(conversations, searchQuery) {
-        if (searchQuery.isBlank()) conversations
-        else conversations.filter { it.title.contains(searchQuery.trim(), ignoreCase = true) || it.model.contains(searchQuery.trim(), ignoreCase = true) }
-    }
-    val selectedContainer = MaterialTheme.colorScheme.primary.copy(alpha = 0.11f)
-    val selectedBorder = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f)
-    Column(Modifier.fillMaxSize().padding(horizontal = 14.dp, vertical = 10.dp)) {
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 2.dp, top = 4.dp, bottom = 18.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Column(Modifier.weight(1f)) {
-                Text("NatterLM", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold, letterSpacing = (-0.35).sp)
-                Text("Private chat history", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-            IconButton(onClick = onClose, modifier = Modifier.size(40.dp)) {
-                Icon(Icons.Default.Close, contentDescription = "Close chat drawer", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-            }
-        }
-        Button(
-            onClick = onNewChat,
-            modifier = Modifier.fillMaxWidth().height(50.dp),
-            shape = natterShape(16.dp),
-            colors = ButtonDefaults.buttonColors(containerColor = MaterialTheme.colorScheme.primary, contentColor = MaterialTheme.colorScheme.onPrimary),
-            contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 16.dp),
-        ) {
-            Icon(Icons.Default.Add, contentDescription = null, modifier = Modifier.size(19.dp))
-            Spacer(Modifier.width(10.dp))
-            Text("New chat", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.weight(1f))
-        }
-        NavigationDrawerItem(
-            label = { Text("Incognito chat", style = MaterialTheme.typography.bodyMedium) },
-            selected = false,
-            onClick = onTemporaryChat,
-            icon = { Icon(Icons.Default.VisibilityOff, contentDescription = null) },
-            shape = natterShape(16.dp),
-            colors = androidx.compose.material3.NavigationDrawerItemDefaults.colors(
-                unselectedContainerColor = Color.Transparent,
-                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            ),
-        )
-        NavigationDrawerItem(
-            label = { Text("Code agent · beta", style = MaterialTheme.typography.bodyMedium) },
-            selected = false,
-            onClick = onCodeAgent,
-            icon = { Icon(Icons.Default.Code, contentDescription = null) },
-            shape = natterShape(16.dp),
-            colors = androidx.compose.material3.NavigationDrawerItemDefaults.colors(
-                unselectedContainerColor = Color.Transparent,
-                unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            ),
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(start = 8.dp, end = 6.dp, top = 16.dp, bottom = 8.dp),
-            verticalAlignment = Alignment.CenterVertically,
-        ) {
-            Text("Chats", style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            Spacer(Modifier.weight(1f))
-            Text("${visibleConversations.size}", style = MaterialTheme.typography.labelMedium, color = MaterialTheme.colorScheme.onSurfaceVariant)
-        }
-        Surface(
-            modifier = Modifier.fillMaxWidth().height(46.dp),
-            shape = natterShape(14.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.72f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)),
-        ) {
-            Row(Modifier.fillMaxSize().padding(start = 12.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Search, contentDescription = null, tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(19.dp))
-                Spacer(Modifier.width(9.dp))
-                Box(Modifier.weight(1f), contentAlignment = Alignment.CenterStart) {
-                    if (searchQuery.isBlank()) {
-                        Text("Search chats", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodyMedium)
-                    }
-                    BasicTextField(
-                        value = searchQuery,
-                        onValueChange = { searchQuery = it },
-                        singleLine = true,
-                        textStyle = MaterialTheme.typography.bodyMedium.copy(color = MaterialTheme.colorScheme.onSurface),
-                        cursorBrush = SolidColor(MaterialTheme.colorScheme.primary),
-                        modifier = Modifier.fillMaxWidth(),
-                    )
-                }
-                if (searchQuery.isNotBlank()) {
-                    IconButton(onClick = { searchQuery = "" }, modifier = Modifier.size(38.dp)) {
-                        Icon(Icons.Default.Close, contentDescription = "Clear chat search", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                    }
-                }
-            }
-        }
-        if (conversations.isEmpty()) {
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
-                shape = natterShape(16.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.45f)),
-            ) {
-                Text("Saved chats will appear here.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(14.dp))
-            }
-            Spacer(Modifier.weight(1f))
-        } else if (visibleConversations.isEmpty()) {
-            Column(Modifier.weight(1f).fillMaxWidth().padding(horizontal = 12.dp, vertical = 18.dp)) {
-                Text("No matching chats", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                Text("Try another title or model name.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 3.dp))
-            }
-        } else {
-            LazyColumn(
-                modifier = Modifier.weight(1f).fillMaxWidth().padding(top = 4.dp),
-                verticalArrangement = Arrangement.spacedBy(2.dp),
-                contentPadding = androidx.compose.foundation.layout.PaddingValues(bottom = 8.dp),
-            ) {
-                items(visibleConversations, key = { it.id }) { chat ->
-                    var actionsExpanded by remember(chat.id) { mutableStateOf(false) }
-                    val selected = chat.id == selectedId
-                    Box(
-                        if (selected) Modifier.fillMaxWidth().background(selectedContainer, natterShape(13.dp)).border(1.dp, selectedBorder, natterShape(13.dp))
-                        else Modifier.fillMaxWidth(),
-                    ) {
-                        Row(Modifier.padding(start = 9.dp, end = 3.dp, top = 3.dp, bottom = 3.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Column(
-                                modifier = Modifier.weight(1f).clip(natterShape(10.dp)).clickable { onOpenChat(chat) }.padding(horizontal = 9.dp, vertical = 9.dp),
-                            ) {
-                                Text(chat.title, maxLines = 1, overflow = TextOverflow.Ellipsis, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium)
-                                Text(chat.model.ifBlank { "No model selected" }, maxLines = 1, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                            }
-                            Box {
-                                IconButton(onClick = { actionsExpanded = true }, modifier = Modifier.size(36.dp)) {
-                                    Icon(Icons.Default.MoreVert, contentDescription = "Actions for ${chat.title}", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                                }
-                                NatterMenu(actionsExpanded, { actionsExpanded = false }, title = chat.title) {
-                                    NatterMenuItem("Rename chat", Icons.Default.Edit) { actionsExpanded = false; renameTarget = chat; draftTitle = chat.title }
-                                    NatterMenuDivider()
-                                    NatterMenuItem("Delete chat", Icons.Default.Delete, destructive = true) { actionsExpanded = false; deleteTarget = chat }
-                                }
-                            }
-                        }
-                    }
-                }
-            }
-        }
-        androidx.compose.material3.HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.55f), modifier = Modifier.padding(top = 7.dp, bottom = 10.dp))
-        Surface(
-            modifier = Modifier.fillMaxWidth().clip(natterShape(15.dp)).clickable(onClick = onConnectionSettings),
-            shape = natterShape(15.dp),
-            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.66f),
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.72f)),
-        ) {
-            Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                Icon(Icons.Default.Wifi, contentDescription = null, tint = if (connected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                Spacer(Modifier.width(10.dp))
-                Column(Modifier.weight(1f)) {
-                    Text(if (connected) "$connectionLabel ready" else "No model source connected", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium)
-                    Text(if (connected) "Manage models and sources" else "Choose a source to start chatting", style = MaterialTheme.typography.labelSmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        }
-        Row(Modifier.fillMaxWidth().padding(top = 8.dp), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-            NavigationDrawerItem(
-                label = { Text("Theme", style = MaterialTheme.typography.labelMedium) },
-                selected = false,
-                onClick = onAppearance,
-                icon = { Icon(Icons.Default.Settings, contentDescription = null) },
-                modifier = Modifier.weight(1f),
-                shape = natterShape(15.dp),
-                colors = androidx.compose.material3.NavigationDrawerItemDefaults.colors(
-                    unselectedContainerColor = Color.Transparent,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-            )
-            NavigationDrawerItem(
-                label = { Text("Memory", style = MaterialTheme.typography.labelMedium) },
-                selected = false,
-                onClick = onMemories,
-                icon = { Icon(Icons.Default.BookmarkBorder, contentDescription = null) },
-                modifier = Modifier.weight(1f),
-                shape = natterShape(15.dp),
-                colors = androidx.compose.material3.NavigationDrawerItemDefaults.colors(
-                    unselectedContainerColor = Color.Transparent,
-                    unselectedTextColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                    unselectedIconColor = MaterialTheme.colorScheme.onSurfaceVariant,
-                ),
-            )
-        }
-        if (connected) {
-            TextButton(onClick = onDisconnect, modifier = Modifier.fillMaxWidth()) {
-                Text("Disconnect", color = MaterialTheme.colorScheme.error)
-            }
-        }
-    }
-    renameTarget?.let { chat ->
-        AlertDialog(
-            onDismissRequest = { renameTarget = null },
-            title = { Text("Rename chat") },
-            text = { OutlinedTextField(value = draftTitle, onValueChange = { draftTitle = it }, singleLine = true, label = { Text("Chat name") }) },
-            confirmButton = { TextButton(onClick = { onRenameChat(chat.id, draftTitle); renameTarget = null }) { Text("Save") } },
-            dismissButton = { TextButton(onClick = { renameTarget = null }) { Text("Cancel") } },
-        )
-    }
-    deleteTarget?.let { chat ->
-        AlertDialog(
-            onDismissRequest = { deleteTarget = null },
-            title = { Text("Delete chat?") },
-            text = { Text("\"${chat.title}\" will be permanently deleted from this phone.") },
-            confirmButton = { TextButton(onClick = { onDeleteChat(chat.id); deleteTarget = null }) { Text("Delete", color = MaterialTheme.colorScheme.error) } },
-            dismissButton = { TextButton(onClick = { deleteTarget = null }) { Text("Cancel") } },
-        )
-    }
-}
-
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun AppearanceSheet(
-    preferences: NatterUiPreferences,
-    onDismiss: () -> Unit,
-    onChange: (NatterUiPreferences) -> Unit,
-) {
-    NatterBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
-        Column(
-            modifier = Modifier
-                .fillMaxWidth()
-                .verticalScroll(androidx.compose.foundation.rememberScrollState())
-                .padding(horizontal = 22.dp)
-                .padding(bottom = 30.dp),
-        ) {
-            Text("Theme", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(
-                "Choose how Natter looks. Changes are saved on this phone.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 4.dp, bottom = 20.dp),
-            )
-            PreferenceOptions("Color mode", preferences.theme, listOf("Default", "Light", "Dark")) {
-                onChange(preferences.copy(theme = it))
-            }
-            Text(
-                when (preferences.theme) {
-                    "Light" -> "A clean light palette with soft neutral surfaces."
-                    "Dark" -> "A simple dark palette with clear contrast for reading."
-                    else -> "The current X-inspired look, following your device's light or dark setting."
-                },
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 2.dp, bottom = 14.dp),
-            )
-            PreferenceOptions("Text size", preferences.textSize, listOf("Small", "Default", "Large")) {
-                onChange(preferences.copy(textSize = it))
-            }
-            PreferenceOptions("Message spacing", preferences.spacing, listOf("Compact", "Comfortable")) {
-                onChange(preferences.copy(spacing = it))
-            }
-            PreferenceOptions("Font", preferences.font, NATTER_FONT_OPTIONS) {
-                onChange(preferences.copy(font = it))
-            }
-            Text(
-                if (preferences.font == NATTER_FONT_SYSTEM) "The phone's default typeface for every screen."
-                else "${preferences.font} is applied across chats, sheets and NatterCode.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 2.dp, bottom = 14.dp),
-            )
-        }
-    }
-}
-
 internal fun formatActivityElapsed(elapsedSeconds: Long): String {
     val total = elapsedSeconds.coerceAtLeast(0L)
     return if (total >= 60L) "${total / 60L}m ${total % 60L}s" else "${total}s"
+}
+
+/** The line above a finished chat reply, such as "Thought for 8s · 2 searches". */
+internal fun formatReplySummary(elapsedSeconds: Long, steps: List<ChatActivityStep>): String {
+    val tools = steps.filter { it.kind == ActivityStepKind.TOOL }
+    val searches = tools.count { it.title == "web_search" }
+    val others = tools.size - searches
+    return listOfNotNull(
+        if (elapsedSeconds > 0) "Thought for ${formatActivityElapsed(elapsedSeconds)}" else "Thought".takeIf { tools.size < steps.size },
+        if (searches > 0) "$searches search${if (searches == 1) "" else "es"}" else null,
+        if (others > 0) "$others tool${if (others == 1) "" else "s"}" else null,
+    ).joinToString(" · ").ifEmpty { "Finished" }
 }
 
 internal fun formatCompletedActivityHeader(elapsedSeconds: Long, toolCount: Int): String {
@@ -3627,19 +2960,46 @@ internal fun ActivityWaitingRow(label: String, modifier: Modifier = Modifier) {
     }
 }
 
+/** One line above a reply saying what the model did; tapping it shows the steps. */
+@Composable
+internal fun ReplyActivity(id: String, label: String, live: Boolean, steps: List<ChatActivityStep>, startOpen: Boolean = false) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    var open by rememberSaveable(id) { mutableStateOf(startOpen) }
+    // A made document needs its Open button in reach even while the steps are folded away.
+    val documents = steps.filter { it.title == "create_document" && it.status == ActivityStepStatus.DONE }
+    Column(Modifier.fillMaxWidth().padding(bottom = 6.dp)) {
+        Row(
+            Modifier.clip(natterShape(10.dp)).clickable(enabled = steps.isNotEmpty()) { open = !open }.heightIn(min = 40.dp).padding(horizontal = 2.dp),
+            verticalAlignment = Alignment.CenterVertically,
+        ) {
+            if (live) {
+                ThinkingStatusIndicator(MessageStatus.STREAMING, thinking = true)
+                Spacer(Modifier.width(8.dp))
+                ActiveShimmerLabel(label, Modifier.weight(1f, fill = false))
+            } else {
+                Text(label, Modifier.weight(1f, fill = false), color = muted, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
+            }
+            if (steps.isNotEmpty()) {
+                Icon(if (open) Icons.Default.ExpandLess else Icons.Default.ExpandMore, contentDescription = if (open) "Hide steps" else "Show steps", tint = muted, modifier = Modifier.padding(start = 4.dp).size(18.dp))
+            }
+        }
+        // With a single step there is nothing to choose from, so one tap shows its text.
+        ReplyPartVisibility(open && steps.isNotEmpty()) { ActivityStepsColumn(steps, Modifier.padding(vertical = 4.dp), openThinking = !startOpen && steps.size == 1) }
+        if (!open && documents.isNotEmpty()) ActivityStepsColumn(documents, Modifier.padding(vertical = 4.dp))
+    }
+}
+
 @Composable
 internal fun ActivityStepsColumn(
     steps: List<ChatActivityStep>,
     modifier: Modifier = Modifier,
+    openThinking: Boolean = false,
 ) {
-    Column(
-        modifier = modifier.fillMaxWidth(),
-        verticalArrangement = Arrangement.spacedBy(6.dp),
-    ) {
+    Column(modifier.fillMaxWidth().clip(natterShape(16.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(vertical = 4.dp)) {
         steps.forEach { step ->
             key(step.id) {
                 when (step.kind) {
-                    ActivityStepKind.THINKING -> ThinkingActivityRow(step = step)
+                    ActivityStepKind.THINKING -> ThinkingActivityRow(step = step, startOpen = openThinking)
                     ActivityStepKind.TOOL -> ToolActivityRow(step = step)
                 }
             }
@@ -3648,18 +3008,18 @@ internal fun ActivityStepsColumn(
 }
 
 @Composable
-internal fun ThinkingActivityRow(step: ChatActivityStep, modifier: Modifier = Modifier) {
+internal fun ThinkingActivityRow(step: ChatActivityStep, modifier: Modifier = Modifier, startOpen: Boolean = false) {
     val muted = MaterialTheme.colorScheme.onSurfaceVariant
     val running = step.status == ActivityStepStatus.RUNNING
     val hasDetail = step.detail.isNotBlank()
-    var expanded by remember(step.id) { mutableStateOf(false) }
+    var expanded by remember(step.id) { mutableStateOf(startOpen) }
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
                 .fillMaxWidth()
                 .clip(natterShape(8.dp))
                 .clickable(enabled = hasDetail) { expanded = !expanded }
-                .padding(horizontal = 2.dp, vertical = 4.dp),
+                .padding(horizontal = 10.dp, vertical = 8.dp),
             verticalAlignment = Alignment.CenterVertically,
         ) {
             ThinkingStatusIndicator(
@@ -3693,7 +3053,7 @@ internal fun ThinkingActivityRow(step: ChatActivityStep, modifier: Modifier = Mo
             SelectionContainer {
                 Text(
                     step.detail.trim(),
-                    modifier = Modifier.padding(start = 26.dp, end = 4.dp, top = 2.dp, bottom = 4.dp),
+                    modifier = Modifier.padding(start = 34.dp, end = 10.dp, bottom = 8.dp),
                     color = muted,
                     style = MaterialTheme.typography.bodySmall,
                 )
@@ -3708,7 +3068,6 @@ internal fun ToolActivityRow(step: ChatActivityStep, modifier: Modifier = Modifi
     val muted = colors.onSurfaceVariant
     val primary = colors.primary
     val errorColor = colors.error
-    val outline = colors.outline.copy(alpha = 0.55f)
     val running = step.status == ActivityStepStatus.RUNNING
     val failed = step.status == ActivityStepStatus.ERROR
     val hasBody = step.detail.isNotBlank() || step.note.isNotBlank()
@@ -3727,9 +3086,7 @@ internal fun ToolActivityRow(step: ChatActivityStep, modifier: Modifier = Modifi
     }
     Surface(
         modifier = modifier.fillMaxWidth(),
-        shape = natterShape(10.dp),
-        color = colors.surfaceVariant.copy(alpha = 0.5f),
-        border = BorderStroke(1.dp, if (failed) errorColor.copy(alpha = 0.45f) else outline),
+        color = Color.Transparent,
     ) {
         Column(Modifier.fillMaxWidth()) {
             Row(
@@ -3769,7 +3126,7 @@ internal fun ToolActivityRow(step: ChatActivityStep, modifier: Modifier = Modifi
                 Spacer(Modifier.width(6.dp))
                 val statusBadge = when (step.status) {
                     ActivityStepStatus.RUNNING -> "Running"
-                    ActivityStepStatus.DONE -> "Done"
+                    ActivityStepStatus.DONE -> ""
                     ActivityStepStatus.ERROR -> "Failed"
                 }
                 Text(
@@ -3933,257 +3290,8 @@ internal fun mimeTypeForName(name: String): String = when (val ext = name.substr
 }
 
 @Composable
-private fun SourceChipsRow(
-    sources: List<ChatSource>,
-    onOpenSource: (String) -> Unit,
-    modifier: Modifier = Modifier,
-) {
-    val outline = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    Column(modifier = modifier.fillMaxWidth()) {
-        Text(
-            "Sources",
-            color = muted,
-            style = MaterialTheme.typography.labelSmall,
-            modifier = Modifier.padding(bottom = 5.dp),
-        )
-        Row(
-            modifier = Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            sources.forEach { source ->
-                val hostLabel = runCatching { java.net.URI(source.url).host?.removePrefix("www.") }.getOrNull().orEmpty()
-                val label = source.title.ifBlank { hostLabel.ifBlank { source.url } }
-                Surface(
-                    modifier = Modifier
-                        .widthIn(max = 220.dp)
-                        .clip(natterShape(12.dp))
-                        .clickable { onOpenSource(source.url) },
-                    shape = natterShape(12.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    border = BorderStroke(1.dp, outline),
-                ) {
-                    Row(
-                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Icon(Icons.Default.Public, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(14.dp))
-                        Spacer(Modifier.width(6.dp))
-                        Text(
-                            if (hostLabel.isNotBlank() && !label.contains(hostLabel, ignoreCase = true)) "$label · $hostLabel" else label,
-                            color = MaterialTheme.colorScheme.onSurface,
-                            style = MaterialTheme.typography.labelSmall,
-                            maxLines = 1,
-                            overflow = TextOverflow.Ellipsis,
-                        )
-                    }
-                }
-            }
-        }
-    }
-}
-
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun SystemPromptSheet(
-    customPrompt: String,
-    webToolsEnabled: Boolean,
-    webToolsPromptOverride: String,
-    onSave: (String, String) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var customDraft by rememberSaveable(customPrompt) { mutableStateOf(customPrompt) }
-    var webDraft by rememberSaveable(webToolsPromptOverride) {
-        mutableStateOf(webToolsPromptOverride.ifBlank { DEFAULT_WEB_TOOLS_PROMPT })
-    }
-    var showWebPrompt by remember { mutableStateOf(false) }
-
-    NatterBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
-        ) {
-            Text("System prompt", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text(
-                if (webToolsEnabled) "Web access is ON: NatterLM injects today's local date/time and smart web_search / web_fetch tool guidance, plus any custom instructions below."
-                else "Web access is OFF: only your custom instructions below (if non-empty) and enabled memories are sent to the model.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 4.dp, bottom = 14.dp),
-            )
-            OutlinedTextField(
-                value = customDraft,
-                onValueChange = { customDraft = it.take(4_000) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Custom instructions") },
-                placeholder = { Text("E.g. Be concise, verify dates with web tools, and explain tradeoffs clearly.") },
-                minLines = 3,
-                maxLines = 7,
-            )
-            Spacer(Modifier.height(12.dp))
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(natterShape(12.dp))
-                    .clickable { showWebPrompt = !showWebPrompt }
-                    .padding(vertical = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text("Web tools prompt (web_search & web_fetch)", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        if (webDraft.trim() == DEFAULT_WEB_TOOLS_PROMPT.trim()) "Using built-in smart prompt" else "Using your custom web tools prompt",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-                Icon(
-                    if (showWebPrompt) Icons.Default.ExpandLess else Icons.Default.ExpandMore,
-                    contentDescription = if (showWebPrompt) "Collapse web tools prompt" else "Expand web tools prompt",
-                    tint = MaterialTheme.colorScheme.onSurfaceVariant,
-                )
-            }
-            AnimatedVisibility(visible = showWebPrompt) {
-                Column(Modifier.fillMaxWidth().padding(top = 4.dp)) {
-                    OutlinedTextField(
-                        value = webDraft,
-                        onValueChange = { webDraft = it.take(6_000) },
-                        modifier = Modifier.fillMaxWidth(),
-                        label = { Text("Instructions sent when Web access is on") },
-                        minLines = 5,
-                        maxLines = 12,
-                    )
-                    TextButton(
-                        onClick = { webDraft = DEFAULT_WEB_TOOLS_PROMPT },
-                        enabled = webDraft.trim() != DEFAULT_WEB_TOOLS_PROMPT.trim(),
-                    ) {
-                        Text("Reset to default web prompt")
-                    }
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                TextButton(
-                    onClick = {
-                        customDraft = ""
-                        webDraft = DEFAULT_WEB_TOOLS_PROMPT
-                    },
-                    modifier = Modifier.weight(1f).height(48.dp),
-                ) {
-                    Text("Clear custom")
-                }
-                Button(
-                    onClick = {
-                        val overrideValue = if (webDraft.trim() == DEFAULT_WEB_TOOLS_PROMPT.trim()) "" else webDraft.trim()
-                        onSave(customDraft, overrideValue)
-                    },
-                    modifier = Modifier.weight(1f).height(48.dp),
-                    shape = natterShape(16.dp),
-                ) {
-                    Text("Save")
-                }
-            }
-        }
-    }
-}
-
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun MemorySheet(
-    memories: List<LocalMemory>,
-    enabled: Boolean,
-    onEnabledChange: (Boolean) -> Unit,
-    onAdd: (String) -> Unit,
-    onDelete: (LocalMemory) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var draft by rememberSaveable { mutableStateOf("") }
-    NatterBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState()).padding(horizontal = 20.dp).padding(bottom = 28.dp),
-        ) {
-            Text("Memory", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.Bold)
-            Text("Saved on this phone and added only to normal chats. Incognito chats never use it.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 4.dp, bottom = 14.dp))
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Use saved memories", fontWeight = FontWeight.SemiBold)
-                    Text("Include relevant details in model requests", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall)
-                }
-                androidx.compose.material3.Switch(checked = enabled, onCheckedChange = onEnabledChange, colors = natterSwitchColors())
-            }
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = draft,
-                onValueChange = { draft = it.take(500) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Add something to remember") },
-                placeholder = { Text("I prefer concise answers") },
-                minLines = 2,
-                maxLines = 4,
-            )
-            TextButton(onClick = { if (draft.isNotBlank()) { onAdd(draft); draft = "" } }, enabled = draft.isNotBlank()) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(6.dp))
-                Text("Save memory")
-            }
-            if (memories.isEmpty()) {
-                Text("No saved memories yet. You can also tap the bookmark under a message to save it.", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(vertical = 12.dp))
-            } else {
-                Text("Saved details", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(top = 8.dp, bottom = 6.dp))
-                memories.forEach { memory ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(natterShape(14.dp)).background(MaterialTheme.colorScheme.surfaceVariant).padding(start = 12.dp, end = 4.dp, top = 8.dp, bottom = 8.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Text(memory.content, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyMedium)
-                        IconButton(onClick = { onDelete(memory) }) {
-                            Icon(Icons.Default.Delete, contentDescription = "Delete memory", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                        }
-                    }
-                }
-            }
-        }
-    }
-}
-
-@Composable
-private fun PreferenceOptions(
-    title: String,
-    selected: String,
-    options: List<String>,
-    onSelect: (String) -> Unit,
-) {
-    Column(modifier = Modifier.fillMaxWidth().padding(bottom = 18.dp)) {
-        Text(title, style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-        Row(
-            modifier = Modifier.fillMaxWidth().padding(top = 9.dp).horizontalScroll(androidx.compose.foundation.rememberScrollState()),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
-        ) {
-            options.forEach { option ->
-                val isSelected = option == selected
-                Surface(
-                    modifier = Modifier.clip(CircleShape).clickable { onSelect(option) },
-                    shape = CircleShape,
-                    color = if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.14f) else MaterialTheme.colorScheme.surfaceVariant,
-                    border = BorderStroke(
-                        1.dp,
-                        if (isSelected) MaterialTheme.colorScheme.primary.copy(alpha = 0.6f) else MaterialTheme.colorScheme.outline,
-                    ),
-                ) {
-                    Text(
-                        option,
-                        color = if (isSelected) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelLarge,
-                        fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Normal,
-                        modifier = Modifier.padding(horizontal = 15.dp, vertical = 10.dp),
-                    )
-                }
-            }
-        }
-    }
-}
-
-@Composable
 private fun Composer(
+    focus: FocusRequester,
     compacting: Boolean,
     value: String,
     attachments: List<ChatAttachment>,
@@ -4195,25 +3303,10 @@ private fun Composer(
     modelAvailable: Boolean,
     connected: Boolean,
     model: String,
-    models: List<String>,
-    refreshingModels: Boolean,
-    canRefreshModels: Boolean,
-    modelPickerVisible: Boolean,
     onOpenModelPicker: () -> Unit,
-    onCloseModelPicker: () -> Unit,
-    onSelectModel: (String) -> Unit,
-    onRefreshModels: () -> Unit,
-    apiProviders: List<ApiProviderProfile>,
-    activeProviderId: String,
-    providerError: String?,
-    providersEnabled: Boolean,
-    onSelectProvider: (String) -> Unit,
-    onAddProvider: () -> Unit,
-    onDeleteProvider: (ApiProviderProfile) -> Unit,
     thinkingControls: ThinkingControls,
     thinkingControlsLoading: Boolean,
     thinkingEffort: String?,
-    onThinkingEffortChange: (String?) -> Unit,
     onToggleThinking: () -> Unit,
     onAddPhotos: () -> Unit,
     onAddCamera: () -> Unit,
@@ -4225,7 +3318,7 @@ private fun Composer(
     onSend: () -> Unit,
     onStop: () -> Unit,
 ) {
-    val Ink = MaterialTheme.colorScheme.onPrimary
+    val Ink = MaterialTheme.colorScheme.surface
     val Panel = MaterialTheme.colorScheme.surface
     val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
     val Outline = MaterialTheme.colorScheme.outline
@@ -4240,8 +3333,7 @@ private fun Composer(
         val canSend = !generating && !compacting && !importingAttachments && connected && modelAvailable && hasDraft
         val actionColor by animateColorAsState(
             targetValue = when {
-                generating -> Mint
-                canSend -> Mint
+                generating || canSend -> MaterialTheme.colorScheme.onSurface
                 else -> SoftPanel
             },
             animationSpec = tween(180),
@@ -4288,36 +3380,16 @@ private fun Composer(
                         )
                     }
                 }
-                BasicTextField(
-                    value = value,
-                    onValueChange = onValueChange,
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(horizontal = 8.dp, vertical = if (compact) 5.dp else 8.dp)
-                        .defaultMinSize(minHeight = 30.dp)
-                        .semantics { contentDescription = "Message your model" },
-                    textStyle = MaterialTheme.typography.bodyLarge.copy(color = MaterialTheme.colorScheme.onSurface),
-                    cursorBrush = SolidColor(Mint),
-                    keyboardOptions = KeyboardOptions(imeAction = ImeAction.Default),
-                    maxLines = 5,
-                    decorationBox = { innerTextField ->
-                        Box(contentAlignment = Alignment.CenterStart) {
-                            if (value.isEmpty()) {
-                                Text(
-                                    when {
-                                    !connected -> "Connect to a model provider to send a message"
-                                        modelAvailable -> "Message your model…"
-                                        else -> "Choose a model to begin"
-                                    },
-                                    color = Muted,
-                                    style = MaterialTheme.typography.bodyLarge,
-                                    maxLines = 1,
-                                    overflow = TextOverflow.Ellipsis,
-                                )
-                            }
-                            innerTextField()
-                        }
+                ComposerField(
+                    value, onValueChange,
+                    label = "Message your model",
+                    hint = when {
+                        !connected -> "Connect a model to start"
+                        modelAvailable -> "Message Natter"
+                        else -> "Choose a model to begin"
                     },
+                    focus = focus,
+                    compact = compact,
                 )
                 Row(
                     modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp),
@@ -4340,22 +3412,11 @@ private fun Composer(
                         NatterMenu(
                             attachmentsExpanded,
                             { attachmentsExpanded = false },
-                            offset = androidx.compose.ui.unit.DpOffset(0.dp, (-52).dp),
+                            offset = androidx.compose.ui.unit.DpOffset(0.dp, (-8).dp),
                         ) {
-                            Column(Modifier.fillMaxWidth().padding(6.dp)) {
-                                AttachmentMenuItem("Camera", Icons.Default.PhotoCamera, attachmentSlotsAvailable > 0) {
-                                    attachmentsExpanded = false
-                                    onAddCamera()
-                                }
-                                AttachmentMenuItem("Photos", Icons.Default.Image, attachmentSlotsAvailable > 0) {
-                                    attachmentsExpanded = false
-                                    onAddPhotos()
-                                }
-                                AttachmentMenuItem("File", Icons.AutoMirrored.Filled.InsertDriveFile, canAddTextFile) {
-                                    attachmentsExpanded = false
-                                    onAddTextFile()
-                                }
-                            }
+                            NatterMenuItem("Camera", Icons.Default.PhotoCamera, attachmentSlotsAvailable > 0) { attachmentsExpanded = false; onAddCamera() }
+                            NatterMenuItem("Photos", Icons.Default.Image, attachmentSlotsAvailable > 0) { attachmentsExpanded = false; onAddPhotos() }
+                            NatterMenuItem("File", Icons.AutoMirrored.Filled.InsertDriveFile, canAddTextFile) { attachmentsExpanded = false; onAddTextFile() }
                         }
                     }
                     IconButton(
@@ -4374,7 +3435,6 @@ private fun Composer(
                             .clickable(onClick = onOpenModelPicker),
                         shape = CircleShape,
                         color = SoftPanel,
-                        border = BorderStroke(1.dp, Outline.copy(alpha = 0.55f)),
                     ) {
                         Row(Modifier.fillMaxSize().padding(horizontal = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                             Text(
@@ -4423,388 +3483,7 @@ private fun Composer(
             }
         }
     }
-    if (modelPickerVisible) {
-        ModelPickerSheet(
-            models = models,
-            selectedModel = model,
-            refreshing = refreshingModels,
-            canRefresh = canRefreshModels,
-            onRefresh = onRefreshModels,
-            onSelect = onSelectModel,
-            apiProviders = apiProviders,
-            activeProviderId = activeProviderId,
-            connected = connected,
-            providerError = providerError,
-            providersEnabled = providersEnabled,
-            onSelectProvider = onSelectProvider,
-            onAddProvider = onAddProvider,
-            onDeleteProvider = onDeleteProvider,
-            thinkingControls = thinkingControls,
-            thinkingControlsLoading = thinkingControlsLoading,
-            thinkingEffort = thinkingEffort,
-            onThinkingEffortChange = onThinkingEffortChange,
-            onDismiss = onCloseModelPicker,
-        )
-    }
-}
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun ModelPickerSheet(
-    models: List<String>,
-    selectedModel: String,
-    refreshing: Boolean,
-    canRefresh: Boolean,
-    onRefresh: () -> Unit,
-    onSelect: (String) -> Unit,
-    apiProviders: List<ApiProviderProfile>,
-    activeProviderId: String,
-    connected: Boolean,
-    providerError: String?,
-    providersEnabled: Boolean,
-    onSelectProvider: (String) -> Unit,
-    onAddProvider: () -> Unit,
-    onDeleteProvider: (ApiProviderProfile) -> Unit,
-    thinkingControls: ThinkingControls,
-    thinkingControlsLoading: Boolean,
-    thinkingEffort: String?,
-    onThinkingEffortChange: (String?) -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var pendingDeletion by remember { mutableStateOf<ApiProviderProfile?>(null) }
-    var thinkingMenuExpanded by remember(activeProviderId, selectedModel) { mutableStateOf(false) }
-    var modelQuery by rememberSaveable(activeProviderId) { mutableStateOf("") }
-    val filteredModels = remember(models, modelQuery) {
-        val query = modelQuery.trim()
-        if (query.isEmpty()) models else models.filter { it.contains(query, ignoreCase = true) }
-    }
-    NatterBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState())
-                .padding(horizontal = 18.dp).padding(top = 12.dp, bottom = 20.dp),
-        ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Choose a model", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text("Choose a model, or switch source below", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                }
-                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close model picker") }
-            }
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("MODELS", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                    Text(if (activeProviderId.isBlank()) "From your laptop" else "From the selected provider", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                }
-                IconButton(onClick = onRefresh, enabled = canRefresh) {
-                    if (refreshing) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                    else Icon(Icons.Default.Refresh, contentDescription = "Refresh models")
-                }
-            }
-            if (providerError != null) {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                    shape = natterShape(12.dp),
-                    color = MaterialTheme.colorScheme.error.copy(alpha = 0.09f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.error.copy(alpha = 0.24f)),
-                ) {
-                    Text(providerError, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(12.dp))
-                }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), modifier = Modifier.padding(top = 8.dp, bottom = 12.dp))
-            Column(Modifier.fillMaxWidth()) {
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    Column(Modifier.weight(1f)) {
-                        Text("THINKING EFFORT", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold)
-                        Text("Use the selected model's supported controls", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.bodySmall)
-                    }
-                    if (thinkingControlsLoading) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                }
-                Spacer(Modifier.height(7.dp))
-                if (thinkingControls.supported) {
-                    Box {
-                        Surface(
-                            modifier = Modifier.fillMaxWidth().clickable { thinkingMenuExpanded = true },
-                            shape = natterShape(13.dp),
-                            color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.58f)),
-                        ) {
-                            Row(Modifier.padding(horizontal = 12.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                                Text(
-                                    thinkingEffort?.let { selected -> thinkingControls.options.firstOrNull { it.value == selected }?.label }
-                                        ?: thinkingControls.defaultLabel,
-                                    modifier = Modifier.weight(1f),
-                                    style = MaterialTheme.typography.bodyMedium,
-                                )
-                                Icon(Icons.Default.ExpandMore, contentDescription = "Choose thinking effort", tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                            }
-                        }
-                        NatterMenu(thinkingMenuExpanded, { thinkingMenuExpanded = false }) {
-                            DropdownMenuItem(
-                                text = { Text(thinkingControls.defaultLabel) },
-                                onClick = { onThinkingEffortChange(null); thinkingMenuExpanded = false },
-                                trailingIcon = if (thinkingEffort == null) ({ Icon(Icons.Default.Check, contentDescription = "Selected") }) else null,
-                            )
-                            thinkingControls.options.forEach { option ->
-                                DropdownMenuItem(
-                                    text = { Text(option.label) },
-                                    onClick = { onThinkingEffortChange(option.value); thinkingMenuExpanded = false },
-                                    trailingIcon = if (thinkingEffort == option.value) ({ Icon(Icons.Default.Check, contentDescription = "Selected") }) else null,
-                                )
-                            }
-                        }
-                    }
-                    Text(
-                        if (activeProviderId.isBlank()) "Choices come from Ollama's model metadata. The model default is used unless you choose a level."
-                        else "The chosen level is sent as reasoning_effort. Provider and model support can vary; Default omits this field.",
-                        modifier = Modifier.padding(top = 6.dp),
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                } else {
-                    Text(
-                        when {
-                            selectedModel.isBlank() -> "Choose a model to check its thinking controls."
-                            thinkingControlsLoading -> "Checking support for this model…"
-                            !connected -> "Connect to this provider to check the model's thinking controls."
-                            activeProviderId.isBlank() -> "This model does not advertise a thinking-effort control. It may still think automatically."
-                            else -> "This provider has reasoning_effort disabled. Enable it when adding the provider if its API supports the field."
-                        },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                        modifier = Modifier.fillMaxWidth().padding(vertical = 8.dp),
-                    )
-                }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), modifier = Modifier.padding(top = 10.dp, bottom = 7.dp))
-            if (models.isEmpty()) {
-                Text(
-                    if (activeProviderId.isBlank()) "Connect to Ollama, or add an API provider below to load its models."
-                    else "Choose this provider to fetch its model list.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 16.dp),
-                )
-            } else {
-                OutlinedTextField(
-                    value = modelQuery,
-                    onValueChange = { modelQuery = it.take(120) },
-                    modifier = Modifier.fillMaxWidth().padding(bottom = 8.dp),
-                    label = { Text("Search models") },
-                    leadingIcon = { Icon(Icons.Default.Search, contentDescription = null) },
-                    trailingIcon = if (modelQuery.isNotEmpty()) {
-                        {
-                            IconButton(onClick = { modelQuery = "" }) {
-                                Icon(Icons.Default.Close, contentDescription = "Clear model search")
-                            }
-                        }
-                    } else null,
-                    singleLine = true,
-                    shape = natterShape(14.dp),
-                )
-            }
-            if (models.isNotEmpty() && filteredModels.isEmpty() && modelQuery.isNotBlank()) {
-                Text(
-                    "No models match “${modelQuery.trim()}”.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodyMedium,
-                    modifier = Modifier.fillMaxWidth().padding(vertical = 12.dp),
-                )
-            }
-            LazyColumn(
-                modifier = Modifier.fillMaxWidth().heightIn(max = 250.dp),
-                verticalArrangement = Arrangement.spacedBy(5.dp),
-            ) {
-                items(filteredModels, key = { it }) { item ->
-                    val selected = item == selectedModel
-                    Surface(
-                        modifier = Modifier.fillMaxWidth().clip(natterShape(16.dp)).clickable { onSelect(item) },
-                        shape = natterShape(16.dp),
-                        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.12f) else Color.Transparent,
-                        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.32f) else Color.Transparent),
-                    ) {
-                        Row(Modifier.padding(horizontal = 14.dp, vertical = 13.dp), verticalAlignment = Alignment.CenterVertically) {
-                            Text(item, modifier = Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                            if (selected) Icon(Icons.Default.Check, contentDescription = "Selected", tint = MaterialTheme.colorScheme.primary)
-                        }
-                    }
-                }
-            }
-            HorizontalDivider(color = MaterialTheme.colorScheme.outline.copy(alpha = 0.65f), modifier = Modifier.padding(top = 12.dp, bottom = 8.dp))
-            Text("SOURCES", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, fontWeight = FontWeight.SemiBold, modifier = Modifier.padding(bottom = 6.dp))
-            ProviderChoiceRow(
-                name = "Ollama on laptop",
-                details = "Local network · no internet needed",
-                selected = activeProviderId.isBlank(),
-                enabled = providersEnabled,
-                onClick = { onSelectProvider("") },
-            )
-            apiProviders.forEach { provider ->
-                ProviderChoiceRow(
-                    name = provider.name,
-                    details = provider.endpoint,
-                    selected = provider.id == activeProviderId,
-                    enabled = providersEnabled,
-                    onClick = { onSelectProvider(provider.id) },
-                    onDelete = { pendingDeletion = provider },
-                )
-            }
-            TextButton(onClick = onAddProvider, modifier = Modifier.fillMaxWidth()) {
-                Icon(Icons.Default.Add, contentDescription = null)
-                Spacer(Modifier.width(7.dp))
-                Text("Add API provider")
-            }
-        }
-    }
-    pendingDeletion?.let { provider ->
-        AlertDialog(
-            onDismissRequest = { pendingDeletion = null },
-            title = { Text("Remove ${provider.name}?") },
-            text = { Text("This removes the saved endpoint and encrypted API key from this phone.") },
-            confirmButton = {
-                TextButton(onClick = { onDeleteProvider(provider); pendingDeletion = null }) { Text("Remove", color = MaterialTheme.colorScheme.error) }
-            },
-            dismissButton = { TextButton(onClick = { pendingDeletion = null }) { Text("Cancel") } },
-        )
-    }
-}
-
-@Composable
-private fun ProviderChoiceRow(
-    name: String,
-    details: String,
-    selected: Boolean,
-    enabled: Boolean,
-    onClick: () -> Unit,
-    onDelete: (() -> Unit)? = null,
-) {
-    Surface(
-        modifier = Modifier.fillMaxWidth().padding(vertical = 2.dp),
-        shape = natterShape(14.dp),
-        color = if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.10f) else Color.Transparent,
-        border = BorderStroke(1.dp, if (selected) MaterialTheme.colorScheme.primary.copy(alpha = 0.35f) else MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-    ) {
-        Row(verticalAlignment = Alignment.CenterVertically) {
-            Row(
-                modifier = Modifier.weight(1f).clickable(enabled = enabled, onClick = onClick).padding(horizontal = 12.dp, vertical = 9.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                Column(Modifier.weight(1f)) {
-                    Text(name, style = MaterialTheme.typography.bodyMedium, fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Medium, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    Text(details, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelSmall, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                }
-                if (selected) Icon(Icons.Default.Check, contentDescription = "Active provider", tint = MaterialTheme.colorScheme.primary, modifier = Modifier.padding(start = 8.dp).size(18.dp))
-            }
-            if (onDelete != null) {
-                IconButton(onClick = onDelete, enabled = enabled, modifier = Modifier.size(40.dp)) {
-                    Icon(Icons.Default.Delete, contentDescription = "Remove $name", tint = MaterialTheme.colorScheme.onSurfaceVariant, modifier = Modifier.size(18.dp))
-                }
-            }
-        }
-    }
-}
-
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun ApiProviderSheet(
-    errorMessage: String?,
-    onDismiss: () -> Unit,
-    onSave: (name: String, endpoint: String, apiKey: String, supportsReasoningEffort: Boolean) -> Unit,
-) {
-    var name by rememberSaveable { mutableStateOf("") }
-    var endpoint by rememberSaveable { mutableStateOf("") }
-    var apiKey by remember { mutableStateOf("") }
-    var supportsReasoningEffort by rememberSaveable { mutableStateOf(false) }
-    val canSave = name.isNotBlank() && endpoint.isNotBlank()
-    NatterBottomSheet(onDismissRequest = onDismiss, containerColor = MaterialTheme.colorScheme.surface) {
-        Column(
-            Modifier.fillMaxWidth().verticalScroll(androidx.compose.foundation.rememberScrollState())
-                .padding(horizontal = 20.dp).padding(bottom = 26.dp),
-        ) {
-            Text("Add API provider", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-            Text(
-                "Connect a service that supports the OpenAI-compatible /v1/models and /v1/chat/completions APIs.",
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-                modifier = Modifier.padding(top = 5.dp, bottom = 14.dp),
-            )
-            OutlinedTextField(
-                value = name,
-                onValueChange = { name = it.take(60) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("Provider name") },
-                placeholder = { Text("OpenAI, OpenRouter, LM Studio…") },
-                singleLine = true,
-                shape = natterShape(14.dp),
-            )
-            Spacer(Modifier.height(10.dp))
-            OutlinedTextField(
-                value = endpoint,
-                onValueChange = { endpoint = it.take(400) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("API base URL") },
-                placeholder = { Text("https://api.openai.com/v1") },
-                supportingText = { Text("Use the base URL, without /models or /chat/completions") },
-                singleLine = true,
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next),
-                shape = natterShape(14.dp),
-            )
-            Spacer(Modifier.height(4.dp))
-            OutlinedTextField(
-                value = apiKey,
-                onValueChange = { apiKey = it.take(500) },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text("API key (optional for local servers)") },
-                singleLine = true,
-                visualTransformation = androidx.compose.ui.text.input.PasswordVisualTransformation(),
-                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
-                shape = natterShape(14.dp),
-            )
-            Row(
-                modifier = Modifier.fillMaxWidth().padding(top = 8.dp),
-                verticalAlignment = Alignment.CenterVertically,
-            ) {
-                androidx.compose.material3.Checkbox(
-                    checked = supportsReasoningEffort,
-                    onCheckedChange = { supportsReasoningEffort = it },
-                )
-                Column(Modifier.weight(1f)) {
-                    Text("Provider accepts reasoning_effort", style = MaterialTheme.typography.bodyMedium, fontWeight = FontWeight.Medium)
-                    Text(
-                        "Enable only if this API supports the OpenAI field. Default omits it.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.labelSmall,
-                    )
-                }
-            }
-            Surface(
-                modifier = Modifier.fillMaxWidth().padding(top = 14.dp),
-                shape = natterShape(12.dp),
-                color = MaterialTheme.colorScheme.surfaceVariant,
-                border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.65f)),
-            ) {
-                Text(
-                    "Messages and attached files are sent to this provider when you use it. Use a provider you trust. API keys stay on this phone (encrypted with Android Keystore) and are never synced to your laptop — use a separate phone key so this phone's usage doesn't share your laptop's quota.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                    modifier = Modifier.padding(12.dp),
-                )
-            }
-            if (errorMessage != null) {
-                Text(errorMessage, color = MaterialTheme.colorScheme.error, style = MaterialTheme.typography.bodySmall, modifier = Modifier.padding(top = 10.dp))
-            }
-            Button(
-                onClick = { onSave(name, endpoint, apiKey, supportsReasoningEffort) },
-                enabled = canSave,
-                modifier = Modifier.fillMaxWidth().padding(top = 16.dp).height(50.dp),
-                shape = natterShape(16.dp),
-            ) {
-                Text("Save and load models")
-            }
-        }
-    }
 }
 
 @Composable
@@ -4815,13 +3494,12 @@ private fun FloatingModelSettingsButton(usage: ContextUsage?, onClick: () -> Uni
     val accent = if (highUsage) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
     Surface(
         modifier = Modifier
-            .size(42.dp)
+            .size(44.dp)
             .clip(CircleShape)
             .clickable(onClick = onClick)
-            .semantics { contentDescription = usage?.let { "Model settings. Context window ${(fraction * 100).toInt()} percent used." } ?: "Model settings" },
+            .semantics { contentDescription = usage?.let { "Context. ${(fraction * 100).toInt()} percent used." } ?: "Context" },
         shape = CircleShape,
         color = MaterialTheme.colorScheme.surfaceVariant,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
     ) {
         Box(contentAlignment = Alignment.Center) {
             CircularProgressIndicator(
@@ -4884,155 +3562,3 @@ private fun ThinkingModeButton(
     }
 }
 
-@OptIn(androidx.compose.material3.ExperimentalMaterial3Api::class)
-@Composable
-private fun ModelSettingsSheet(
-    model: String,
-    usage: ContextUsage?,
-    contextWindow: Int,
-    onContextWindowChange: (Int) -> Unit,
-    compactedMessageCount: Int,
-    compacting: Boolean,
-    compactionError: String?,
-    canCompact: Boolean,
-    contextTrackingSupported: Boolean,
-    onCompact: () -> Unit,
-    onDismiss: () -> Unit,
-) {
-    var contextWindowExpanded by remember { mutableStateOf(false) }
-    val fraction = usage?.let { (it.promptTokens.toFloat() / it.contextLength.toFloat()).coerceIn(0f, 1f) }
-    val percent = fraction?.let { (it * 100).toInt() }
-    val highUsage = (fraction ?: 0f) >= 0.8f
-    val usageColor = if (highUsage) MaterialTheme.colorScheme.tertiary else MaterialTheme.colorScheme.primary
-    NatterBottomSheet(
-        onDismissRequest = onDismiss,
-        containerColor = MaterialTheme.colorScheme.surface,
-    ) {
-        Column(Modifier.fillMaxWidth().padding(horizontal = 20.dp).padding(top = 18.dp, bottom = 28.dp)) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                Column(Modifier.weight(1f)) {
-                    Text("Model settings", style = MaterialTheme.typography.titleLarge, fontWeight = FontWeight.SemiBold)
-                    Text(
-                        model.ifBlank { "Choose a model to customize it" },
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodySmall,
-                    )
-                }
-                IconButton(onClick = onDismiss) { Icon(Icons.Default.Close, contentDescription = "Close context details") }
-            }
-            Spacer(Modifier.height(18.dp))
-            Surface(shape = natterShape(18.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f)) {
-                Column(Modifier.fillMaxWidth().padding(16.dp)) {
-                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
-                        Text("Prompt tokens", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                        Text(percent?.let { "$it%" } ?: "—", color = usageColor, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.Bold)
-                    }
-                    Spacer(Modifier.height(5.dp))
-                    Text(
-                        usage?.let { "${it.promptTokens} of ${it.contextLength} tokens" }
-                            ?: if (contextTrackingSupported) "Usage will appear after the next completed reply."
-                            else "This provider does not expose a standard context limit, so Natter cannot estimate usage or compact safely.",
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        style = MaterialTheme.typography.bodyMedium,
-                    )
-                    Spacer(Modifier.height(12.dp))
-                    androidx.compose.material3.LinearProgressIndicator(
-                        progress = { fraction ?: 0f },
-                        modifier = Modifier.fillMaxWidth().height(6.dp).clip(CircleShape),
-                        color = usageColor,
-                        trackColor = MaterialTheme.colorScheme.surfaceVariant,
-                        drawStopIndicator = {},
-                    )
-                }
-            }
-            Spacer(Modifier.height(14.dp))
-            Box {
-                Surface(
-                    modifier = Modifier.fillMaxWidth().clip(natterShape(16.dp)).clickable(enabled = contextTrackingSupported) { contextWindowExpanded = true },
-                    shape = natterShape(16.dp),
-                    color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.55f),
-                    border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline.copy(alpha = 0.55f)),
-                ) {
-                    Row(
-                        modifier = Modifier.fillMaxWidth().padding(horizontal = 14.dp, vertical = 12.dp),
-                        verticalAlignment = Alignment.CenterVertically,
-                    ) {
-                        Column(Modifier.weight(1f)) {
-                            Text("Context length", style = MaterialTheme.typography.labelLarge, fontWeight = FontWeight.SemiBold)
-                            Text(
-                                if (!contextTrackingSupported) "Unavailable for this API provider"
-                                else if (contextWindow == 0) "Automatic · model/server default"
-                                else "${contextWindow.toString().replace(Regex("(\\d)(?=(\\d{3})+$)"), "$1,")} tokens",
-                                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                                style = MaterialTheme.typography.bodySmall,
-                            )
-                        }
-                        Icon(Icons.Default.ExpandMore, contentDescription = if (contextTrackingSupported) "Choose context length" else null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
-                    }
-                }
-                NatterMenu(contextWindowExpanded, { contextWindowExpanded = false }) {
-                    listOf(0, 2_048, 4_096, 8_192, 16_384, 32_768, 65_536).forEach { option ->
-                        val label = if (option == 0) "Automatic" else "${option.toString().replace(Regex("(\\d)(?=(\\d{3})+$)"), "$1,")} tokens"
-                        DropdownMenuItem(
-                            text = { Text(label) },
-                            onClick = { onContextWindowChange(option); contextWindowExpanded = false },
-                            trailingIcon = if (contextWindow == option) ({ Icon(Icons.Default.Check, contentDescription = "Selected") }) else null,
-                        )
-                    }
-                }
-            }
-            Text(
-                if (contextTrackingSupported) "Applies to future Ollama replies. Larger context windows use more laptop memory; Automatic keeps the model/server default."
-                else "This API provider does not expose a standard context setting, so Natter cannot safely adjust it.",
-                modifier = Modifier.padding(top = 8.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.bodySmall,
-            )
-            Spacer(Modifier.height(14.dp))
-            if (contextTrackingSupported) {
-                Text(
-                    "Automatic compaction starts at ${(AUTO_COMPACTION_THRESHOLD * 100).toInt()}% usage before your next message is sent. Older turns are summarized by your selected model; the original messages remain visible in this chat.",
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            if (compactedMessageCount > 0) {
-                Text(
-                    "$compactedMessageCount earlier messages are summarized for future prompts.",
-                    modifier = Modifier.padding(top = 10.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    style = MaterialTheme.typography.labelMedium,
-                )
-            }
-            if (compactionError != null) {
-                Text(
-                    compactionError,
-                    modifier = Modifier.padding(top = 10.dp),
-                    color = MaterialTheme.colorScheme.error,
-                    style = MaterialTheme.typography.bodySmall,
-                )
-            }
-            Spacer(Modifier.height(18.dp))
-            Button(
-                onClick = onCompact,
-                enabled = canCompact,
-                modifier = Modifier.fillMaxWidth().height(52.dp),
-                shape = natterShape(16.dp),
-            ) {
-                if (compacting) CircularProgressIndicator(Modifier.size(18.dp), strokeWidth = 2.dp)
-                else Icon(Icons.Default.Refresh, contentDescription = null)
-                Spacer(Modifier.width(9.dp))
-                Text(if (!contextTrackingSupported) "Compaction unavailable" else if (compacting) "Compacting…" else "Compact older messages")
-            }
-            Text(
-                if (!contextTrackingSupported) "Choose Ollama to use token tracking and compaction."
-                else if (canCompact || compacting) "Recent messages stay in the next prompt. Summarization uses your selected model."
-                else "Keep chatting to build enough history to compact.",
-                modifier = Modifier.fillMaxWidth().padding(top = 9.dp),
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                style = MaterialTheme.typography.labelSmall,
-                textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-            )
-        }
-    }
-}

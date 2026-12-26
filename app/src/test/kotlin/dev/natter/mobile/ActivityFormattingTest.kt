@@ -40,4 +40,37 @@ class ActivityFormattingTest {
         assertEquals("gemini", savedChatModel(answered, "qwen"))
         assertEquals("qwen", savedChatModel(answered.take(1), "qwen"))
     }
+
+    @Test
+    fun replySummaryFitsOnOneLine() {
+        fun step(kind: ActivityStepKind, title: String) = ChatActivityStep(kind = kind, title = title)
+        val thought = step(ActivityStepKind.THINKING, "Thinking")
+        val search = step(ActivityStepKind.TOOL, "web_search")
+        val fetch = step(ActivityStepKind.TOOL, "web_fetch")
+        assertEquals("Thought for 8s · 2 searches · 1 tool", formatReplySummary(8, listOf(thought, search, search, fetch)))
+        assertEquals("Thought · 1 search", formatReplySummary(0, listOf(thought, search)))
+        assertEquals("1 tool", formatReplySummary(0, listOf(fetch)))
+        assertEquals("Finished", formatReplySummary(0, emptyList()))
+    }
+
+    @Test
+    fun historyIsGroupedByCalendarDay() {
+        val zone = java.time.ZoneOffset.UTC
+        fun at(text: String) = java.time.Instant.parse(text).toEpochMilli()
+        fun entry(id: String, time: String) = HistoryEntry(id, id, id, at(time))
+        val groups = historyGroups(
+            listOf(
+                entry("old", "2026-12-19T23:00:00Z"),
+                entry("late last night", "2026-12-25T23:59:00Z"),
+                entry("this morning", "2026-12-26T00:01:00Z"),
+                entry("week", "2026-12-20T00:00:00Z"),
+            ),
+            now = at("2026-12-26T08:00:00Z"),
+            zone = zone,
+        )
+        assertEquals(
+            listOf("Today" to listOf("this morning"), "Yesterday" to listOf("late last night"), "Last 7 days" to listOf("week"), "Earlier" to listOf("old")),
+            groups.map { (name, rows) -> name to rows.map { it.id } },
+        )
+    }
 }

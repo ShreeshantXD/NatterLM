@@ -13,7 +13,8 @@
 - Replies fade in word by word at a steady pace, and the chat glides along, in both chats
 - Runs at the phone's highest refresh rate, and streams replies with less work
 - An optimised release build
-- One consistent style for menus and sheets
+- Redesigned side menu, panels, new-chat screens and pop-ups, shared by Natter and NatterCode
+- In chat, a reply's thinking and steps fold into one line above it, and the source chips are gone
 
 ### Fixed
 - Crash when opening very large chats

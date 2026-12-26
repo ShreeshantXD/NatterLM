@@ -7,6 +7,8 @@ The current client is a single native Android application using Kotlin, Jetpack 
 Important source files:
 
 - `app/src/main/kotlin/dev/natter/mobile/MainActivity.kt` — Compose screen, chat state orchestration, model/provider picker, composer, message rendering, settings, attachment UI, and follow-latest behavior.
+- `app/src/main/kotlin/dev/natter/mobile/NatterPanels.kt` — shared look of both chats: panels, dialogs, side menu, empty chat, and message field.
+- `app/src/main/kotlin/dev/natter/mobile/SettingsPanels.kt` — settings, Ollama, models, appearance, memory, instructions, and context panels.
 - `app/src/main/kotlin/dev/natter/mobile/ReplyViewModel.kt` — long-lived reply stream, status/state updates, and notification decisions.
 - `app/src/main/kotlin/dev/natter/mobile/ReplyMotion.kt` — how a reply appears in both chats: word pacing, soft fade, and gliding follow-latest scroll.
 - `app/src/main/kotlin/dev/natter/mobile/OllamaClient.kt` — Ollama REST and streaming client, discovery support, model operations, and backend abstraction.

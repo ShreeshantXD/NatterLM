@@ -28,16 +28,12 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.itemsIndexed
 import androidx.compose.foundation.lazy.rememberLazyListState
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.LocalTextStyle
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.ModalDrawerSheet
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TextButton
-import androidx.compose.material3.TextField
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.CompositionLocalProvider
@@ -55,7 +51,6 @@ import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
@@ -65,7 +60,6 @@ import dev.natter.mobile.requestHighestRefreshRate
 import dev.natter.mobile.ApiProviderProfile
 import dev.natter.mobile.ApiProviderStore
 import dev.natter.mobile.FilePreviewDialog
-import dev.natter.mobile.ThinkingControls
 import dev.natter.mobile.followEnd
 import dev.natter.mobile.natterColorScheme
 import dev.natter.mobile.NATTER_FONT_DEFAULT
@@ -73,6 +67,36 @@ import dev.natter.mobile.NATTER_FONT_OPTIONS
 import dev.natter.mobile.natterFontFamily
 import dev.natter.mobile.natterShapes
 import dev.natter.mobile.natterTypography
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.filled.BugReport
+import androidx.compose.material.icons.filled.ExpandMore
+import androidx.compose.material.icons.filled.Folder
+import androidx.compose.material.icons.filled.Public
+import androidx.compose.material.icons.filled.Search
+import androidx.compose.material3.Icon
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.unit.Density
+import dev.natter.mobile.Starter
+import dev.natter.mobile.NatterDrawer
+import dev.natter.mobile.HistoryEntry
+import dev.natter.mobile.EmptyChat
+import dev.natter.mobile.NatterHero
+import dev.natter.mobile.ModelPanel
+import dev.natter.mobile.ModelSource
+import dev.natter.mobile.OLLAMA_SOURCE
+import dev.natter.mobile.asModelSources
+import dev.natter.mobile.ApiProviderPanel
+import dev.natter.mobile.NatterDialog
+import dev.natter.mobile.PanelField
+import dev.natter.mobile.PanelNote
+import dev.natter.mobile.natterTextScale
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.delay
@@ -111,6 +135,7 @@ class CodeActivity : ComponentActivity() {
             ) {
                 CompositionLocalProvider(
                     LocalTextStyle provides LocalTextStyle.current.copy(fontFamily = natterFontFamily(font)),
+                    LocalDensity provides Density(LocalDensity.current.density, LocalDensity.current.fontScale * natterTextScale(prefs.getString("textSize", null).orEmpty())),
                 ) {
                 Surface(modifier = Modifier.fillMaxSize(), color = MaterialTheme.colorScheme.background) {
                     CodeScreen(onBack = { finish() })
@@ -139,6 +164,12 @@ class CodeActivity : ComponentActivity() {
     }
 }
 
+private val CODE_STARTERS = listOf(
+    Starter("Build a small web page", "Build a small web page about ", Icons.Default.Public),
+    Starter("Explain this project", "Explain what this project does and how it is organised.", Icons.Default.Search),
+    Starter("Find and fix a bug", "Find and fix this bug: ", Icons.Default.BugReport),
+)
+
 private const val STREAM_LOST = "Event stream disconnected:"
 
 @Composable
@@ -164,6 +195,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     var commands by remember { mutableStateOf(emptyList<OpencodeCommand>()) }
     var pendingPermissions by remember { mutableStateOf(emptyList<OpencodePermission>()) }
     var prompt by rememberSaveable { mutableStateOf("") }
+    val composerFocus = remember { FocusRequester() }
     var showLog by remember { mutableStateOf(false) }
     var logText by remember { mutableStateOf("") }
     var logTick by remember { mutableStateOf(0) }
@@ -191,6 +223,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     var showAgentSettings by remember { mutableStateOf(false) }
     var showRuntimeSheet by remember { mutableStateOf(false) }
     var showWorkspace by remember { mutableStateOf(false) }
+    var showSettingsHub by remember { mutableStateOf(false) }
     var workspacePreview by remember { mutableStateOf<java.io.File?>(null) }
     var menuExpanded by remember { mutableStateOf(false) }
     var refreshingModels by remember { mutableStateOf(false) }
@@ -601,6 +634,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     fun insertCommand(command: OpencodeCommand) {
         prompt = if (command.name.equals("new", true)) "/${command.name}" else "/${command.name} "
         showAgentSettings = false
+        showSettingsHub = false
     }
 
     fun sendPrompt() {
@@ -945,50 +979,42 @@ private fun CodeScreen(onBack: () -> Unit) {
         }
     }
 
+    fun openProjects() {
+        if (!projectSwitching && !busy) showProjects = true
+    }
+
     ModalNavigationDrawer(
         drawerState = drawerState,
         drawerContent = {
-            ModalDrawerSheet(
-                drawerContainerColor = colors.surface,
-                drawerContentColor = colors.onSurface,
-                drawerTonalElevation = 0.dp,
-            ) {
-                CodeDrawer(
-                    sessions = sessions,
-                    selectedId = sessionId,
-                    activeProject = activeProject,
-                    onClose = { scope.launch { drawerState.close() } },
-                    onNewSession = {
-                        scope.launch { drawerState.close() }
-                        if (!busy) createNewSession()
-                    },
-                    onOpenSession = { session ->
-                        selectSession(session)
-                        scope.launch { drawerState.close() }
-                    },
-                    onProjects = {
-                        scope.launch { drawerState.close() }
-                        if (!projectSwitching && !busy) {
-                            showModelPicker = false
-                            showProjects = true
-                        }
-                    },
-                    onOpenWorkspace = {
-                        scope.launch { drawerState.close() }
-                        showWorkspace = true
-                    },
-                    onModels = {
-                        scope.launch { drawerState.close() }
-                        if (client != null) showModelPicker = true
-                    },
-                    onRuntime = {
-                        scope.launch { drawerState.close() }
-                        logTick += 1
-                        showRuntimeSheet = true
-                    },
-                    onBackToChat = onBack,
-                )
-            }
+            NatterDrawer(
+                isCode = true,
+                entries = remember(sessions) { sessions.map { HistoryEntry(it.id, it.title, "${it.title} ${it.model} ${it.agent}", it.updated) } },
+                selectedId = sessionId,
+                onSwitchApp = onBack,
+                onClose = { scope.launch { drawerState.close() } },
+                newLabel = "New session",
+                onNew = {
+                    scope.launch { drawerState.close() }
+                    if (!busy && client != null) createNewSession()
+                },
+                sideIcon = Icons.Default.Folder,
+                sideLabel = "Projects",
+                onSide = { scope.launch { drawerState.close() }; openProjects() },
+                onOpen = { id ->
+                    sessions.firstOrNull { it.id == id }?.let { selectSession(it) }
+                    scope.launch { drawerState.close() }
+                },
+                statusIcon = Icons.Default.Folder,
+                statusTitle = activeProject?.name ?: "Local workspace",
+                statusText = when (runtime.phase) {
+                    OpencodeRuntimePhase.RUNNING -> "Agent running"
+                    OpencodeRuntimePhase.STARTING -> "Agent starting"
+                    else -> "Agent stopped"
+                },
+                statusOn = runtime.phase == OpencodeRuntimePhase.RUNNING,
+                onStatus = { scope.launch { drawerState.close() }; openProjects() },
+                onSettings = { scope.launch { drawerState.close() }; showSettingsHub = true },
+            )
         },
     ) {
         Box(
@@ -1001,32 +1027,17 @@ private fun CodeScreen(onBack: () -> Unit) {
                 if (runtime.phase == OpencodeRuntimePhase.RUNNING) {
                     val hasConversationContent = shownMessages.isNotEmpty() || pendingPermissions.isNotEmpty() || busy
                     if (!hasConversationContent) {
-                        Box(
-                            modifier = Modifier
-                                .weight(1f)
-                                .fillMaxWidth()
-                                .padding(start = 28.dp, top = 62.dp, end = 28.dp, bottom = 28.dp),
-                            contentAlignment = Alignment.Center,
-                        ) {
-                            Column(
-                                horizontalAlignment = Alignment.CenterHorizontally,
-                                verticalArrangement = Arrangement.spacedBy(8.dp),
-                            ) {
-                                Text(
-                                    "What can I help you build?",
-                                    style = MaterialTheme.typography.titleMedium,
-                                    color = colors.onSurface.copy(alpha = 0.92f),
-                                )
-                                Text(
-                                    if (sessionId.isBlank()) {
-                                        "Describe a task below to start a new session. The agent can inspect files, run shell commands, and edit code in its workspace."
-                                    } else {
-                                        "Send a message to continue this session, or start a fresh one."
-                                    },
-                                    style = MaterialTheme.typography.bodySmall,
-                                    color = colors.onSurfaceVariant,
-                                    textAlign = androidx.compose.ui.text.style.TextAlign.Center,
-                                )
+                        EmptyChat(CODE_STARTERS, { prompt = it; composerFocus.requestFocus() }, Modifier.weight(1f)) {
+                            NatterHero("What should we build?") {
+                                Row(
+                                    Modifier.clip(CircleShape).background(colors.surfaceVariant).clickable(onClick = ::openProjects).heightIn(min = 44.dp).padding(horizontal = 16.dp),
+                                    verticalAlignment = Alignment.CenterVertically,
+                                    horizontalArrangement = Arrangement.spacedBy(8.dp),
+                                ) {
+                                    Icon(Icons.Default.Folder, contentDescription = null, tint = colors.onSurfaceVariant, modifier = Modifier.size(17.dp))
+                                    Text(activeProject?.name ?: "Local workspace", color = colors.onSurfaceVariant, style = MaterialTheme.typography.labelLarge)
+                                    Icon(Icons.Default.ExpandMore, contentDescription = "Change project", tint = colors.onSurfaceVariant, modifier = Modifier.size(17.dp))
+                                }
                             }
                         }
                     } else {
@@ -1043,13 +1054,11 @@ private fun CodeScreen(onBack: () -> Unit) {
                             itemsIndexed(
                                 items = shownMessages,
                                 key = { _, msg -> msg.id.ifBlank { "${msg.role}-${msg.created}-${msg.text.hashCode()}" } },
-                            ) { index, message ->
+                            ) { _, message ->
                                 CodeMessageCard(
                                     message = message,
                                     active = busy && message.id == lastAssistantId,
                                     writing = message.id == liveText?.messageId,
-                                    showAuthorLabel = message.role != "assistant" ||
-                                        shownMessages.getOrNull(index - 1)?.role != "assistant",
                                     workspaceDir = activeProject?.directory,
                                     onCopy = {
                                         val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
@@ -1091,6 +1100,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                         )
                     }
                     CodeComposer(
+                        focus = composerFocus,
                         value = prompt,
                         onValueChange = { prompt = it },
                         busy = busy,
@@ -1118,36 +1128,21 @@ private fun CodeScreen(onBack: () -> Unit) {
                             stoppedByUser = false
                             OpencodeRuntimeService.start(context)
                         },
-                        onRetry = { OpencodeRuntimeService.start(context) },
+                        onShowLog = { showLog = true; logTick += 1; showRuntimeSheet = true },
                     )
                 }
             }
             CodeTopControls(
                 modifier = Modifier.align(Alignment.TopCenter),
                 onOpenDrawer = { scope.launch { drawerState.open() } },
-                sessionTitle = sessions.firstOrNull { it.id == sessionId }?.title ?: "NatterCode",
                 runtime = runtime,
                 canCreateSession = client != null && !busy,
                 menuExpanded = menuExpanded,
                 onMenuExpandedChange = { menuExpanded = it },
                 onNewSession = { if (!busy) createNewSession() },
-                onProjects = {
-                    if (!projectSwitching && !busy) {
-                        showModelPicker = false
-                        showProjects = true
-                    }
-                },
-                onOpenWorkspace = {
-                    if (!projectSwitching && !busy) {
-                        showModelPicker = false
-                        showWorkspace = true
-                    }
-                },
-                onAgentSettings = { showAgentSettings = true },
-                onRuntimeInfo = {
-                    logTick += 1
-                    showRuntimeSheet = true
-                },
+                onFiles = { if (!projectSwitching) showWorkspace = true },
+                onAgent = { showAgentSettings = true },
+                onSettings = { showSettingsHub = true },
                 onRefresh = { refreshAll() },
                 onStopRuntime = {
                     stoppedByUser = true
@@ -1157,13 +1152,36 @@ private fun CodeScreen(onBack: () -> Unit) {
                     stoppedByUser = false
                     OpencodeRuntimeService.start(context)
                 },
-                onBackToChat = onBack,
             )
         }
     }
 
+    // A panel opened from Settings sits on top of it, so going back lands on Settings again.
+    val closeAll: (() -> Unit)? = if (!showSettingsHub) null else {
+        {
+            showSettingsHub = false; showModelPicker = false; showApiProviderSheet = false; showProjects = false
+            showWorkspace = false; showAgentSettings = false; showRuntimeSheet = false
+        }
+    }
+    if (showSettingsHub) {
+        CodeSettingsPanel(
+            model = selectedModel?.displayName() ?: "Choose a model",
+            agent = agentModeName(selectedMode),
+            project = activeProject?.name ?: "Local workspace",
+            runtime = runtime,
+            ready = client != null,
+            busy = busy || projectSwitching,
+            onModels = { showModelPicker = true },
+            onAgent = { showAgentSettings = true },
+            onProjects = ::openProjects,
+            onFiles = { showWorkspace = true },
+            onRuntime = { logTick += 1; showRuntimeSheet = true },
+            onDismiss = { showSettingsHub = false },
+        )
+    }
+
     if (showModelPicker) {
-        CodeModelPickerSheet(
+        ModelPanel(
             models = visibleModelOptions.map { it.second },
             selectedModel = selectedModelLabel,
             refreshing = refreshingModels,
@@ -1174,34 +1192,30 @@ private fun CodeScreen(onBack: () -> Unit) {
                     ?.let { key -> visibleModels.firstOrNull { it.key == key } }
                     ?.let { pickModel(it) }
             },
-            apiProviders = apiProviders,
-            activeProviderId = activeProviderId,
-            connected = client != null && runtime.phase == OpencodeRuntimePhase.RUNNING,
-            providerError = error.takeIf { it.isNotBlank() },
-            providersEnabled = client != null && !busy && !projectSwitching,
-            onSelectProvider = { sourceId -> selectModelSource(sourceId) },
+            sources = listOf(ModelSource("opencode", "NatterCode free models", "No laptop needed"), OLLAMA_SOURCE) + apiProviders.asModelSources(),
+            activeSourceId = activeProviderId,
+            sourcesEnabled = client != null && !busy && !projectSwitching,
+            error = error.takeIf { it.isNotBlank() },
+            onSelectSource = { sourceId -> selectModelSource(sourceId) },
             onAddProvider = {
                 error = ""
                 apiProviderError = null
-                showModelPicker = false
                 showApiProviderSheet = true
             },
             onDeleteProvider = { profile -> deleteCodeApiProvider(profile) },
-            thinkingControls = ThinkingControls(),
-            thinkingControlsLoading = false,
-            thinkingEffort = null,
-            onThinkingEffortChange = {},
             onDismiss = { showModelPicker = false },
+            onCloseAll = closeAll,
         )
     }
 
     if (showApiProviderSheet) {
-        CodeApiProviderSheet(
+        ApiProviderPanel(
             errorMessage = apiProviderError,
             onDismiss = {
                 apiProviderError = null
                 showApiProviderSheet = false
             },
+            onCloseAll = closeAll ?: { showApiProviderSheet = false; showModelPicker = false },
             onSave = { name, endpoint, apiKey, supportsReasoningEffort ->
                 saveCodeApiProvider(name, endpoint, apiKey, supportsReasoningEffort)
             },
@@ -1209,20 +1223,20 @@ private fun CodeScreen(onBack: () -> Unit) {
     }
 
     if (showProjects) {
-        CodeProjectsSheet(
+        ProjectsPanel(
             treeUri = NatterProjects.treeUri(context),
             treeName = NatterProjects.treeName(context),
             projects = projects,
             activeProject = activeProject,
             enabled = !projectSwitching && !busy,
             onDismiss = { showProjects = false },
+            onCloseAll = closeAll,
             onChooseFolder = {
                 showProjects = false
                 treePicker.launch(null)
             },
             onNewProject = {
                 error = ""
-                showProjects = false
                 showNewProject = true
             },
             onSwitchProject = { project -> switchProject(project) },
@@ -1230,11 +1244,11 @@ private fun CodeScreen(onBack: () -> Unit) {
     }
 
     if (showWorkspace) {
-        CodeWorkspaceSheet(
+        FilesPanel(
             project = activeProject,
             onDismiss = { showWorkspace = false },
+            onCloseAll = closeAll,
             onOpenFile = { file ->
-                showWorkspace = false
                 workspacePreview = file
             },
         )
@@ -1245,73 +1259,39 @@ private fun CodeScreen(onBack: () -> Unit) {
     }
 
     if (showNewProject) {
-        AlertDialog(
-            onDismissRequest = {
-                showNewProject = false
-                error = ""
-            },
-            title = { Text("New project") },
-            text = {
-                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Text(
-                        "Creates a folder inside Documents/${NatterProjects.treeName(context).ifBlank { "NatterLM" }} and opens it as a NatterCode project.",
-                        style = MaterialTheme.typography.bodySmall,
-                        color = colors.onSurfaceVariant,
-                    )
-                    TextField(
-                        value = newProjectName,
-                        onValueChange = { newProjectName = it.take(60) },
-                        placeholder = { Text("Project name") },
-                        singleLine = true,
-                    )
-                    if (error.isNotBlank()) {
-                        Text(error, style = MaterialTheme.typography.labelSmall, color = colors.error)
-                    }
-                }
-            },
-            confirmButton = {
-                TextButton(
-                    onClick = { submitNewProject() },
-                    enabled = newProjectName.isNotBlank() && !projectSwitching,
-                ) {
-                    Text("Create")
-                }
-            },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        showNewProject = false
-                        error = ""
-                    },
-                ) {
-                    Text("Cancel")
-                }
-            },
-        )
+        val close = { showNewProject = false; error = "" }
+        NatterDialog(
+            "New project", close, "Create", { submitNewProject() },
+            "Makes a folder in Documents/${NatterProjects.treeName(context).ifBlank { "NatterLM" }} and opens it here.",
+            confirmEnabled = newProjectName.isNotBlank() && !projectSwitching,
+        ) {
+            PanelField(newProjectName, { newProjectName = it.take(60) }, "Name", "My project", onDone = { if (newProjectName.isNotBlank() && !projectSwitching) submitNewProject() })
+            if (error.isNotBlank()) PanelNote(error, error = true)
+        }
     }
 
     if (showAgentSettings) {
-        AgentSettingsSheet(
+        AgentPanel(
             modes = modeList,
             selectedAgent = selectedAgent,
             commands = allCommands,
             onSelectMode = { agentId -> pickAgent(agentId) },
             onInsertCommand = { command -> insertCommand(command) },
             onDismiss = { showAgentSettings = false },
+            onCloseAll = closeAll,
         )
     }
 
     if (showRuntimeSheet) {
-        RuntimeSheet(
+        RuntimePanel(
             runtime = runtime,
             infoLine = infoLine,
             showLog = showLog,
             logText = logText,
-            stoppedByUser = stoppedByUser,
             onDismiss = { showRuntimeSheet = false },
+            onCloseAll = closeAll,
             onToggleLog = { showLog = !showLog },
             onRefreshLog = { logTick += 1 },
-            onRefreshInfo = { refreshAll() },
             onStop = {
                 stoppedByUser = true
                 OpencodeRuntimeService.stop(context)

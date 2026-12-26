@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -31,8 +30,6 @@ import androidx.compose.material.icons.filled.Delete
 import androidx.compose.material.icons.filled.FolderOpen
 import androidx.compose.material.icons.filled.PlayArrow
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Refresh
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -81,17 +78,10 @@ fun ToolApprovalDialog(
     onApprove: () -> Unit,
     onDeny: () -> Unit,
 ) {
-    AlertDialog(
-        onDismissRequest = onDeny,
-        title = {
-            Column {
-                Text(approval.toolName, style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.primary)
-                Spacer(Modifier.height(2.dp))
-                Text(approval.title, style = MaterialTheme.typography.titleMedium, fontWeight = FontWeight.SemiBold)
-            }
-        },
-        text = {
-            Column(Modifier.fillMaxWidth().heightIn(max = 360.dp).verticalScroll(rememberScrollState())) {
+    NatterDialog(approval.title, onDeny, "Approve", onApprove, dismissLabel = "Deny") {
+            Column(Modifier.fillMaxWidth()) {
+                Text(approval.toolName, style = MaterialTheme.typography.labelMedium.copy(fontFamily = FontFamily.Monospace), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Spacer(Modifier.height(4.dp))
                 Text(approval.summary, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant)
                 if (!approval.diffPreview.isNullOrBlank()) {
                     Spacer(Modifier.height(10.dp))
@@ -119,14 +109,7 @@ fun ToolApprovalDialog(
                     }
                 }
             }
-        },
-        confirmButton = {
-            Button(onClick = onApprove, shape = SheetShape12) { Text("Approve") }
-        },
-        dismissButton = {
-            TextButton(onClick = onDeny) { Text("Deny") }
-        },
-    )
+    }
 }
 
 @OptIn(ExperimentalMaterial3Api::class)
