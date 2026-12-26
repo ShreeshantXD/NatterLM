@@ -16,6 +16,8 @@ import dev.natter.mobile.ApiProviderStore
 import dev.natter.mobile.ChatStore
 import dev.natter.mobile.ChatTurn
 import dev.natter.mobile.ErrorSummarizer
+import dev.natter.mobile.ondevice.ON_DEVICE_ID
+import dev.natter.mobile.ondevice.OnDeviceBackend
 import dev.natter.mobile.FeatureSettingsStore
 import dev.natter.mobile.InferenceBackend
 import dev.natter.mobile.MainActivity
@@ -135,6 +137,8 @@ object ScheduledTaskRunner {
         val prefs = context.getSharedPreferences("natter", Context.MODE_PRIVATE)
         val activeProviderId = prefs.getString("active_provider_id", "").orEmpty()
         val savedModel = prefs.getString("model", "").orEmpty()
+        // Never moves to another source: an error is better than sending a private task somewhere else.
+        if (activeProviderId == ON_DEVICE_ID) return OnDeviceBackend(context) to prefs.getString("model_$ON_DEVICE_ID", "").orEmpty()
         if (activeProviderId.isNotBlank()) {
             val providerStore = ApiProviderStore(context)
             val profile = providerStore.load().firstOrNull { it.id == activeProviderId }

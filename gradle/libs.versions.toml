@@ -1,6 +1,6 @@
 [versions]
 agp = "8.13.2"
-kotlin = "2.2.20"
+kotlin = "2.4.21"
 composeBom = "2025.12.00"
 coroutines = "1.10.2"
 activityCompose = "1.12.1"
@@ -10,6 +10,7 @@ jsoup = "1.20.1"
 junit = "4.13.2"
 json = "20250517"
 pdfboxAndroid = "2.0.27.0"
+litertlm = "0.21.0"
 
 [libraries]
 androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityCompose" }
@@ -28,6 +29,7 @@ junit = { module = "junit:junit", version.ref = "junit" }
 org-json = { module = "org.json:json", version.ref = "json" }
 androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
 pdfbox-android = { module = "com.tom-roush:pdfbox-android", version.ref = "pdfboxAndroid" }
+litertlm-android = { module = "com.google.ai.edge.litertlm:litertlm-android", version.ref = "litertlm" }
 
 [plugins]
 android-application = { id = "com.android.application", version.ref = "agp" }

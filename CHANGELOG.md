@@ -3,6 +3,7 @@
 ## Unreleased
 
 ### Added
+- Models that run on the phone itself, without a laptop, and without internet after the download. Four models to start with, and a download manager with pause, resume and a check of the finished file. New, and not tested on many phones yet
 - NatterCode, a coding agent that runs on the phone (beta)
 - Optional web search and page reading, off by default
 - PDF, Word, PowerPoint and Excel attachments
@@ -19,6 +20,7 @@
 - An About page with the limits of AI, all open-source licences and how to get the source code, and a short reminder below replies
 
 ### Changed
+- Errors are one plain sentence with a short code, in both chats. The server's own words are shown only when "Summarized errors" is off
 - NatterCode uses only your own models: Ollama or your API key. OpenCode's free models are gone, because OpenCode does not allow apps to offer them. Old sessions stay readable and continue with the model you choose
 - The app connects and picks your last model by itself, and looks for new models on its own
 - NatterCode starts answering much sooner with local thinking models: sessions are named by the app instead of the model

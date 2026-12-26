@@ -22,6 +22,8 @@ Important source files:
 - `app/src/main/kotlin/dev/natter/mobile/integrations/MemoryTool.kt` — lets the model save, update, and forget facts, and picks the ones to send.
 - `app/src/main/kotlin/dev/natter/mobile/agent/ToolCallingLoop.kt` and `tools/ToolRuntime.kt` — the tool loop, its rules (`TOOL_RULES`), input repair, and output limits, following oppi.
 - `app/src/main/kotlin/dev/natter/mobile/ReplyForegroundService.kt` — foreground service used to keep an active reply alive in the background.
+- `app/src/main/kotlin/dev/natter/mobile/ondevice/` — models on the phone. `OnDeviceBackend` picks the engine by file type, `LiteRtEngine` runs LiteRT-LM, `ModelDownloads` downloads, `PhonePrompt` keeps prompts short and trims long chats, and `PhoneModelsPanel` is the screen. The starter list is `app/src/main/assets/starter-models.json`.
+- `app/src/main/kotlin/dev/natter/mobile/ErrorSummarizer.kt` — `plainError`, which turns any failure into one sentence and a code for both chats.
 - `scripts/setup-ollama-wifi.ps1` — laptop-side helper for LAN access to Ollama.
 
 ## Reply flow
@@ -36,6 +38,16 @@ When changing stream pacing, keep stop/flush behavior intact: pending text must 
 - Ollama is accessed over HTTP on the user's LAN; discovery is separate from generation.
 - Custom API providers are separate profiles using the OpenAI-compatible backend. Their network/internet requirements depend on the configured endpoint.
 - Per-model Ollama context size and provider-specific reasoning settings should remain isolated by model/provider identity.
+
+## Models on the phone
+
+- The source id is `on-device` (`ON_DEVICE_ID`). A blank `activeProviderId` still means Ollama. A phone chat must never move to Ollama or an online service: if the model fails, show an error.
+- The library is used only on the `phone-model` thread, by one caller at a time. To stop a reply, call `cancelProcess` until the stream ends, then close the conversation, then the engine, each once.
+- One model is in memory at a time. It is freed 30 seconds after the app leaves the screen, when memory runs low, and when another source is chosen. A running reply finishes first.
+- The open conversation is reused while new messages only add to it. That is why the phone prompt has the date but not the time.
+- Models get at most four tools with one or two inputs, plus web search when it is on.
+- A model file keeps the name `.part` until its size and SHA-256 are right. Downloads follow redirects only to Hugging Face's hosts.
+- If the app dies while loading a model, that model isn't loaded ahead of a message again; it loads when the user sends one.
 
 ## UI and state cautions
 

@@ -8,3 +8,6 @@
 -keepclassmembers class * extends com.tom_roush.pdfbox.pdmodel.encryption.SecurityHandler {
     <init>(...);
 }
+
+# LiteRT-LM calls these from native code.
+-keep class com.google.ai.edge.litertlm.* { *; }

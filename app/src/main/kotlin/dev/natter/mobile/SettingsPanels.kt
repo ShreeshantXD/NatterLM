@@ -28,6 +28,7 @@ import androidx.compose.material.icons.filled.Info
 import androidx.compose.material.icons.filled.Laptop
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Palette
+import androidx.compose.material.icons.filled.PhoneAndroid
 import androidx.compose.material.icons.filled.PowerSettingsNew
 import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
@@ -60,6 +61,7 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.natter.mobile.agent.DEFAULT_WEB_TOOLS_PROMPT
+import dev.natter.mobile.ondevice.ON_DEVICE_ID
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -71,6 +73,7 @@ internal fun SettingsPanel(
     canDisconnect: Boolean,
     onModels: () -> Unit,
     onOllama: () -> Unit,
+    onPhoneModels: () -> Unit,
     onAppearance: () -> Unit,
     onMemory: () -> Unit,
     onInstructions: () -> Unit,
@@ -83,6 +86,7 @@ internal fun SettingsPanel(
     NatterPanel("Settings", onDismiss) {
         PanelGroup {
             PanelRow("Models", subtitle = model.ifBlank { "Choose a model" }, icon = Icons.Default.Memory, opensPanel = true, onClick = onModels)
+            PanelRow("Models on this phone", subtitle = "Download, use and delete", icon = Icons.Default.PhoneAndroid, opensPanel = true, onClick = onPhoneModels)
             PanelRow("Ollama", subtitle = ollamaStatus, icon = Icons.Default.Laptop, opensPanel = true, onClick = onOllama)
         }
         PanelGroup {
@@ -154,10 +158,11 @@ internal fun OllamaPanel(
 
 /** Shown instead of an empty chat until there is a model to talk to. */
 @Composable
-internal fun SetupScreen(onOllama: () -> Unit, onApiKey: () -> Unit, modifier: Modifier = Modifier, mark: @Composable () -> Unit) {
+internal fun SetupScreen(onOllama: () -> Unit, onApiKey: () -> Unit, modifier: Modifier = Modifier, onPhone: (() -> Unit)? = null, mark: @Composable () -> Unit) {
     EmptyChat(emptyList(), {}, modifier) {
-        NatterHero("Connect a model", subtitle = "Natter works with your own models. Use an API key, or Ollama on your computer.", mark = mark) {
+        NatterHero("Connect a model", subtitle = "Natter works with the models you choose.", mark = mark) {
             PanelGroup {
+                if (onPhone != null) PanelRow("Run one on this phone", subtitle = "Free and private, works without internet", icon = Icons.Default.PhoneAndroid, opensPanel = true, onClick = onPhone)
                 PanelRow("Add an API key", subtitle = "From any OpenAI-compatible provider", icon = Icons.Default.Cloud, opensPanel = true, onClick = onApiKey)
                 PanelRow("Use Ollama", subtitle = "Free and private, on your Wi-Fi", icon = Icons.Default.Laptop, opensPanel = true, onClick = onOllama)
             }
@@ -190,7 +195,7 @@ internal fun OllamaSetupPanel(onConnected: () -> Unit, onDismiss: () -> Unit) {
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (exception: Exception) {
-                error = exception.message ?: "Could not connect to Ollama. Check the address and laptop network settings."
+                error = plainError(exception)
             } finally {
                 connecting = false
             }
@@ -370,6 +375,8 @@ internal data class ModelSource(val id: String, val name: String, val detail: St
 
 internal val OLLAMA_SOURCE = ModelSource("", "Ollama on laptop", "Private, on your Wi-Fi")
 
+internal val PHONE_SOURCE = ModelSource(ON_DEVICE_ID, "On this phone", "Private, works without internet")
+
 internal fun List<ApiProviderProfile>.asModelSources() = map { ModelSource(it.id, it.name, it.endpoint, it) }
 
 @Composable
@@ -389,6 +396,7 @@ internal fun ModelPanel(
     onDeleteProvider: (ApiProviderProfile) -> Unit,
     onDismiss: () -> Unit,
     onCloseAll: (() -> Unit)?,
+    onPhoneModels: (() -> Unit)? = null,
     thinking: @Composable () -> Unit = {},
 ) {
     var pendingDeletion by remember { mutableStateOf<ApiProviderProfile?>(null) }
@@ -415,6 +423,9 @@ internal fun ModelPanel(
                 }
             }
         }
+        if (onPhoneModels != null && activeSourceId == ON_DEVICE_ID) PanelGroup {
+            PanelRow("Get more models", icon = Icons.Default.Add, opensPanel = true, onClick = onPhoneModels)
+        }
         thinking()
         PanelLabel("Source")
         PanelGroup {
@@ -424,6 +435,7 @@ internal fun ModelPanel(
                     subtitle = source.detail,
                     icon = when {
                         source.profile != null -> Icons.Default.Cloud
+                        source.id == ON_DEVICE_ID -> Icons.Default.PhoneAndroid
                         else -> Icons.Default.Laptop
                     },
                     enabled = sourcesEnabled,
@@ -520,7 +532,7 @@ internal fun ContextPanel(
         },
     ) {
         if (!contextTrackingSupported) {
-            PanelNote("This provider doesn't share its context limit, so Natter can't show or change it.")
+            PanelNote("Natter can't show or change the context of this model. In a long chat it may no longer see your oldest messages.")
             return@NatterPanel
         }
         ContextMeter(usage)

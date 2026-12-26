@@ -491,11 +491,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                         Regex("^Ollama returned HTTP (\\d+)(?::\\s*(.*))?$", RegexOption.DOT_MATCHES_ALL).matchEntire(it)
                     }
                     val migratedFailure = oldHttpFailure?.let { match ->
-                        formatOllamaHttpFailure(
-                            statusCode = match.groupValues[1].toIntOrNull() ?: 500,
-                            responseBody = match.groupValues.getOrElse(2) { "" },
-                            model = model ?: conversationModel.ifBlank { "the selected model" },
-                        )
+                        plainError(match.groupValues.getOrElse(2) { "" }, match.groupValues[1].toIntOrNull() ?: 500)
                     }
                     val fallbackStatus = if (role == "assistant" && content.isBlank()) MessageStatus.WAITING else MessageStatus.COMPLETE
                     val status = runCatching { MessageStatus.valueOf(item.optString("status")) }.getOrDefault(fallbackStatus)
@@ -506,8 +502,8 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
                             id = item.optString("id").ifBlank { java.util.UUID.randomUUID().toString() },
                             model = model,
                             status = status,
-                            error = migratedFailure?.message ?: savedError,
-                            errorDetails = if (item.isNull("errorDetails")) migratedFailure?.details else item.optString("errorDetails").takeIf { it.isNotBlank() },
+                            error = migratedFailure ?: savedError,
+                            errorDetails = if (item.isNull("errorDetails")) null else item.optString("errorDetails").takeIf { it.isNotBlank() },
                             thinkingContent = if (item.isNull("thinkingContent")) null else item.optString("thinkingContent").takeIf { it.isNotBlank() },
                             activitySteps = item.optJSONArray("activitySteps")?.let { steps ->
                                 buildList {

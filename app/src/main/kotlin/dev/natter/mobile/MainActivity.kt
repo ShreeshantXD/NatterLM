@@ -191,6 +191,16 @@ import dev.natter.mobile.integrations.EmailComposeTool
 import dev.natter.mobile.integrations.CLOCK_TOOLS_GUIDE
 import dev.natter.mobile.integrations.SetAlarmTool
 import dev.natter.mobile.integrations.SetTimerTool
+import dev.natter.mobile.ondevice.GPU_PREFERENCE
+import dev.natter.mobile.ondevice.LiteRtEngine
+import dev.natter.mobile.ondevice.ModelDownloads
+import dev.natter.mobile.ondevice.ON_DEVICE_ID
+import dev.natter.mobile.ondevice.OnDeviceBackend
+import dev.natter.mobile.ondevice.PhoneModels
+import dev.natter.mobile.ondevice.PhoneModelsPanel
+import dev.natter.mobile.ondevice.hasPhoneModel
+import dev.natter.mobile.ondevice.phoneSystemPrompt
+import dev.natter.mobile.ondevice.simpleTools
 import dev.natter.mobile.plugins.GITHUB_TOOLS_GUIDE
 import dev.natter.mobile.plugins.GitHubApiClient
 import dev.natter.mobile.plugins.GitHubCommentIssueTool
@@ -212,6 +222,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.distinctUntilChanged
+import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.map
+import androidx.compose.material.icons.filled.PhoneAndroid
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
@@ -349,10 +363,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         ViewModelProvider(this)[ReplyViewModel::class.java].setAppVisible(true)
+        LiteRtEngine.setAppVisible(true)
     }
 
     override fun onStop() {
         ViewModelProvider(this)[ReplyViewModel::class.java].setAppVisible(false)
+        LiteRtEngine.setAppVisible(false)
         super.onStop()
     }
 
@@ -588,7 +604,10 @@ private fun NatterScreen(
     var showApiProviderSheet by remember { mutableStateOf(false) }
     var apiProviders by remember { mutableStateOf(apiProviderStore.load()) }
     var activeProviderId by rememberSaveable { mutableStateOf(preferences.getString("active_provider_id", "") ?: "") }
-    val activeProviderName = apiProviders.firstOrNull { it.id == activeProviderId }?.name ?: "Ollama"
+    val onThisPhone = activeProviderId == ON_DEVICE_ID
+    var showPhoneModels by remember { mutableStateOf(false) }
+    var phoneGpu by remember { mutableStateOf(preferences.getBoolean(GPU_PREFERENCE, false)) }
+    val activeProviderName = if (onThisPhone) PHONE_SOURCE.name else apiProviders.firstOrNull { it.id == activeProviderId }?.name ?: "Ollama"
     val compactUi = uiPreferences.spacing == "Compact"
     // Text is left out of these so a streamed word redraws its message, not the whole screen.
     val activeReplyForVisibleChat by remember {
@@ -931,7 +950,7 @@ private fun NatterScreen(
             try {
                 compactCurrentConversation()
             } catch (exception: Exception) {
-                compactionError = exception.message ?: "Could not compact this conversation."
+                compactionError = plainError(exception)
             } finally {
                 compacting = false
             }
@@ -999,6 +1018,14 @@ private fun NatterScreen(
         conversations = (conversations.filterNot { it.id == updated.id } + updated).sortedByDescending { it.updatedAt }
     }
 
+    fun askForNotifications() {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) {
+            notificationPermissionRequest.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+
     fun startReply(
         chatId: String,
         assistantId: String,
@@ -1013,12 +1040,14 @@ private fun NatterScreen(
         error = null
         val isLite = featureSettings.liteMode
         val activeProject = projects.firstOrNull { it.id == featureSettings.activeProjectId }
-        val useWeb = !isLite && webSearchEnabled
+        val onPhone = activeProviderId == ON_DEVICE_ID
+        val phoneTools = !onPhone || PhoneModels.takesTools(context, model)
+        val useWeb = !isLite && webSearchEnabled && phoneTools
         val useAgent = !isLite && featureSettings.agentModeEnabled && workspaceSession != null
         val useGitHub = !isLite && featureSettings.pluginsEnabled && featureSettings.githubPluginEnabled
         val useDevice = !isLite && featureSettings.deviceIntegrationsEnabled
 
-        val extraTools = buildList {
+        val allTools = buildList {
             if (useAgent && workspaceSession != null) {
                 add(WorkspaceListTool(safWorkspace, workspaceSession))
                 add(WorkspaceReadTool(safWorkspace, workspaceSession))
@@ -1033,6 +1062,8 @@ private fun NatterScreen(
                 add(GitHubCreateIssueTool(gitHubApi))
                 add(GitHubCommentIssueTool(gitHubApi))
             }
+            // It needs no permission and asks first, so a phone model always has something simple to work with.
+            if (onPhone && !useDevice && !isLite) add(SetTimerTool(context))
             if (useDevice) {
                 add(ContactsSearchTool(context))
                 add(CalendarUpcomingTool(context))
@@ -1049,6 +1080,7 @@ private fun NatterScreen(
                 if (useMemories && !incognitoChat) add(MemoryTool(chatStore, hasAttachments = messages.any { it.attachments.isNotEmpty() }))
             }
         }
+        val extraTools = if (!onPhone) allTools else if (phoneTools) simpleTools(allTools) else emptyList()
         val extraGuides = buildList {
             // Tool results are not sent again with later messages, so without this the model forgets what it made.
             if (!isLite) messages.flatMap { it.activitySteps }.mapNotNull(::savedDocumentName).takeIf { it.isNotEmpty() }
@@ -1059,7 +1091,10 @@ private fun NatterScreen(
             if (useDevice) add(CLOCK_TOOLS_GUIDE)
         }
         val personalityPrompt = if (featureSettings.personalityEnabled) featureSettings.personalityPreset.prompt else ""
-        val baseSystemPrompt = buildChatSystemPrompt(
+        val baseSystemPrompt = if (onPhone && !isLite) phoneSystemPrompt(
+            tools = useWeb || extraTools.isNotEmpty(),
+            extras = listOf(personalityPrompt, activeProject?.instructions.orEmpty(), customSystemPrompt),
+        ) else buildChatSystemPrompt(
             webToolsEnabled = useWeb,
             customSystemPrompt = customSystemPrompt,
             webToolsGuidanceOverride = webToolsPromptOverride,
@@ -1093,11 +1128,7 @@ private fun NatterScreen(
         } else {
             withConversationSummary
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            context.checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) {
-            notificationPermissionRequest.launch(Manifest.permission.POST_NOTIFICATIONS)
-        }
+        askForNotifications()
         val effort = thinkingEffort?.takeIf { selected -> thinkingControls.supported && thinkingControls.options.any { it.value == selected } }
         replyViewModel.start(
             context = context,
@@ -1153,7 +1184,7 @@ private fun NatterScreen(
                     android.widget.Toast.LENGTH_SHORT,
                 ).show()
             } catch (failure: Exception) {
-                android.widget.Toast.makeText(context, failure.message ?: "Could not extract memories.", android.widget.Toast.LENGTH_LONG).show()
+                android.widget.Toast.makeText(context, plainError(failure), android.widget.Toast.LENGTH_LONG).show()
             } finally {
                 generatingMemories = false
             }
@@ -1303,8 +1334,9 @@ private fun NatterScreen(
     }
 
     /** [quiet] is for reconnecting by itself: it shows no errors and opens or closes nothing. */
-    fun connectTo(profile: ApiProviderProfile?, rediscoverOllamaOnFailure: Boolean = false, quiet: Boolean = false) {
+    fun connectTo(profile: ApiProviderProfile?, rediscoverOllamaOnFailure: Boolean = false, quiet: Boolean = false, onPhone: Boolean = false) {
         if (connecting) return
+        val ollama = profile == null && !onPhone
         connecting = true
         disconnectedByUser = false
         error = null
@@ -1314,7 +1346,9 @@ private fun NatterScreen(
         scope.launch {
             var discoveredEndpoint: String? = null
             try {
-                val connection: InferenceBackend = if (profile == null) {
+                val connection: InferenceBackend = if (onPhone) {
+                    OnDeviceBackend(context)
+                } else if (profile == null) {
                     OllamaBackend(endpoint, ollamaContextWindow.takeIf { it > 0 })
                 } else {
                     OpenAiCompatibleBackend(
@@ -1327,14 +1361,14 @@ private fun NatterScreen(
                 if (found.isEmpty()) {
                     connected = false
                     models = emptyList()
-                    if (!quiet) error = if (profile == null) "Ollama is reachable, but it has no models yet. Install one on your laptop first."
+                    if (!quiet) error = if (onPhone) "There is no model on this phone yet. Download one first." else if (profile == null) "Ollama is reachable, but it has no models yet. Install one on your laptop first."
                     else "${profile.name} is reachable, but its models list is empty. Check the endpoint and provider permissions."
                 } else {
                     models = found
                     backend = connection
-                    activeProviderId = profile?.id.orEmpty()
+                    activeProviderId = if (onPhone) ON_DEVICE_ID else profile?.id.orEmpty()
                     preferences.edit().putString("active_provider_id", activeProviderId).apply()
-                    val modelPreferenceKey = "model_${profile?.id ?: "ollama"}"
+                    val modelPreferenceKey = "model_${activeProviderId.ifBlank { "ollama" }}"
                     val refreshedSelection = found.firstOrNull { it == preferences.getString(modelPreferenceKey, "") }
                         ?: found.firstOrNull { it == selectedModel }
                         ?: found.first()
@@ -1346,13 +1380,12 @@ private fun NatterScreen(
                     preferences.edit().putString("model", selectedModel).putString(modelPreferenceKey, selectedModel).apply()
                     connected = true
                     if (!quiet) showSettings = false
-                    if (profile == null) preferences.edit().putString("endpoint", endpoint.trim().trimEnd('/')).apply()
+                    if (ollama) preferences.edit().putString("endpoint", endpoint.trim().trimEnd('/')).apply()
                 }
             } catch (exception: Exception) {
                 connected = false
-                if (!quiet) error = exception.message ?: if (profile == null) "Could not connect to Ollama. Check the address and laptop network settings."
-                else "Could not connect to ${profile.name}. Check its base URL, API key, and network access."
-                if (profile == null && rediscoverOllamaOnFailure) {
+                if (!quiet) error = plainError(exception)
+                if (ollama && rediscoverOllamaOnFailure) {
                     try {
                         val found = discoverOllamaOnWifi(context)
                         when (found.size) {
@@ -1377,7 +1410,17 @@ private fun NatterScreen(
         }
     }
 
-    fun connect() = connectTo(apiProviders.firstOrNull { it.id == activeProviderId })
+    fun connect() = connectTo(apiProviders.firstOrNull { it.id == activeProviderId }, onPhone = activeProviderId == ON_DEVICE_ID)
+
+    fun usePhoneModel(file: String) {
+        if (generating || connecting) return
+        activeProviderId = ON_DEVICE_ID
+        preferences.edit().putString("active_provider_id", ON_DEVICE_ID).putString("model_$ON_DEVICE_ID", file).apply()
+        contextUsage = null
+        showPhoneModels = false
+        showModelPicker = false
+        connect()
+    }
 
     fun connectOllama() {
         activeProviderId = ""
@@ -1387,6 +1430,10 @@ private fun NatterScreen(
 
     fun selectProvider(id: String) {
         if (generating || connecting) return
+        if (id == ON_DEVICE_ID && !hasPhoneModel(context)) {
+            showPhoneModels = true
+            return
+        }
         activeProviderId = id
         preferences.edit().putString("active_provider_id", id).apply()
         contextUsage = null
@@ -1427,18 +1474,20 @@ private fun NatterScreen(
         apiProviders = apiProviderStore.load()
         if (endpoint.isBlank()) endpoint = preferences.getString("endpoint", "").orEmpty()
         if (connecting || discovering || generating || disconnectedByUser) return
-        val profile = apiProviders.firstOrNull { it.id == activeProviderId } ?: apiProviders.firstOrNull().takeIf { endpoint.isBlank() }
+        // A phone chat never moves to another source by itself.
+        val onPhone = activeProviderId == ON_DEVICE_ID
+        val profile = if (onPhone) null else apiProviders.firstOrNull { it.id == activeProviderId } ?: apiProviders.firstOrNull().takeIf { endpoint.isBlank() }
         val current = backend
         if (!connected || current == null) {
-            if (profile != null || endpoint.isNotBlank()) connectTo(profile, rediscoverOllamaOnFailure = profile == null, quiet = true)
+            if (onPhone || profile != null || endpoint.isNotBlank()) connectTo(profile, rediscoverOllamaOnFailure = profile == null, quiet = true, onPhone = onPhone)
             return
         }
-        if (android.os.SystemClock.elapsedRealtime() - modelsCheckedAt < 20_000) return
+        if (!onPhone && android.os.SystemClock.elapsedRealtime() - modelsCheckedAt < 20_000) return
         modelsCheckedAt = android.os.SystemClock.elapsedRealtime()
         scope.launch {
             val found = try { current.listModels() } catch (cancelled: kotlinx.coroutines.CancellationException) { throw cancelled } catch (_: Exception) { emptyList() }
             if (backend !== current || generating) return@launch
-            if (found.isEmpty()) connectTo(profile, rediscoverOllamaOnFailure = profile == null, quiet = true)
+            if (found.isEmpty()) connectTo(profile, rediscoverOllamaOnFailure = profile == null, quiet = true, onPhone = onPhone)
             else {
                 models = found
                 if (selectedModel !in found) selectedModel = found.firstOrNull { it == preferences.getString("model_${activeProviderId.ifBlank { "ollama" }}", "") } ?: found.first()
@@ -1477,6 +1526,7 @@ private fun NatterScreen(
 
     LaunchedEffect(Unit) {
         if (backend != null || connecting || disconnectedByUser) return@LaunchedEffect
+        if (activeProviderId == ON_DEVICE_ID) { connectTo(null, quiet = true, onPhone = true); return@LaunchedEffect }
         apiProviders.firstOrNull { it.id == activeProviderId && activeProviderId.isNotBlank() }?.let { connectTo(it); return@LaunchedEffect }
         if (activeProviderId.isNotBlank()) {
             activeProviderId = ""
@@ -1486,6 +1536,11 @@ private fun NatterScreen(
     }
 
     val refreshNow by rememberUpdatedState(::refreshConnection)
+    LaunchedEffect(onThisPhone) { if (!onThisPhone) LiteRtEngine.release() }
+    LaunchedEffect(Unit) {
+        // A finished download shows up in the model list.
+        ModelDownloads.states.map { it.keys }.distinctUntilChanged().drop(1).collect { if (activeProviderId == ON_DEVICE_ID) refreshNow() }
+    }
     // Coming back to the app, starting a new chat, or getting the network back.
     LifecycleStartEffect(Unit) {
         val network = context.getSystemService(android.net.ConnectivityManager::class.java)
@@ -1546,7 +1601,7 @@ private fun NatterScreen(
                 try {
                     compactCurrentConversation(previousUsage?.contextLength)
                 } catch (exception: Exception) {
-                    compactionError = exception.message ?: "Automatic compaction failed."
+                    compactionError = plainError(exception)
                     android.widget.Toast.makeText(context, "Could not compact automatically. Trying the full conversation.", android.widget.Toast.LENGTH_LONG).show()
                 } finally {
                     compacting = false
@@ -1634,7 +1689,7 @@ private fun NatterScreen(
     var launchLogoSlotCenter by remember { mutableStateOf<Offset?>(null) }
     val launchLogoProgress = remember { Animatable(0f) }
     val launchHintAlpha = remember { Animatable(0f) }
-    val needsSetup = !connected && apiProviders.isEmpty() && preferences.getString("endpoint", "").isNullOrBlank()
+    val needsSetup = !connected && apiProviders.isEmpty() && preferences.getString("endpoint", "").isNullOrBlank() && !onThisPhone
     var launchHeroDone by remember { mutableStateOf(false) }
     LaunchedEffect(launchLogoSlotCenter, chatIsEmpty) {
         if (launchHeroDone) return@LaunchedEffect
@@ -1676,7 +1731,7 @@ private fun NatterScreen(
                         drawerState.close()
                     }
                 },
-                statusIcon = if (activeProviderId.isBlank()) Icons.Default.Laptop else Icons.Default.Cloud,
+                statusIcon = if (onThisPhone) Icons.Default.PhoneAndroid else if (activeProviderId.isBlank()) Icons.Default.Laptop else Icons.Default.Cloud,
                 statusTitle = if (activeProviderId.isBlank()) OLLAMA_SOURCE.name else activeProviderName,
                 statusText = if (connecting) "Connecting…" else if (connected) "Connected" else "Not connected",
                 statusOn = connected,
@@ -1791,6 +1846,7 @@ private fun NatterScreen(
                         SetupScreen(
                             { error = null; showSettings = true }, { error = null; showApiProviderSheet = true },
                             Modifier.padding(messageBox).graphicsLayer { alpha = launchHintAlpha.value },
+                            onPhone = { showPhoneModels = true },
                             mark = { Box(Modifier.size(84.dp).onGloballyPositioned { launchLogoSlotCenter = it.boundsInWindow().center }) },
                         )
                     } else if (chatIsEmpty) {
@@ -1890,7 +1946,7 @@ private fun NatterScreen(
         val closeAll: (() -> Unit)? = if (!showSettingsHub) null else {
             {
                 showSettingsHub = false; showModelPicker = false; showSettings = false
-                showAppearance = false; showMemories = false; showSystemPrompt = false; showApiProviderSheet = false; showCleanup = false; showAbout = false
+                showAppearance = false; showMemories = false; showSystemPrompt = false; showApiProviderSheet = false; showCleanup = false; showAbout = false; showPhoneModels = false
             }
         }
         if (showSettingsHub) {
@@ -1901,6 +1957,7 @@ private fun NatterScreen(
                 canDisconnect = connected,
                 onModels = { showModelPicker = true },
                 onOllama = { showSettings = true },
+                onPhoneModels = { showPhoneModels = true },
                 onAppearance = { showAppearance = true },
                 onMemory = { showMemories = true },
                 onInstructions = { showSystemPrompt = true },
@@ -1955,7 +2012,7 @@ private fun NatterScreen(
                     contextUsage = null
                     showModelPicker = false
                 },
-                sources = listOf(OLLAMA_SOURCE) + apiProviders.asModelSources(),
+                sources = listOf(PHONE_SOURCE, OLLAMA_SOURCE) + apiProviders.asModelSources(),
                 activeSourceId = activeProviderId,
                 sourcesEnabled = !generating && !connecting,
                 error = error,
@@ -1964,7 +2021,21 @@ private fun NatterScreen(
                 onDeleteProvider = ::deleteApiProvider,
                 onDismiss = { showModelPicker = false },
                 onCloseAll = closeAll,
+                onPhoneModels = { showPhoneModels = true },
                 thinking = { ThinkingSection(thinkingControls, thinkingControlsLoading, thinkingEffort, ::setThinkingEffort) },
+            )
+        }
+        if (showPhoneModels) {
+            PhoneModelsPanel(
+                activeModel = selectedModel.takeIf { onThisPhone && connected },
+                busy = generating || connecting,
+                gpu = phoneGpu,
+                onGpuChange = { phoneGpu = it; preferences.edit().putBoolean(GPU_PREFERENCE, it).apply() },
+                onUse = ::usePhoneModel,
+                onDownload = ::askForNotifications,
+                onChanged = { if (activeProviderId == ON_DEVICE_ID) refreshConnection() },
+                onDismiss = { showPhoneModels = false },
+                onCloseAll = closeAll,
             )
         }
         if (contextDetailsVisible) {

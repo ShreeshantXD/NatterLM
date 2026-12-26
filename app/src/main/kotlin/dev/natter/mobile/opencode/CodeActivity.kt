@@ -107,6 +107,7 @@ import dev.natter.mobile.NatterMark
 import dev.natter.mobile.ModelPanel
 import dev.natter.mobile.MistakesNote
 import dev.natter.mobile.OLLAMA_SOURCE
+import dev.natter.mobile.ondevice.ON_DEVICE_ID
 import dev.natter.mobile.OllamaSetupPanel
 import dev.natter.mobile.SetupScreen
 import dev.natter.mobile.asModelSources
@@ -198,7 +199,7 @@ private val CODE_STARTERS = listOf(
     Starter("Find and fix a bug", "Find and fix this bug: ", Icons.Default.BugReport),
 )
 
-private const val STREAM_LOST = "Event stream disconnected:"
+private const val STREAM_LOST = "Lost the connection to NatterCode. Trying again. (Code: STREAM)"
 
 /** The id of a message the runtime has not stored yet. */
 private const val SENDING = "sending"
@@ -652,7 +653,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                 }
             } catch (t: Throwable) {
                 if (t is CancellationException) throw t
-                error = "$STREAM_LOST ${t.message ?: t.javaClass.simpleName}"
+                error = STREAM_LOST
             }
             // Reconnect, and catch up on whatever happened while disconnected.
             delay(1_500)
@@ -1711,6 +1712,8 @@ private fun fallbackSourceId(context: Context, providers: List<ApiProviderProfil
 
 private fun defaultNatterSourceId(context: Context): String =
     context.getSharedPreferences("natter", Context.MODE_PRIVATE).getString("active_provider_id", "").orEmpty()
+        // NatterCode can't use the models on the phone yet.
+        .takeUnless { it == ON_DEVICE_ID } ?: fallbackSourceId(context, runCatching { ApiProviderStore(context).load() }.getOrDefault(emptyList()))
 
 private fun String.toModelKey(): String? {
     val slash = indexOf('/')

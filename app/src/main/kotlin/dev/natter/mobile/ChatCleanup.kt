@@ -101,7 +101,7 @@ internal fun ChatCleanupPanel(
         } catch (cancelled: CancellationException) {
             throw cancelled
         } catch (failure: Exception) {
-            problem = "Stopped after $checked of ${candidates.size} chats: ${failure.message ?: "the model did not answer"}"
+            problem = "Stopped after $checked of ${candidates.size} chats: ${plainError(failure)}"
         }
     }
 

@@ -18,6 +18,7 @@ import dev.natter.mobile.tools.ToolRuntime
 import kotlinx.coroutines.runBlocking
 import org.json.JSONArray
 import org.json.JSONObject
+import java.io.IOException
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
@@ -348,8 +349,12 @@ class WebToolsTest {
             model = "qwen2.5:14b",
             summarizedEnabled = true,
         )
-        assertTrue(oom.message.contains("out of memory", ignoreCase = true))
-        assertTrue(oom.details.orEmpty().contains("HTTP 500"))
+        assertEquals("Not enough memory for this model. Try a smaller one. (Code: 500)", oom.message)
+        assertNull(oom.details)
+        assertTrue(plainError(IOException("Provider returned HTTP 429: {\"error\":{\"message\":\"slow down\"}}")).endsWith("(Code: 429)"))
+        assertTrue(plainError(java.net.UnknownHostException("api.example.com")).endsWith("(Code: OFFLINE)"))
+        assertEquals("Something went wrong. Try again. (Code: UNKNOWN)", plainError("java.lang.IllegalStateException: x"))
+        assertEquals("Enter a valid port number", plainError(IllegalArgumentException("Enter a valid port number")))
 
         val raw = ErrorSummarizer.summarize(
             OllamaHttpException(500, """{"error":"unable to allocate CUDA_Host buffer"}"""),

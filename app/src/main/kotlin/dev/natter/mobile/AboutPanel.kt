@@ -36,6 +36,7 @@ private val DISCLAIMERS = listOf(
 internal val LICENCES = listOf(
     Triple("Source code", "How to get the source of Git and other parts", "licences/source-code.txt"),
     Triple("Android libraries", "AndroidX, Kotlin, OkHttp, PdfBox, jsoup, Bouncy Castle", "licences/android.txt"),
+    Triple("LiteRT-LM", "Apache-2.0. Runs models on the phone", "licences/litert.txt"),
     Triple("OpenCode", "MIT. Runs NatterCode", "licences/opencode.txt"),
     Triple("Packages in OpenCode", "Several licences", "licences/opencode-packages.txt"),
     Triple("Git", "GPL-2.0", "licences/git.txt"),
