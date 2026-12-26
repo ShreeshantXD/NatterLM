@@ -97,7 +97,7 @@ Before changing the current chat animation, read `ReplyMotion.kt` and its test, 
 ## NatterCode commands, storage and start screen (2026-12-26)
 
 - Code: `CodeCommands.kt`, `CodePanels.kt`, `OpencodeStorage.kt`, `assets/natter-tools`. Facts about the runtime are in `docs/OPENCODE_EMBEDDED.md`.
-- Checked on the Realme P3: automatic session names, question card, undo, redo, diff, terminal, side question, context, timeline, fork, compact, plugins, storage, status, stats, new start screen and its transition. Models used: `qwen3.5:4b` and `gemini-2.5-flash`.
+- Checked on the Realme P3: automatic session names, question card, undo, redo, diff, terminal, side question, context, timeline, fork, compact, plugins, storage, status, stats, start screen transition. Models used: `qwen3.5:4b` and `gemini-2.5-flash`.
 - Switching from a 288-file Documents project went from about 75 s to under 10 s; file contents matched on both sides afterwards.
 - **Not checked**: adding a real plugin or MCP server from the panel, deleting from the storage panel, the light theme of the new panels, editing a saved memory, AI chat clean-up with a real model, a deck with a chart on the phone.
 - **Limit**: a file deleted by the agent or by undo stays in Documents and comes back when the project is opened again.

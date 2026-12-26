@@ -3,6 +3,24 @@ package dev.natter.mobile.opencode
 import android.content.Context
 import android.text.format.DateUtils
 import android.text.format.Formatter
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.material.icons.outlined.BugReport
+import androidx.compose.material.icons.outlined.MonitorHeart
+import androidx.compose.material.icons.outlined.BarChart
+import androidx.compose.material.icons.outlined.Storage
+import androidx.compose.material.icons.outlined.Cloud
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Workspaces
+import androidx.compose.material.icons.outlined.FolderOpen
+import androidx.compose.material.icons.outlined.Terminal
+import androidx.compose.material.icons.outlined.Share
+import androidx.compose.material.icons.outlined.ForkRight
+import androidx.compose.material.icons.outlined.QuestionAnswer
+import androidx.compose.material.icons.outlined.Compress
+import androidx.compose.material.icons.outlined.Difference
+import androidx.compose.material.icons.outlined.History
+import androidx.compose.material.icons.automirrored.outlined.Redo
+import androidx.compose.material.icons.automirrored.outlined.Undo
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -63,6 +81,55 @@ import org.json.JSONObject
 private fun WorkingRow(label: String) {
     Row(Modifier.fillMaxWidth().padding(4.dp), verticalAlignment = Alignment.CenterVertically) {
         ActiveShimmerLabel(label)
+    }
+}
+
+private class CodeTool(val command: String, val title: String, val icon: ImageVector, val needsSession: Boolean = false)
+
+/** The commands worth finding without knowing them, under names that say what they do. */
+private val CODE_TOOLS = listOf(
+    "This session" to listOf(
+        CodeTool("undo", "Undo", Icons.AutoMirrored.Outlined.Undo, true),
+        CodeTool("redo", "Redo", Icons.AutoMirrored.Outlined.Redo, true),
+        CodeTool("timeline", "Timeline", Icons.Outlined.History, true),
+        CodeTool("diff", "File changes", Icons.Outlined.Difference, true),
+        CodeTool("compact", "Free up context", Icons.Outlined.Compress, true),
+        CodeTool("btw", "Side question", Icons.Outlined.QuestionAnswer, true),
+        CodeTool("fork", "Make a copy", Icons.Outlined.ForkRight, true),
+        CodeTool("export", "Share session", Icons.Outlined.Share, true),
+    ),
+    "Project" to listOf(
+        CodeTool("terminal", "Run a command", Icons.Outlined.Terminal),
+        CodeTool("files", "Files", Icons.Outlined.FolderOpen),
+        CodeTool("open", "Switch project", Icons.Outlined.Workspaces),
+    ),
+    "NatterCode" to listOf(
+        CodeTool("plugins", "Plugins and skills", Icons.Outlined.Extension),
+        CodeTool("connect", "API providers", Icons.Outlined.Cloud),
+        CodeTool("storage", "Storage", Icons.Outlined.Storage),
+        CodeTool("stats", "Your usage", Icons.Outlined.BarChart),
+        CodeTool("status", "Status", Icons.Outlined.MonitorHeart),
+        CodeTool("debug", "Runtime log", Icons.Outlined.BugReport),
+    ),
+)
+
+@Composable
+internal fun ToolsPanel(sessionOpen: Boolean, canRedo: Boolean, onPick: (OpencodeCommand) -> Unit, onDismiss: () -> Unit) {
+    NatterPanel("Tools", onDismiss, "Or type / in the message box") {
+        CODE_TOOLS.forEach { (group, tools) ->
+            PanelLabel(group)
+            PanelGroup {
+                tools.forEach { tool ->
+                    val command = appCommand(tool.command)!!
+                    PanelRow(
+                        tool.title, subtitle = command.description.substringBefore(", for example"), icon = tool.icon,
+                        enabled = if (tool.command == "redo") canRedo else sessionOpen || !tool.needsSession,
+                        trailing = { Text("/${command.name}", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium) },
+                        onClick = { onDismiss(); onPick(command) },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -272,7 +339,7 @@ internal fun AddOnsPanel(client: OpencodeClient, onUseSkill: (String) -> Unit, o
     }
     LaunchedEffect(client) { run {} }
 
-    NatterPanel("Plugins and tools", onDismiss, "Give the agent more abilities", onCloseAll) {
+    NatterPanel("Plugins and skills", onDismiss, "Give the agent more abilities", onCloseAll) {
         if (working) WorkingRow("Checking")
         problem?.let { PanelNote(it, error = true) }
         @Composable

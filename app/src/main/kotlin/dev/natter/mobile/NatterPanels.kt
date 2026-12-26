@@ -195,7 +195,7 @@ internal fun PanelRow(
             Icon(icon, contentDescription = null, tint = (if (destructive) colors.error else colors.onSurfaceVariant).copy(alpha = fade), modifier = Modifier.size(20.dp))
             Spacer(Modifier.width(14.dp))
         }
-        Column(Modifier.weight(1f)) {
+        Column(Modifier.weight(1f).padding(end = 8.dp)) {
             Text(
                 title,
                 color = (if (destructive) colors.error else colors.onSurface).copy(alpha = fade),
@@ -221,7 +221,7 @@ internal fun PanelSwitchRow(title: String, subtitle: String, checked: Boolean, o
         Modifier.toggleable(value = checked, role = Role.Switch, onValueChange = onCheckedChange),
         subtitle = subtitle,
         trailing = {
-            Spacer(Modifier.width(12.dp))
+            Spacer(Modifier.width(4.dp))
             Switch(checked = checked, onCheckedChange = null, colors = natterSwitchColors())
         },
     )

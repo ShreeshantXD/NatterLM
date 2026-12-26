@@ -14,7 +14,6 @@ import android.net.Uri
 import android.os.Build
 import android.os.Environment
 import android.provider.MediaStore
-import android.text.Layout
 import android.text.SpannableStringBuilder
 import android.text.Spanned
 import android.text.StaticLayout
@@ -417,7 +416,7 @@ private fun writePdf(file: File, markdown: String, pictures: DocPictures) {
     fun layout(text: CharSequence, size: Float, space: Float, color: Int = Color.rgb(20, 32, 46), font: Typeface = Typeface.DEFAULT): StaticLayout {
         val paint = TextPaint(Paint.ANTI_ALIAS_FLAG).apply { textSize = size; this.color = color; typeface = font }
         return StaticLayout.Builder.obtain(text, 0, text.length, paint, space.toInt().coerceAtLeast(8))
-            .setLineSpacing(0f, 1.18f).setIncludePad(false).setBreakStrategy(Layout.BREAK_STRATEGY_SIMPLE).build()
+            .setLineSpacing(0f, 1.18f).setIncludePad(false).build()
     }
     /** Draws a block line by line, so a long one carries on across pages. */
     fun draw(block: StaticLayout, x: Float, after: Float, marker: StaticLayout? = null, background: Int? = null, bar: Int? = null) {

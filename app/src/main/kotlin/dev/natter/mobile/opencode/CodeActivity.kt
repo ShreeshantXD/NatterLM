@@ -231,6 +231,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     var showAddOns by remember { mutableStateOf(false) }
     var showStorage by remember { mutableStateOf(false) }
     var showTimeline by remember { mutableStateOf(false) }
+    var showTools by remember { mutableStateOf(false) }
     var showEditor by remember { mutableStateOf(false) }
     // The title of a command's answer, and its text once it is there.
     var report by remember { mutableStateOf<Pair<String, String?>?>(null) }
@@ -1111,9 +1112,17 @@ private fun CodeScreen(onBack: () -> Unit) {
         c.session(id, "POST", "/compact")
     }
 
+    /** Puts the command in front of what is in the message box, so a draft is never lost. */
+    fun askFor(command: OpencodeCommand) {
+        prompt = "/${command.name} $prompt"
+        scope.launch {
+            delay(250) // A closing panel would take the focus back.
+            runCatching { composerFocus.requestFocus() }
+        }
+    }
+
     fun runAppCommand(command: OpencodeCommand, text: String) {
         val c = client ?: return
-        prompt = ""
         showAgentSettings = false
         showSettingsHub = false
         val title = sessions.firstOrNull { it.id == sessionId }?.title ?: UNTITLED
@@ -1129,10 +1138,10 @@ private fun CodeScreen(onBack: () -> Unit) {
             "diff" -> if (sessionId.isBlank()) error = "Start a session first." else showReport("Changes") { diffMarkdown(c.session(sessionId, "GET", "/diff")) }
             "btw" -> when {
                 sessionId.isBlank() -> error = "Start a session first."
-                text.isBlank() -> prompt = "/btw "
+                text.isBlank() -> askFor(command)
                 else -> showReport("By the way") { c.session(sessionId, "POST", "/generate", JSONObject().put("prompt", text), patient = true).optJSONObject("data")?.optString("text").orEmpty().ifBlank { "The model gave no answer." } }
             }
-            "terminal" -> if (text.isBlank()) prompt = "/terminal " else scope.launch {
+            "terminal" -> if (text.isBlank()) askFor(command) else scope.launch {
                 followLatest = true
                 runCatching {
                     val id = ensureSession(c)
@@ -1179,7 +1188,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     }
 
     fun insertCommand(command: OpencodeCommand) {
-        if (command.instant) return runAppCommand(command, "")
+        if (command.instant) { prompt = ""; return runAppCommand(command, "") }
         prompt = "/${command.name} "
         showAgentSettings = false
         showSettingsHub = false
@@ -1189,10 +1198,10 @@ private fun CodeScreen(onBack: () -> Unit) {
         val c = client ?: return
         val text = prompt.trim()
         if (text.isBlank() || busy) return
-        if (text.startsWith("!") && text.length > 1) return runAppCommand(appCommand("terminal")!!, text.drop(1).trim())
+        if (text.startsWith("!") && text.length > 1) { prompt = ""; return runAppCommand(appCommand("terminal")!!, text.drop(1).trim()) }
         val command = if (text.startsWith("/")) {
             val slashName = text.removePrefix("/").substringBefore(" ").substringBefore("\n").trim()
-            appCommand(slashName)?.let { return runAppCommand(it, text.removePrefix("/").drop(slashName.length).trim()) }
+            appCommand(slashName)?.let { prompt = ""; return runAppCommand(it, text.removePrefix("/").drop(slashName.length).trim()) }
             DESKTOP_COMMANDS[slashName.lowercase()]?.let { prompt = ""; report = "/$slashName" to it; return }
             // A path such as /data/file is not a command.
             commands.firstOrNull { it.name.equals(slashName, ignoreCase = true) } ?: if ('/' in slashName) null else {
@@ -1432,8 +1441,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                 canCreateSession = client != null && !busy,
                 usage = selectedModel?.context?.takeIf { it > 0 }?.let { limit -> contextUsed?.let { ContextUsage(it, limit) } },
                 onContext = { showContext = true },
-                onAddOns = { showAddOns = true },
-                onStorage = { showStorage = true },
+                onTools = { showTools = true },
                 menuExpanded = menuExpanded,
                 onMenuExpandedChange = { menuExpanded = it },
                 onNewSession = { if (!busy) createNewSession() },
@@ -1613,6 +1621,7 @@ private fun CodeScreen(onBack: () -> Unit) {
         onSessionsDeleted = { deleted -> sessions = sessions.filter { it.id !in deleted } },
         onDismiss = { showStorage = false }, onCloseAll = closeAll,
     )
+    if (showTools) ToolsPanel(sessionId.isNotBlank() && shownMessages.isNotEmpty(), undoneFrom.isNotEmpty(), { runAppCommand(it, "") }, { showTools = false })
     if (showTimeline) TimelinePanel(shownMessages, { goBackTo(it) }, { forkSession(sessionId, it.id) }, { showTimeline = false })
     if (showEditor) EditorDialog(prompt, { prompt = it; showEditor = false; composerFocus.requestFocus() }, { showEditor = false })
     report?.let { (title, text) -> ReportPanel(title, text, { copyText(it) }, { report = null }) }

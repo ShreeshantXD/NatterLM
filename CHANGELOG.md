@@ -10,6 +10,7 @@
 - Models can save, update and forget facts about you by themselves, never in incognito. You can edit what is saved
 - Clean up chats: the model suggests chats that look useless, and only the ones you confirm are deleted
 - NatterCode commands: type `/` for undo and redo, timeline, fork, compact, diff, side questions, running a command yourself, and more
+- A Tools panel in the NatterCode menu shows the most useful commands under plain names
 - NatterCode plugins, MCP servers and skills, a storage page that shows and frees space, and a context meter
 - Questions from the coding agent appear as a card you can tap to answer
 - Timers, alarms and other phone actions, each with a confirmation
@@ -18,7 +19,7 @@
 ### Changed
 - The app connects and picks your last model by itself, and looks for new models on its own
 - NatterCode starts answering much sooner with local thinking models: sessions are named by the app instead of the model
-- Every step has an icon and a plain name, and a dot-matrix animation shows when the model is thinking or NatterCode is starting
+- Every step has an icon and a plain name, and a dot-matrix animation shows when the model is thinking
 - Messages fade out behind the message box, sending closes the keyboard, and the jump-to-latest button is smaller and sits in the corner
 - NatterCode glides from its start screen into your session, without flashing an empty one
 - Saving a NatterCode project to Documents and switching projects is many times faster

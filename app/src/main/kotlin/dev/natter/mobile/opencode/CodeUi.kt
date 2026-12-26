@@ -1,6 +1,7 @@
 package dev.natter.mobile.opencode
 
 import android.net.Uri
+import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.animation.AnimatedContent
@@ -94,13 +95,13 @@ import androidx.compose.material.icons.filled.DataUsage
 import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Storage
 import dev.natter.mobile.PanelRow
-import dev.natter.mobile.LoadingMatrix
 import dev.natter.mobile.NatterHero
 import dev.natter.mobile.NatterMark
 import dev.natter.mobile.StatusDot
 import dev.natter.mobile.TopCircleButton
 import dev.natter.mobile.ReplyActivity
 import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.Handyman
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Terminal
 import dev.natter.mobile.ReplyPartVisibility
@@ -449,7 +450,12 @@ internal fun RuntimeGate(runtime: OpencodeRuntimeState, stoppedByUser: Boolean, 
         ) {
             Spacer(Modifier.height(6.dp))
             when {
-                waiting -> LoadingMatrix()
+                waiting -> LinearProgressIndicator(
+                    Modifier.width(140.dp).height(4.dp),
+                    color = MaterialTheme.colorScheme.primary,
+                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                    gapSize = 0.dp,
+                )
                 failed -> Box(Modifier.widthIn(max = 300.dp)) {
                     PanelButtonPair(
                         { PanelButton("Show log", onShowLog, it, PanelButtonKind.QUIET) },
@@ -470,8 +476,7 @@ internal fun CodeTopControls(
     canCreateSession: Boolean,
     usage: ContextUsage?,
     onContext: () -> Unit,
-    onAddOns: () -> Unit,
-    onStorage: () -> Unit,
+    onTools: () -> Unit,
     menuExpanded: Boolean,
     onMenuExpandedChange: (Boolean) -> Unit,
     onNewSession: () -> Unit,
@@ -499,10 +504,9 @@ internal fun CodeTopControls(
             NatterMenu(menuExpanded, { onMenuExpandedChange(false) }) {
                 NatterMenuItem("New session", Icons.Default.Add, enabled = canCreateSession, onClick = pick(onNewSession))
                 NatterMenuDivider()
+                NatterMenuItem("Tools", Icons.Default.Handyman, onClick = pick(onTools))
                 NatterMenuItem("Files", Icons.Default.Description, onClick = pick(onFiles))
                 NatterMenuItem("Agent", Icons.Default.Code, onClick = pick(onAgent))
-                NatterMenuItem("Plugins and tools", Icons.Default.Extension, onClick = pick(onAddOns))
-                NatterMenuItem("Storage", Icons.Default.Storage, onClick = pick(onStorage))
                 NatterMenuItem("Settings", Icons.Default.Settings, onClick = pick(onSettings))
                 NatterMenuDivider()
                 NatterMenuItem("Refresh", Icons.Default.Refresh, onClick = pick(onRefresh))
@@ -778,7 +782,7 @@ internal fun CodeSettingsPanel(
             PanelRow("Models", subtitle = model, icon = Icons.Default.Memory, enabled = ready, opensPanel = true, onClick = onModels)
             PanelRow("Agent", subtitle = "$agent mode", icon = Icons.Default.Code, enabled = ready, opensPanel = true, onClick = onAgent)
             PanelRow("Context", subtitle = "How much the model still remembers", icon = Icons.Default.DataUsage, enabled = ready, opensPanel = true, onClick = onContext)
-            PanelRow("Plugins and tools", subtitle = "Plugins, MCP servers and skills", icon = Icons.Default.Extension, enabled = ready, opensPanel = true, onClick = onAddOns)
+            PanelRow("Plugins and skills", subtitle = "Add abilities, MCP servers included", icon = Icons.Default.Extension, enabled = ready, opensPanel = true, onClick = onAddOns)
         }
         PanelGroup {
             PanelRow("Project", subtitle = project, icon = Icons.Default.Folder, enabled = !busy, opensPanel = true, onClick = onProjects)

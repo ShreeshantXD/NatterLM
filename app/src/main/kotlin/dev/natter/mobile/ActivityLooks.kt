@@ -53,11 +53,8 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
-import kotlin.math.exp
 import kotlin.math.hypot
-import kotlin.math.max
 import kotlin.math.pow
-import kotlin.math.sin
 
 /** How a tool is shown to people: a picture, and plain words while it runs and once it is done. */
 internal class ToolLook(val icon: ImageVector, val running: String, val done: String)
@@ -104,11 +101,11 @@ private const val TURN = (2 * PI).toFloat()
 private const val GRID = 5
 
 /** One dot of a matrix. [light] runs from 0 (resting) to 1 (lit); lit dots are brighter and a little larger. */
-private fun DrawScope.matrixDot(column: Int, row: Int, gap: Float, light: Float, dim: Color, lit: Color, fade: Float = 1f) = drawCircle(
+private fun DrawScope.matrixDot(column: Int, row: Int, gap: Float, light: Float, dim: Color, lit: Color) = drawCircle(
     lerp(dim, lit, light),
     radius = gap * (0.25f + 0.17f * light),
     center = Offset((column + 0.5f) * gap, (row + 0.5f) * gap),
-    alpha = (0.2f + 0.8f * light) * fade,
+    alpha = 0.2f + 0.8f * light,
 )
 
 @Composable
@@ -135,30 +132,6 @@ internal fun ThinkingMatrix(working: Boolean = false) {
             val across = (column + row * 0.45f) / (GRID * 1.45f)
             fun wave(place: Float) = (0.5f + 0.5f * cos(TURN * (clock.value - place))).pow(2.4f)
             matrixDot(column, row, size.width / GRID, wave(spiral) * (1 - sweep.value) + wave(across) * sweep.value, dim, lit)
-        }
-    }
-}
-
-private const val WAVE_COLUMNS = 25
-private const val WAVE_ROWS = 7
-
-/** A wide dot matrix with two waves of light running through each other, for a screen that is loading. */
-@Composable
-internal fun LoadingMatrix(modifier: Modifier = Modifier) {
-    val lit = MaterialTheme.colorScheme.primary
-    val dim = MaterialTheme.colorScheme.onSurfaceVariant
-    val clock = matrixClock(2_600)
-    Canvas(modifier.size(width = 175.dp, height = 49.dp)) {
-        for (column in 0 until WAVE_COLUMNS) {
-            val x = column / (WAVE_COLUMNS - 1f)
-            fun crest(place: Float) = (WAVE_ROWS - 1) / 2f * (1 + 0.85f * sin(TURN * place))
-            val front = crest(x * 1.25f - clock.value)
-            val back = crest(x * 0.8f + clock.value + 0.3f)
-            for (row in 0 until WAVE_ROWS) {
-                val light = max(exp(-(row - front).pow(2) * 0.9f), 0.45f * exp(-(row - back).pow(2) * 0.9f))
-                // Both ends fade out, so the waves come from nowhere instead of hitting an edge.
-                matrixDot(column, row, size.width / WAVE_COLUMNS, light, dim, lit, fade = sin(PI.toFloat() * (column + 0.5f) / WAVE_COLUMNS))
-            }
         }
     }
 }
