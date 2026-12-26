@@ -64,16 +64,23 @@ Measured on the Realme P3 (Android 16, 120 Hz) with `dumpsys gfxinfo`, same scri
 - Incognito is a pill between the top buttons; the full explanation is on the empty incognito chat.
 - "Worked for 8s" is not stored with the message, so a reopened chat shows "Finished" (or the tool count) instead.
 
+## Reply animation (2026-12-26)
+
+- `ReplyMotion.kt` drives both chats. The view model and `CodeActivity` pass text on as it arrives; `ReplyReveal` paces whole words, `GlyphFade` fades them in while drawing, and `followEnd` glides the list. Do not add delays to the stream itself again.
+- NatterCode shows live text inside its own message (`withLiveText`, matched by `assistantMessageID`), so nothing moves when the saved message replaces it.
+- In a rendered test with uneven bursts (60 frames per second, no phone), the largest one-frame scroll jump went from 37 dp to 2.5 dp in chat and from 59 dp to 2.5 dp in NatterCode.
+- Still to check on the phone: frame times on the release build, touch-to-stop and jump-to-latest during a reply, and a full NatterCode reply with tools.
+
 ## Known pending work
 
 1. **On-device search + Kotlin agent (active task):** continue through end-to-end integration. Search is opt-in, off by default, and its query leaves the phone. Incognito must never persist or reuse query/source/page cache. Add SSRF-safe page retrieval only after validating resolved addresses and redirect hops. Agent mode stays disabled unless explicitly enabled; no shell/command tool. Persist sources and agent sessions compatibly and test older chat records.
 
 2. **Mono icon assets:** User chose the recommended option to use the actual `witalihirsch/Mono-icon-theme` artwork with GPL-3.0 notices. The repository is a GNOME/Linux icon theme, so select scalable symbolic SVGs that map well to Android controls, convert only those assets to Android-compatible resources, preserve attribution/license notices, and explicitly note unavailable icon mappings. A temporary checkout is under ignored `work/Mono-icon-theme`; verify it exists before relying on it. No converted app icons have been committed yet.
-3. **Auto-scroll feel:** Latest user asked to chase the newest reply line. Current code uses a 45 ms follow loop and `animateScrollToItem`; re-evaluate carefully if the user reports visible snapping. Manual touch/scroll must continue to cancel following.
+3. **Auto-scroll feel:** done, see "Reply animation". Manual touch must continue to cancel following.
 4. **Future laptop pairing:** Safer phone pairing with firewall restricted to the phone is reserved future work. Current same-Wi-Fi setup is not paired-device firewall isolation.
 5. **Long-term product plan:** Projects/library, personal data integrations, scheduled tasks, local on-device inference, and memory management remain roadmap items. Web and Windows clients are dropped.
 6. **Embedded OpenCode follow-ups:** Verify on-device the offline work: generated `providers` (Ollama + `natter-*` API profiles) in `/api/model` and model switching; `agents.build.system` NatterCode prompt; SAF `Documents/NatterLM` project picker/sync + project switch restart; background idle watchdog; composer/model picker layout. Then: main-chat-style modal drawer/sidebar, landscape/tablet layout (CodeActivity is portrait-locked), session selection persistence, polish tool/result rendering (diffs, file viewer, syntax highlighting), reasoning/thinking-effort controls in Code, sync back agent deletions / conflict handling, and stale `running` tool parts after runtime kill. Runtime binaries are not in git, so run `scripts/fetch-opencode-runtime.ps1` before building on a fresh checkout.
 
 ## Next-step guidance
 
-Before changing the current chat animation, observe how `SmoothStream.shouldDelay` depends on app visibility and visible chat ID, and how `startAutoScrollIfNeeded` is cancelled by user input. Do not add a second status indicator or put reply state in the composer. For the icon pass, inventory all icon call sites first and preserve fallbacks for missing Mono glyphs (for example, bulb-like thinking and some close/visibility actions may not have direct matches). For the embedded OpenCode SSE client, note that v2.3.2 sends only `data: {json}` frames with the event type at `data.type` (no `event:` line); prefer `payload.optString("type")` over the SSE event name default.
+Before changing the current chat animation, read `ReplyMotion.kt` and its test, and keep touch cancelling `followEnd`. Do not add a second status indicator or put reply state in the composer. For the icon pass, inventory all icon call sites first and preserve fallbacks for missing Mono glyphs (for example, bulb-like thinking and some close/visibility actions may not have direct matches). For the embedded OpenCode SSE client, note that v2.3.2 sends only `data: {json}` frames with the event type at `data.type` (no `event:` line); prefer `payload.optString("type")` over the SSE event name default.

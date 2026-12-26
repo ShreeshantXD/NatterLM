@@ -9,6 +9,7 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.background
+import androidx.compose.foundation.interaction.DragInteraction
 import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
@@ -65,6 +66,7 @@ import dev.natter.mobile.ApiProviderProfile
 import dev.natter.mobile.ApiProviderStore
 import dev.natter.mobile.FilePreviewDialog
 import dev.natter.mobile.ThinkingControls
+import dev.natter.mobile.followEnd
 import dev.natter.mobile.natterColorScheme
 import dev.natter.mobile.NATTER_FONT_DEFAULT
 import dev.natter.mobile.NATTER_FONT_OPTIONS
@@ -151,8 +153,9 @@ private fun CodeScreen(onBack: () -> Unit) {
     var sessions by remember { mutableStateOf(emptyList<OpencodeSession>()) }
     var sessionId by rememberSaveable { mutableStateOf("") }
     var messages by remember { mutableStateOf(emptyList<OpencodeMessage>()) }
-    var streamingText by remember { mutableStateOf("") }
-    val isStreaming by remember { derivedStateOf { streamingText.isNotEmpty() } }
+    var liveText by remember { mutableStateOf<OpencodeLiveText?>(null) }
+    val shownMessages by remember { derivedStateOf { messages.withLiveText(liveText) } }
+    var followLatest by remember { mutableStateOf(true) }
     var busy by remember { mutableStateOf(false) }
     var error by remember { mutableStateOf("") }
     var infoLine by remember { mutableStateOf("") }
@@ -364,36 +367,25 @@ private fun CodeScreen(onBack: () -> Unit) {
     }
 
     LaunchedEffect(listState) {
-        var prevFirstId: String? = null
-        var forceScroll = true
-        snapshotFlow {
-            val info = listState.layoutInfo
-            listOf(
-                info.totalItemsCount,
-                messages.size,
-                messages.firstOrNull()?.id,
-                messages.lastOrNull()?.id,
-                messages.lastOrNull()?.parts?.size ?: 0,
-                streamingText.length,
-                busy,
-                pendingPermissions.size,
-            )
-        }.collect {
-            val info = listState.layoutInfo
-            val total = info.totalItemsCount
-            if (total <= 0) return@collect
-            val firstId = messages.firstOrNull()?.id
-            if (firstId != prevFirstId) {
-                prevFirstId = firstId
-                forceScroll = true
-            }
-            val lastVisible = info.visibleItemsInfo.lastOrNull()?.index ?: -1
-            val nearBottom = lastVisible >= total - 3
-            if (forceScroll || nearBottom) {
-                runCatching { listState.scrollToItem(total - 1) }
-                if (!listState.canScrollForward) forceScroll = false
+        launch {
+            listState.interactionSource.interactions.collect { interaction ->
+                if (interaction is DragInteraction.Start) followLatest = false
             }
         }
+        launch {
+            // Scrolling back to the end picks the newest line up again.
+            snapshotFlow { listState.isScrollInProgress to listState.canScrollForward }.collect { (scrolling, more) ->
+                if (!scrolling && !more) followLatest = true
+            }
+        }
+        launch {
+            // A session opens at its end instead of travelling there.
+            snapshotFlow { sessionId to shownMessages.isEmpty() }.collect {
+                followLatest = true
+                listState.requestScrollToItem(shownMessages.size)
+            }
+        }
+        listState.followEnd { followLatest }
     }
 
     LaunchedEffect(client) {
@@ -408,7 +400,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     LaunchedEffect(client) {
         val c = client
         if (c == null) {
-            streamingText = ""
+            liveText = null
             busy = false
             pendingPermissions = emptyList()
             infoLine = ""
@@ -417,7 +409,7 @@ private fun CodeScreen(onBack: () -> Unit) {
             error = ""
             return@LaunchedEffect
         }
-        streamingText = ""
+        liveText = null
         busy = false
         error = ""
         try {
@@ -474,12 +466,18 @@ private fun CodeScreen(onBack: () -> Unit) {
                             sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(sessions)
                         }
                         "session.text.delta" -> {
-                            if (sid == activeSessionId) streamingText += payload.optString("delta")
+                            if (sid == activeSessionId) {
+                                val id = payload.optString("assistantMessageID").ifBlank { "live" }
+                                val written = liveText?.takeIf { it.messageId == id }?.text.orEmpty()
+                                liveText = OpencodeLiveText(id, written + payload.optString("delta"))
+                            }
                         }
                         "session.text.ended" -> {
                             if (sid == activeSessionId) {
-                                streamingText = ""
-                                runCatching { loadMessages(c, sid) }.onFailure { error = it.message ?: "Refresh failed" }
+                                // Cleared only once the saved text is there, so the reply never blinks.
+                                runCatching { loadMessages(c, sid) }
+                                    .onSuccess { liveText = null }
+                                    .onFailure { error = it.message ?: "Refresh failed" }
                             }
                         }
                         "session.tool.called", "session.tool.success", "session.tool.failed" -> {
@@ -491,17 +489,18 @@ private fun CodeScreen(onBack: () -> Unit) {
                         "session.execution.started" -> {
                             if (sid == activeSessionId) {
                                 busy = true
-                                streamingText = ""
+                                liveText = null
                             }
                         }
                         "session.execution.succeeded", "session.execution.failed", "session.execution.interrupted" -> {
                             if (sid == activeSessionId) {
                                 busy = false
-                                streamingText = ""
                                 if (type == "session.execution.failed") {
                                     error = payload.opt("error")?.toString()?.takeIf { it != "null" } ?: "Agent execution failed"
                                 }
-                                runCatching { loadMessages(c, sid) }.onFailure { error = it.message ?: "Refresh failed" }
+                                runCatching { loadMessages(c, sid) }
+                                    .onSuccess { liveText = null }
+                                    .onFailure { error = it.message ?: "Refresh failed" }
                                 runCatching { loadPermissions(c, sid) }
                             }
                             syncProjectUp()
@@ -522,7 +521,7 @@ private fun CodeScreen(onBack: () -> Unit) {
             }
             // Reconnect, and catch up on whatever happened while disconnected.
             delay(1_500)
-            streamingText = ""
+            liveText = null
             val sid = sessionId
             runCatching {
                 if (sid.isNotBlank()) {
@@ -542,7 +541,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                 val created = c.createSession(agent = selectedAgent.ifBlank { null }, model = selectedModel)
                 sessionId = created.id
                 messages = emptyList()
-                streamingText = ""
+                liveText = null
                 busy = false
                 pendingPermissions = emptyList()
                 sessions = runCatching { c.sessions(activeProject?.directory?.canonicalPath) }.getOrDefault(sessions)
@@ -568,7 +567,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                 .apply()
         }
         messages = emptyList()
-        streamingText = ""
+        liveText = null
         busy = false
         pendingPermissions = emptyList()
         error = ""
@@ -623,7 +622,8 @@ private fun CodeScreen(onBack: () -> Unit) {
         // Set before the first network call, so a second tap cannot send twice.
         prompt = ""
         busy = true
-        streamingText = ""
+        liveText = null
+        followLatest = true
         error = ""
         scope.launch {
             var id = sessionId
@@ -858,7 +858,7 @@ private fun CodeScreen(onBack: () -> Unit) {
         scope.launch {
             sessionId = ""
             messages = emptyList()
-            streamingText = ""
+            liveText = null
             busy = false
             pendingPermissions = emptyList()
             models = emptyList()
@@ -999,7 +999,7 @@ private fun CodeScreen(onBack: () -> Unit) {
         ) {
             Column(Modifier.fillMaxSize()) {
                 if (runtime.phase == OpencodeRuntimePhase.RUNNING) {
-                    val hasConversationContent = messages.isNotEmpty() || isStreaming || pendingPermissions.isNotEmpty() || busy
+                    val hasConversationContent = shownMessages.isNotEmpty() || pendingPermissions.isNotEmpty() || busy
                     if (!hasConversationContent) {
                         Box(
                             modifier = Modifier
@@ -1030,8 +1030,8 @@ private fun CodeScreen(onBack: () -> Unit) {
                             }
                         }
                     } else {
-                        val lastAssistantId = messages.lastOrNull()?.takeIf { it.role == "assistant" }?.id
-                        val lastMessage = messages.lastOrNull()
+                        val lastAssistantId = shownMessages.lastOrNull()?.takeIf { it.role == "assistant" }?.id
+                        val lastMessage = shownMessages.lastOrNull()
                         val assistantShowsActivity = lastMessage?.role == "assistant" &&
                             (lastMessage.parts.isNotEmpty() || lastMessage.text.isNotBlank())
                         LazyColumn(
@@ -1041,14 +1041,15 @@ private fun CodeScreen(onBack: () -> Unit) {
                             verticalArrangement = Arrangement.spacedBy(14.dp),
                         ) {
                             itemsIndexed(
-                                items = messages,
+                                items = shownMessages,
                                 key = { _, msg -> msg.id.ifBlank { "${msg.role}-${msg.created}-${msg.text.hashCode()}" } },
                             ) { index, message ->
                                 CodeMessageCard(
                                     message = message,
                                     active = busy && message.id == lastAssistantId,
+                                    writing = message.id == liveText?.messageId,
                                     showAuthorLabel = message.role != "assistant" ||
-                                        messages.getOrNull(index - 1)?.role != "assistant",
+                                        shownMessages.getOrNull(index - 1)?.role != "assistant",
                                     workspaceDir = activeProject?.directory,
                                     onCopy = {
                                         val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
@@ -1060,19 +1061,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                                     },
                                 )
                             }
-                            if (isStreaming) {
-                                item(key = "streaming") {
-                                    CodeStreamingCard(
-                                        text = streamingText,
-                                        activeToolName = activeToolName,
-                                        showAuthorLabel = messages.lastOrNull()?.role != "assistant",
-                                        onCopyCode = { code ->
-                                            val clipboard = context.getSystemService(android.content.ClipboardManager::class.java)
-                                            clipboard?.setPrimaryClip(android.content.ClipData.newPlainText("NatterCode code", code))
-                                        },
-                                    )
-                                }
-                            } else if (busy && !assistantShowsActivity) {
+                            if (busy && !assistantShowsActivity) {
                                 item(key = "working") {
                                     CodeWaitingRow(label = activeToolName?.let { toolProgressLabel(it) } ?: "Thinking...")
                                 }
