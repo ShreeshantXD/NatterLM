@@ -107,6 +107,7 @@ import dev.natter.mobile.NatterMark
 import dev.natter.mobile.ModelPanel
 import dev.natter.mobile.MistakesNote
 import dev.natter.mobile.OLLAMA_SOURCE
+import dev.natter.mobile.ondevice.ON_DEVICE_ID
 import dev.natter.mobile.OllamaSetupPanel
 import dev.natter.mobile.SetupScreen
 import dev.natter.mobile.asModelSources
@@ -1711,6 +1712,8 @@ private fun fallbackSourceId(context: Context, providers: List<ApiProviderProfil
 
 private fun defaultNatterSourceId(context: Context): String =
     context.getSharedPreferences("natter", Context.MODE_PRIVATE).getString("active_provider_id", "").orEmpty()
+        // NatterCode can't use the models on the phone yet.
+        .takeUnless { it == ON_DEVICE_ID } ?: fallbackSourceId(context, runCatching { ApiProviderStore(context).load() }.getOrDefault(emptyList()))
 
 private fun String.toModelKey(): String? {
     val slash = indexOf('/')

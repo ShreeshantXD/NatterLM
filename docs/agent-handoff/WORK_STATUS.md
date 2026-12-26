@@ -108,3 +108,10 @@ Before changing the current chat animation, read `ReplyMotion.kt` and its test, 
 - With no Ollama address and no provider, both chats show a setup screen. Old sessions with a free model stay readable, say so, and go on with the chosen model.
 - Settings, About: disclaimers, licences, and the source code offer. A short note stands below the last reply.
 - Scripts: `collect-licences.mjs`, `fetch-runtime-sources.mjs`. Where the runtime comes from, and options for building it: `docs/RUNTIME_PROVENANCE.md`.
+
+## Models on the phone, phase 1 (2026-12-27, `feat/on-device-models`)
+
+- LiteRT-LM 0.21.0 needs Kotlin 2.4, and that needs R8 9.1.29 or newer, set in `settings.gradle.kts` until AGP brings it.
+- Unit tests cover the starter list, engine choice, allowed hosts, resume and file checks, the memory label, and trimming.
+- **Not checked**: no model has run yet, on a phone or an emulator. Loading, chatting, stopping, tools, the graphics chip, background downloads and memory release all need a real phone.
+- The next release is a pre-release, `v0.1.0-alpha.2`, not `v0.1.0`.

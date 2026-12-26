@@ -10,6 +10,8 @@ NatterLM's own code is licensed under the [Apache License 2.0](LICENSE). It also
 | Kotlin and kotlinx.coroutines | Apache-2.0 |
 | [OkHttp](https://github.com/square/okhttp) | Apache-2.0 |
 | [PdfBox-Android](https://github.com/TomRoush/PdfBox-Android) | Apache-2.0 |
+| [LiteRT-LM](https://github.com/google-ai-edge/LiteRT-LM) 0.21.0 and [LiteRT](https://github.com/google-ai-edge/LiteRT) 2.5.0, with the parts listed in `litert.txt` | Apache-2.0, parts under several licences |
+| [Gson](https://github.com/google/gson) | Apache-2.0 |
 | [jsoup](https://github.com/jhy/jsoup) | MIT |
 | [Bouncy Castle](https://www.bouncycastle.org/) 1.72, used by PdfBox-Android | MIT |
 | Okio, kotlinx.serialization, Guava ListenableFuture, JSpecify, JetBrains annotations | Apache-2.0 |
@@ -17,6 +19,10 @@ NatterLM's own code is licensed under the [Apache License 2.0](LICENSE). It also
 The rules for how models use tools follow [oppi](https://github.com/huggingface/oppi) (Apache-2.0) and are written separately in Kotlin.
 
 The word-by-word reply pacing follows the idea of `smoothStream` in the [AI SDK](https://github.com/vercel/ai) and is written separately in Kotlin.
+
+## Models
+
+The app contains no models. People download them from Hugging Face, each under its own licence. The app shows that licence before the download. The starter list is in `app/src/main/assets/starter-models.json`.
 
 ## Fonts
 

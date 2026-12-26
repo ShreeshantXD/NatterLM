@@ -37,6 +37,13 @@
                 android:name="android.support.FILE_PROVIDER_PATHS"
                 android:resource="@xml/camera_capture_paths" />
         </provider>
+        <!-- Only for running a model on the graphics chip. -->
+        <uses-native-library android:name="libvndksupport.so" android:required="false" />
+        <uses-native-library android:name="libOpenCL.so" android:required="false" />
+        <service
+            android:name=".ondevice.ModelDownloadService"
+            android:exported="false"
+            android:foregroundServiceType="dataSync" />
         <service
             android:name=".ReplyForegroundService"
             android:exported="false"

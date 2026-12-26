@@ -1,12 +1,14 @@
 // Collects the licence texts of everything inside the APK into app/src/main/assets/licences.
 // Run it again, and check the versions below, whenever the runtime or a library changes: node scripts/collect-licences.mjs
 import { mkdirSync, writeFileSync } from "node:fs"
-import { gunzipSync } from "node:zlib"
+import { gunzipSync, inflateRawSync } from "node:zlib"
 
 const OUT = new URL("../app/src/main/assets/licences/", import.meta.url)
 const OPENCODE = "v2.3.2"
 const RIPGREP = "15.1.0"
 const BUN = "bun-v1.4.2"
+const LITERT_LM = "0.21.0"
+const LITERT = "2.5.0"
 const LICENCE = /^(un)?licen[cs]e|^copying|^notice|^copyright/i
 
 async function get(url) {
@@ -41,6 +43,23 @@ async function readPackage(url) {
     at += 512 + Math.ceil(size / 512) * 512
   }
   return found
+}
+
+/** One text file from an Android library (.aar, a zip file) on Google's Maven server. */
+async function fromLibrary(path, version, name) {
+  const zip = await get(`https://dl.google.com/dl/android/maven2/com/google/ai/edge/${path}/${version}/${path.split("/").pop()}-${version}.aar`)
+  let at = zip.readUInt32LE(zip.lastIndexOf("PK\x05\x06", undefined, "latin1") + 16)
+  while (zip.readUInt32LE(at) === 0x02014b50) {
+    const [names, extra, comment] = [28, 30, 32].map((field) => zip.readUInt16LE(at + field))
+    if (zip.toString("utf8", at + 46, at + 46 + names) === name) {
+      const local = zip.readUInt32LE(at + 42)
+      const start = local + 30 + zip.readUInt16LE(local + 26) + zip.readUInt16LE(local + 28)
+      const body = zip.subarray(start, start + zip.readUInt32LE(at + 20))
+      return (zip.readUInt16LE(at + 10) ? inflateRawSync(body) : body).toString("utf8").replace(/\r/g, "").trim()
+    }
+    at += 46 + names + extra + comment
+  }
+  throw new Error(`${name} is not in ${path} ${version}`)
 }
 
 /** Every package the OpenCode command line can load, from its lock file. More than the bundle holds, never less. */
@@ -155,8 +174,13 @@ const files = {
     ["Mozilla's list of certificate authorities, under the Mozilla Public License 2.0", "https://www.mozilla.org/media/MPL/2.0/index.txt"],
     ["libiconv and libcharset 1.19, under the GNU Lesser General Public License 2.1", ...LGPL21],
   ]),
+  "litert.txt": Promise.all([
+    fromLibrary("litertlm/litertlm-android", LITERT_LM, "LICENSE").then((body) => `LiteRT-LM ${LITERT_LM} and LiteRT ${LITERT}\n\n${body}`),
+    fromLibrary("litertlm/litertlm-android", LITERT_LM, "THIRD_PARTY_NOTICE.txt").then((body) => `Parts of LiteRT-LM\n\n${body}`),
+    fromLibrary("litert/litert-ynnpack", LITERT, "THIRD_PARTY_NOTICE.txt").then((body) => `Parts of LiteRT\n\n${body}`),
+  ]),
   "android.txt": titled([
-    ["AndroidX, Jetpack Compose, Material Icons, Kotlin, kotlinx.coroutines, kotlinx.serialization, OkHttp, Okio, PdfBox-Android, Guava ListenableFuture, JSpecify and JetBrains annotations", "https://www.apache.org/licenses/LICENSE-2.0.txt"],
+    ["AndroidX, Jetpack Compose, Material Icons, Kotlin, kotlinx.coroutines, kotlinx.serialization, OkHttp, Okio, PdfBox-Android, Gson, Guava ListenableFuture, JSpecify and JetBrains annotations", "https://www.apache.org/licenses/LICENSE-2.0.txt"],
     ["PdfBox, which PdfBox-Android is made from", "apache/pdfbox", "2.0.27", "NOTICE.txt"],
     ["PdfBox, licences of its parts", "apache/pdfbox", "2.0.27", "LICENSE.txt"],
     ["jsoup 1.20.1", "jhy/jsoup", "jsoup-1.20.1", "LICENSE"],

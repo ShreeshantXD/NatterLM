@@ -1,0 +1,14 @@
+[
+  {"name": "Gemma 4 E2B", "note": "Recommended. Best all-round choice", "tools": true, "ramGb": 8, "licence": "Apache-2.0",
+   "repo": "litert-community/gemma-4-E2B-it-litert-lm", "commit": "c6a1202a829ddd234650c1adaebfa7215c935c8b", "file": "gemma-4-E2B-it.litertlm",
+   "bytes": 2481831936, "sha256": "3bbd6af6e175fec302cf1a0ebbbf13a0dd15a446215e20abec980042d9f27415"},
+  {"name": "MiniCPM5-2B", "note": "Smaller, for direct answers", "tools": true, "ramGb": 6, "licence": "Apache-2.0",
+   "repo": "litert-community/MiniCPM5-2B", "commit": "72a33a326fc70f29cc54d19ac83e841926fbd888", "file": "MiniCPM5-2B_int4_v0200.litertlm",
+   "bytes": 1547124736, "sha256": "62a9dc341c76d8714928775be3df072fd48aafb64527bc0d56ac86053efa3d28"},
+  {"name": "Qwen3.5-0.8B", "note": "Smallest. Chat only, no tools", "tools": false, "ramGb": 6, "licence": "Apache-2.0",
+   "repo": "litert-community/Qwen3.5-0.8B", "commit": "425f6cc475e0144a0aff276beb00f46a5b0218a8", "file": "Qwen3.5-0.8B_int8.litertlm",
+   "bytes": 964657152, "sha256": "d6702088983b3a997db5299558a37d2fd924a94daf2b09bd42c4e618c6f694a4"},
+  {"name": "Gemma 4 E4B", "note": "Smarter and slower, for phones with lots of memory", "tools": true, "ramGb": 12, "licence": "Apache-2.0",
+   "repo": "litert-community/gemma-4-E4B-it-litert-lm", "commit": "b36a48015f01c40eb6f973fc4dd3b7e67d1f734e", "file": "gemma-4-E4B-it.litertlm",
+   "bytes": 3486040064, "sha256": "5fe10535721076d52470ace26f54952b1648fbbaf5e56f707e5432a74dc5bd1d"}
+]
