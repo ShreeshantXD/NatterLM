@@ -72,7 +72,7 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.natter.mobile.requestHighestRefreshRate
 import dev.natter.mobile.ApiProviderProfile
 import dev.natter.mobile.ApiProviderStore
-import dev.natter.mobile.FilePreviewDialog
+import dev.natter.mobile.DocumentViewer
 import dev.natter.mobile.followEnd
 import dev.natter.mobile.messageBoxShade
 import dev.natter.mobile.natterColorScheme
@@ -1589,7 +1589,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     }
 
     workspacePreview?.let { file ->
-        FilePreviewDialog(file = file, onDismiss = { workspacePreview = null })
+        DocumentViewer(file) { workspacePreview = null }
     }
 
     if (showNewProject) {

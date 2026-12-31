@@ -281,12 +281,12 @@ internal fun htmlPage(content: String): String {
                 is DocBlock.Item -> "<li>${inline(block.text)}</li>"
                 is DocBlock.Code -> "<pre>${xmlEscape(block.text)}</pre>"
                 is DocBlock.Table -> "<table>" + block.rows.withIndex().joinToString("") { (index, row) -> "<tr>" + row.joinToString("") { if (index == 0) "<th>${inline(it)}</th>" else "<td>${inline(it)}</td>" } + "</tr>" } + "</table>"
-                is DocBlock.Chart -> "<table>" + block.chart.labels.withIndex().joinToString("") { (index, label) -> "<tr><td>${xmlEscape(label)}</td>" + block.chart.series.joinToString("") { "<td>${chartLabel(it.second[index])}</td>" } + "</tr>" } + "</table>"
+                is DocBlock.Chart -> "<figure>${chartSvg(block.chart, theme.series)}</figure>"
                 is DocBlock.Image -> "<p><i>${xmlEscape(block.alt)}</i></p>"
                 DocBlock.Break -> "<hr>"
             },
         )
     }
     if (list.isNotEmpty()) body.append("</$list>")
-    return """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${xmlEscape(partTitle(content))}</title><style>body{font:17px/1.6 system-ui,sans-serif;color:#1b2430;max-width:46rem;margin:3rem auto;padding:0 1.2rem}h1{font-size:2.2rem;line-height:1.2;color:#${theme.dark}}h2,h3{color:#${theme.strong};margin-top:2rem}a{color:#${theme.strong}}blockquote{border-left:4px solid #${theme.accent};margin:1.2rem 0;padding:.2rem 1rem;color:#4a5560}pre,code{background:#${theme.soft};border-radius:6px}pre{padding:1rem;overflow:auto}code{padding:.1rem .3rem}table{border-collapse:collapse;width:100%}th{background:#${theme.strong};color:#fff;text-align:left}td,th{padding:.6rem .8rem;border-bottom:1px solid #dfe4ea}</style></head><body>$body</body></html>"""
+    return """<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${xmlEscape(partTitle(content))}</title><style>body{font:17px/1.6 system-ui,sans-serif;color:#1b2430;max-width:46rem;margin:3rem auto;padding:0 1.2rem}h1{font-size:2.2rem;line-height:1.2;color:#${theme.dark}}h2,h3{color:#${theme.strong};margin-top:2rem}a{color:#${theme.strong}}blockquote{border-left:4px solid #${theme.accent};margin:1.2rem 0;padding:.2rem 1rem;color:#4a5560}pre,code{background:#${theme.soft};border-radius:6px}pre{padding:1rem;overflow:auto}code{padding:.1rem .3rem}table{border-collapse:collapse;width:100%}th{background:#${theme.strong};color:#fff;text-align:left}td,th{padding:.6rem .8rem;border-bottom:1px solid #dfe4ea}figure{margin:1.4rem 0}</style></head><body>$body</body></html>"""
 }

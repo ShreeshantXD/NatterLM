@@ -1,6 +1,7 @@
 package dev.natter.mobile.search
 
 import dev.natter.mobile.tools.Tool
+import dev.natter.mobile.tools.ToolApprovalRequest
 import dev.natter.mobile.tools.ToolContext
 import dev.natter.mobile.tools.ToolPermission
 import org.json.JSONObject
@@ -14,6 +15,11 @@ class WebSearchTool(
     override val description = "Search the public web for recent or live information. Search terms are sent to ${provider.name}."
     override val permission = ToolPermission.ALLOW
     override val outsideContent = true
+    override val sendsOut = true
+
+    override fun describeApproval(context: ToolContext, arguments: JSONObject) =
+        ToolApprovalRequest(name, "Search the web for this?", "Natter asks because this reply also read your private information.", arguments.optString("query"))
+
     override val inputSchema = JSONObject()
         .put("type", "object")
         .put("properties", JSONObject().put("query", JSONObject().put("type", "string").put("description", "A concise search query")))

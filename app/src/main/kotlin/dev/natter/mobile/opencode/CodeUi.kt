@@ -1,7 +1,6 @@
 package dev.natter.mobile.opencode
 
 import android.net.Uri
-import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.animation.AnimatedContent
@@ -97,6 +96,7 @@ import androidx.compose.material.icons.filled.Extension
 import androidx.compose.material.icons.filled.Storage
 import dev.natter.mobile.PanelRow
 import dev.natter.mobile.NatterHero
+import dev.natter.mobile.LoadingMatrix
 import dev.natter.mobile.NatterMark
 import dev.natter.mobile.StatusDot
 import dev.natter.mobile.TopCircleButton
@@ -463,12 +463,7 @@ internal fun RuntimeGate(runtime: OpencodeRuntimeState, stoppedByUser: Boolean, 
         ) {
             Spacer(Modifier.height(6.dp))
             when {
-                waiting -> LinearProgressIndicator(
-                    Modifier.width(140.dp).height(4.dp),
-                    color = MaterialTheme.colorScheme.primary,
-                    trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
-                    gapSize = 0.dp,
-                )
+                waiting -> LoadingMatrix("Starting NatterCode")
                 failed -> Box(Modifier.widthIn(max = 300.dp)) {
                     PanelButtonPair(
                         { PanelButton("Show log", onShowLog, it, PanelButtonKind.QUIET) },

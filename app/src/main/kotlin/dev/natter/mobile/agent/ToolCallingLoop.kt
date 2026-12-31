@@ -268,13 +268,15 @@ class ToolCallingLoop(
                 val path = args.optString("path").takeIf { !args.isNull("path") }.orEmpty()
                 if (path.isNotBlank()) "$repo/$path" else repo
             }
-            "contacts_search" -> args.optString("query").takeIf { !args.isNull("query") }?.trim().orEmpty()
-            "email_compose" -> args.optString("to").takeIf { !args.isNull("to") }?.trim().orEmpty()
-            "calendar_create_event" -> args.optString("title").takeIf { !args.isNull("title") }?.trim().orEmpty()
+            "contacts_search", "email_search", "calendar_upcoming" -> args.optString("query").takeIf { !args.isNull("query") }?.trim().orEmpty()
+            "email_compose", "email_send" -> args.optString("to").takeIf { !args.isNull("to") }?.trim().orEmpty()
+            "calendar_create_event", "schedule_task", "calendar_change_event" -> args.optString("title").takeIf { !args.isNull("title") }?.trim().orEmpty()
             "memory" -> args.optString("text").takeIf { !args.isNull("text") }?.trim()?.take(160).orEmpty()
             "create_document", "edit_document", "read_document" -> args.optString("filename").takeIf { !args.isNull("filename") }?.trim()?.take(160).orEmpty()
             "set_timer" -> args.optInt("duration_seconds", 0).takeIf { it > 0 }?.let { "${it}s" }.orEmpty()
             "set_alarm" -> if (args.has("hour") && args.has("minute")) "%02d:%02d".format(args.optInt("hour"), args.optInt("minute")) else ""
+            "cancel_alarm" -> args.optString("time")
+            "list_alarms", "scheduled_tasks", "email_read" -> ""
             else -> call.arguments.take(120)
         }
     }

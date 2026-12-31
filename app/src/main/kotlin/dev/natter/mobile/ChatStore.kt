@@ -304,7 +304,7 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
             put("title", task.title.trim().take(100))
             put("prompt", task.prompt.trim().take(4_000))
             put("model", task.model.trim().take(120))
-            put("interval_minutes", task.intervalMinutes.coerceAtLeast(15))
+            put("interval_minutes", if (task.intervalMinutes <= 0) 0 else task.intervalMinutes.coerceAtLeast(15))
             put("use_web_search", if (task.useWebSearch) 1 else 0)
             put("enabled", if (task.enabled) 1 else 0)
             put("next_run_at", task.nextRunAt)

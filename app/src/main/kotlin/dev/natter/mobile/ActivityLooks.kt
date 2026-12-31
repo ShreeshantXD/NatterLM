@@ -20,6 +20,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.HelpOutline
+import androidx.compose.material.icons.automirrored.outlined.Send
 import androidx.compose.material.icons.outlined.*
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -27,6 +28,9 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -44,6 +48,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.graphics.lerp
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.semantics.ProgressBarRangeInfo
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.progressBarRangeInfo
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -53,8 +61,10 @@ import kotlin.math.PI
 import kotlin.math.abs
 import kotlin.math.atan2
 import kotlin.math.cos
+import kotlin.math.exp
 import kotlin.math.hypot
 import kotlin.math.pow
+import kotlin.math.sin
 
 /** How a tool is shown to people: a picture, and plain words while it runs and once it is done. */
 internal class ToolLook(val icon: ImageVector, val running: String, val done: String)
@@ -74,7 +84,15 @@ internal fun toolLook(name: String, target: String = ""): ToolLook = when (name)
     "read_document" -> ToolLook(Icons.Outlined.FindInPage, "Reading your file", "Read your file")
     "contacts_search" -> ToolLook(Icons.Outlined.Contacts, "Checking your contacts", "Checked your contacts")
     "calendar_upcoming" -> ToolLook(Icons.Outlined.CalendarMonth, "Checking your calendar", "Checked your calendar")
-    "calendar_create_event" -> ToolLook(Icons.Outlined.Event, "Adding to your calendar", "Prepared an event")
+    "calendar_create_event" -> ToolLook(Icons.Outlined.Event, "Adding to your calendar", "Added to your calendar")
+    "calendar_change_event" -> ToolLook(Icons.Outlined.Event, "Changing your calendar", "Changed your calendar")
+    "email_search" -> ToolLook(Icons.Outlined.Mail, "Looking through your emails", "Looked through your emails")
+    "email_read" -> ToolLook(Icons.Outlined.Mail, "Reading an email", "Read an email")
+    "email_send" -> ToolLook(Icons.AutoMirrored.Outlined.Send, "Sending an email", "Sent an email")
+    "cancel_alarm" -> ToolLook(Icons.Outlined.AlarmOff, "Turning off an alarm", "Turned off an alarm")
+    "list_alarms" -> ToolLook(Icons.Outlined.Alarm, "Checking your alarms", "Checked your alarms")
+    "schedule_task" -> ToolLook(Icons.Outlined.Schedule, "Scheduling a task", "Scheduled a task")
+    "scheduled_tasks" -> ToolLook(Icons.Outlined.Schedule, "Checking your scheduled tasks", "Checked your scheduled tasks")
     "email_compose" -> ToolLook(Icons.Outlined.Mail, "Drafting an email", "Drafted an email")
     "set_timer" -> ToolLook(Icons.Outlined.Timer, "Setting a timer", "Set a timer")
     "set_alarm" -> ToolLook(Icons.Outlined.Alarm, "Setting an alarm", "Set an alarm")
@@ -132,6 +150,29 @@ internal fun ThinkingMatrix(working: Boolean = false) {
             val across = (column + row * 0.45f) / (GRID * 1.45f)
             fun wave(place: Float) = (0.5f + 0.5f * cos(TURN * (clock.value - place))).pow(2.4f)
             matrixDot(column, row, size.width / GRID, wave(spiral) * (1 - sweep.value) + wave(across) * sweep.value, dim, lit)
+        }
+    }
+}
+
+private const val LOADER_COLUMNS = 25
+
+/** The dot matrix as a wide loader: a ribbon of light flows through the dots from left to right and fades out at both ends. */
+@Composable
+internal fun LoadingMatrix(label: String, modifier: Modifier = Modifier) {
+    val lit = MaterialTheme.colorScheme.primary
+    val dim = MaterialTheme.colorScheme.onSurfaceVariant
+    val clock = matrixClock(2_600)
+    Canvas(modifier.size(150.dp, 30.dp).semantics { contentDescription = label; progressBarRangeInfo = ProgressBarRangeInfo.Indeterminate }) {
+        for (column in 0 until LOADER_COLUMNS) {
+            val x = (column + 0.5f) / LOADER_COLUMNS
+            // Whole turns of the clock, so the loop has no visible seam.
+            val height = (GRID - 1) / 2f * (1 + 0.85f * sin(TURN * (x * 1.25f - clock.value)))
+            val crest = 0.35f + 0.65f * (0.5f + 0.5f * cos(TURN * (x * 0.8f - clock.value))).pow(1.6f)
+            val edge = sin(PI.toFloat() * x).pow(0.6f)
+            for (row in 0 until GRID) {
+                val away = row - height
+                matrixDot(column, row, size.width / LOADER_COLUMNS, exp(-away * away * 0.9f) * crest * edge, dim, lit)
+            }
         }
     }
 }
@@ -215,10 +256,12 @@ internal fun DocumentCard(file: File) {
     val context = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val (kind, tint) = documentKind(file.extension)
+    var open by remember(file) { mutableStateOf(false) }
+    if (open) DocumentViewer(file) { open = false }
     fun orSay(done: Boolean, message: String) { if (!done) android.widget.Toast.makeText(context, message, android.widget.Toast.LENGTH_SHORT).show() }
     Row(
         Modifier.fillMaxWidth().padding(vertical = 4.dp).clip(natterShape(18.dp)).background(colors.surfaceVariant)
-            .clickable(onClickLabel = "Open") { orSay(openLocalFile(context, file.absolutePath, documentMime(file.extension)), "No app found to open ${file.name}") }
+            .clickable(onClickLabel = "Open") { open = true }
             .heightIn(min = 68.dp).padding(start = 12.dp, top = 10.dp, bottom = 10.dp, end = 4.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
