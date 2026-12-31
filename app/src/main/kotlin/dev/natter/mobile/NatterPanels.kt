@@ -1,6 +1,6 @@
 package dev.natter.mobile
 
-import androidx.compose.material.icons.filled.ArrowDownward
+import dev.natter.mobile.icons.filled.ArrowDownward
 import androidx.compose.foundation.border
 import androidx.compose.animation.scaleOut
 import androidx.compose.animation.scaleIn
@@ -40,14 +40,15 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CleaningServices
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
-import androidx.compose.material.icons.filled.Add
-import androidx.compose.material.icons.filled.Check
+import dev.natter.mobile.icons.outlined.Folder
+import dev.natter.mobile.icons.automirrored.filled.ArrowBack
+import dev.natter.mobile.icons.automirrored.filled.KeyboardArrowRight
+import dev.natter.mobile.icons.filled.Add
+import dev.natter.mobile.icons.filled.Check
 import androidx.compose.material.icons.filled.Close
-import androidx.compose.material.icons.filled.MoreVert
-import androidx.compose.material.icons.filled.Search
-import androidx.compose.material.icons.filled.Settings
+import dev.natter.mobile.icons.filled.MoreVert
+import dev.natter.mobile.icons.filled.Search
+import dev.natter.mobile.icons.filled.Settings
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.HorizontalDivider
@@ -473,6 +474,7 @@ internal fun NatterDrawer(
     onStatus: () -> Unit,
     onSettings: () -> Unit,
     onCleanup: (() -> Unit)? = null,
+    onProjects: (() -> Unit)? = null,
     entryMenu: (@Composable ColumnScope.(HistoryEntry, () -> Unit) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -502,6 +504,7 @@ internal fun NatterDrawer(
                     contentAlignment = Alignment.Center,
                 ) { Icon(sideIcon, contentDescription = sideLabel, modifier = Modifier.size(20.dp)) }
             }
+            if (onProjects != null) PanelGroup { PanelRow("Projects", icon = Icons.Outlined.Folder, opensPanel = true, onClick = onProjects) }
             PanelSearch(query, { query = it }, "Search $noun")
             if (groups.isEmpty()) {
                 Text(

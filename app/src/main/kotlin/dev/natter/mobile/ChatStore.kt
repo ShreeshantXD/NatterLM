@@ -222,6 +222,10 @@ class ChatStore(context: Context) : SQLiteOpenHelper(context, DATABASE_NAME, nul
         writableDatabase.insertWithOnConflict("projects", null, values, SQLiteDatabase.CONFLICT_REPLACE)
     }
 
+    fun setProject(chatId: String, projectId: String?) {
+        writableDatabase.update(TABLE_NAME, ContentValues().apply { putNullable("project_id", projectId) }, "id = ?", arrayOf(chatId))
+    }
+
     fun deleteProject(projectId: String) {
         writableDatabase.update(TABLE_NAME, ContentValues().apply { putNull("project_id") }, "project_id = ?", arrayOf(projectId))
         writableDatabase.delete("projects", "id = ?", arrayOf(projectId))

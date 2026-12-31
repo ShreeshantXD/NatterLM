@@ -10,7 +10,7 @@ import java.util.Locale
 internal fun phoneSystemPrompt(tools: Boolean, extras: List<String>, today: LocalDate = LocalDate.now()): String = buildString {
     append("You are NatterLM, an assistant on the user's phone. Reply clearly and briefly. Today is ")
     append(today.format(DateTimeFormatter.ofPattern("EEEE, yyyy-MM-dd", Locale.ENGLISH))).append('.')
-    if (tools) append(" Use a tool only when the message needs one, and say something is done only if the tool result says so.")
+    if (tools) append(" Answer questions and write texts yourself. Use a tool only when the message needs one, and say something is done only if the tool result says so.")
     extras.filter(String::isNotBlank).forEach { append("\n\n").append(it.trim()) }
 }
 

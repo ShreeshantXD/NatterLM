@@ -23,11 +23,10 @@ data class DiscoveredOllama(val endpoint: String, val modelCount: Int)
 
 private data class WifiAddress(val network: Network, val address: Inet4Address, val prefixLength: Int)
 
-/** Searches only the connected Wi-Fi subnet, and only Ollama's default HTTP port. */
 @Suppress("DEPRECATION")
-suspend fun discoverOllamaOnWifi(context: Context): List<DiscoveredOllama> = withContext(Dispatchers.IO) {
+private fun wifiAddresses(context: Context): List<WifiAddress> {
     val connectivity = context.getSystemService(ConnectivityManager::class.java)
-    val addresses = connectivity.allNetworks
+    return connectivity.allNetworks
         .filter { network -> connectivity.getNetworkCapabilities(network)?.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) == true }
         .flatMap { network ->
             connectivity.getLinkProperties(network)?.linkAddresses.orEmpty().mapNotNull { link ->
@@ -36,7 +35,14 @@ suspend fun discoverOllamaOnWifi(context: Context): List<DiscoveredOllama> = wit
             }
         }
         .distinctBy { "${it.address.hostAddress}/${it.prefixLength}" }
+}
 
+/** This phone's own address, which the laptop's firewall can be opened for. Null without Wi-Fi. */
+internal fun phoneWifiAddress(context: Context): String? = wifiAddresses(context).firstOrNull()?.address?.hostAddress
+
+/** Searches only the connected Wi-Fi subnet, and only Ollama's default HTTP port. */
+suspend fun discoverOllamaOnWifi(context: Context): List<DiscoveredOllama> = withContext(Dispatchers.IO) {
+    val addresses = wifiAddresses(context)
     if (addresses.isEmpty()) throw IOException("Connect your phone to Wi-Fi, then search again.")
 
     val candidates = addresses.flatMap(::hostsInSubnet).distinctBy { "${it.first}/${it.second}" }

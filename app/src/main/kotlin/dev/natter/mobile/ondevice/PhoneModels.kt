@@ -108,8 +108,10 @@ internal object PhoneModels {
 
     fun takesTools(context: Context, name: String): Boolean {
         starters(context).firstOrNull { it.file == name }?.let { return it.tools }
-        if (PhoneEngine.forFile(name) != PhoneEngine.GGUF) return true
         val file = file(context, name)
+        // Measured with Qwen3 0.6B: given tools, a model this small answers "I can't name three fruits".
+        if (file.length() < 1_000_000_000) return false
+        if (PhoneEngine.forFile(name) != PhoneEngine.GGUF) return true
         return templateTools.getOrPut("${file.path}:${file.length()}") { runCatching { readGguf(file).chatTemplate?.contains("tools") == true }.getOrDefault(false) }
     }
 

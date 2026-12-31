@@ -168,10 +168,29 @@ object NatterProjects {
         val folder = root.findFile(project.name)?.takeIf { it.isDirectory }
             ?: root.createDirectory(project.name)
             ?: throw IOException("Could not recreate the \"${project.name}\" folder in Documents.")
+        val manifest = manifestFile(project)
+        val synced = if (manifest.isFile) manifest.readLines().filter { it.isNotEmpty() }.toSet() else emptySet()
+        val since = manifest.lastModified()
         val present = mutableSetOf<String>()
         syncDirUp(ctx, project.directory, folder.uri, SyncBudget(), "", present)
-        manifestFile(project).writeText(present.joinToString("\n"))
+        val deleted = deletedHere(synced, present)
+        if (deleted.isNotEmpty()) removeDocs(ctx, folder.uri, "", deleted, since)
+        manifest.writeText(present.joinToString("\n"))
     }
+
+    /**
+     * Files that were on both sides at the last sync and are gone from the phone now. When nothing at all is left, the
+     * copy was cleared or lost rather than emptied on purpose, and then Documents is the only one that still has the files.
+     */
+    internal fun deletedHere(synced: Set<String>, present: Set<String>): Set<String> {
+        if (synced.none { it in present }) return emptySet()
+        // Documents doesn't tell Readme.md from README.md, so a file renamed that way is still the same one there.
+        val names = present.mapTo(mutableSetOf()) { it.lowercase() }
+        return synced.filterTo(mutableSetOf()) { it.lowercase() !in names }
+    }
+
+    /** For when the copy on the phone is removed to free space: its missing files must not count as deleted. */
+    internal fun forgetSync(project: CodeProject) = manifestFile(project).delete()
 
     /** Lists workspace files (newest listing is cheap enough for the in-app workspace browser). */
     fun workspaceFiles(project: CodeProject, limit: Int = 500): List<File> {
@@ -335,6 +354,20 @@ object NatterProjects {
                 present += prefix + name
                 budget.check()
             }
+        }
+    }
+
+    /** Removes [deleted] files from Documents, except those changed there after the last sync, and the folders this empties. */
+    private fun removeDocs(ctx: Context, docDir: Uri, prefix: String, deleted: Set<String>, since: Long) {
+        for (doc in listDocs(ctx, docDir)) {
+            val path = prefix + doc.name
+            val remove = if (doc.isDirectory) {
+                if (deleted.none { it.startsWith("$path/") }) continue
+                removeDocs(ctx, doc.uri, "$path/", deleted, since)
+                listDocs(ctx, doc.uri).isEmpty()
+            } else path in deleted && doc.modified in 1..since
+            // A file that can't be removed comes back to the phone with the next sync down, so nothing is lost.
+            if (remove) runCatching { DocumentsContract.deleteDocument(ctx.contentResolver, doc.uri) }
         }
     }
 

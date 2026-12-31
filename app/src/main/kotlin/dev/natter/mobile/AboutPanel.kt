@@ -44,6 +44,7 @@ internal val LICENCES = listOf(
     Triple("Libraries for Git", "curl, OpenSSL, libiconv and others", "licences/git-libraries.txt"),
     Triple("Bun", "MIT, with LGPL parts", "licences/bun.txt"),
     Triple("ripgrep", "MIT or Unlicense", "licences/ripgrep.txt"),
+    Triple("Mono icons", "GPL-3.0. Most of the icons", "licences/mono-icons.txt"),
     Triple("DM Sans", "Open Font License 1.1", "font_licenses/dm_sans.txt"),
     Triple("Geist", "Open Font License 1.1", "font_licenses/geist.txt"),
     Triple("Hanken Grotesk", "Open Font License 1.1", "font_licenses/hanken_grotesk.txt"),

@@ -190,6 +190,9 @@ const files = {
     ["subprocess.h", "sheredom/subprocess.h", "HEAD", "LICENSE"],
     ["BoringSSL", "google/boringssl", "HEAD", "LICENSE"],
   ]),
+  "mono-icons.txt": titled([
+    ["Mono icon theme by Witali Hirsch, at commit 5c69fc5, with icons from Adwaita by the GNOME Project. Changed: converted to Compose vectors by scripts/convert-mono-icons.mjs in the app's source. Source: https://github.com/witalihirsch/Mono-icon-theme and https://github.com/ShreeshantXD/NatterLM", "witalihirsch/Mono-icon-theme", "5c69fc5fd45721208168751a47778949e4a9362e", "license"],
+  ]),
   "android.txt": titled([
     ["AndroidX, Jetpack Compose, Material Icons, Kotlin, kotlinx.coroutines, kotlinx.serialization, OkHttp, Okio, PdfBox-Android, Gson, Guava ListenableFuture, JSpecify and JetBrains annotations", "https://www.apache.org/licenses/LICENSE-2.0.txt"],
     ["PdfBox, which PdfBox-Android is made from", "apache/pdfbox", "2.0.27", "NOTICE.txt"],

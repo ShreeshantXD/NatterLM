@@ -4,10 +4,10 @@ import android.app.DatePickerDialog
 import android.app.TimePickerDialog
 import android.text.format.DateFormat
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.outlined.Add
-import androidx.compose.material.icons.outlined.CalendarMonth
-import androidx.compose.material.icons.outlined.PlayArrow
-import androidx.compose.material.icons.outlined.Schedule
+import dev.natter.mobile.icons.outlined.Add
+import dev.natter.mobile.icons.outlined.CalendarMonth
+import dev.natter.mobile.icons.outlined.PlayArrow
+import dev.natter.mobile.icons.outlined.Schedule
 import androidx.compose.material3.Switch
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect

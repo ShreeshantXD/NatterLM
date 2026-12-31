@@ -82,6 +82,18 @@ class WorkspaceFileToolsTest {
     }
 
     @Test
+    fun onlyRealDeletionsReachDocuments() {
+        val synced = setOf("a.txt", "src/b.kt", "src/c.kt")
+        assertEquals(setOf("src/b.kt"), NatterProjects.deletedHere(synced, setOf("a.txt", "src/c.kt", "new.txt")))
+        assertEquals(emptySet<String>(), NatterProjects.deletedHere(synced, synced))
+        assertEquals(emptySet<String>(), NatterProjects.deletedHere(synced, setOf("A.txt", "src/b.kt", "src/c.kt")))
+        // The copy was cleared, or never came down: the files in Documents are the only ones left.
+        assertEquals(emptySet<String>(), NatterProjects.deletedHere(synced, emptySet()))
+        assertEquals(emptySet<String>(), NatterProjects.deletedHere(synced, setOf("new.txt")))
+        assertEquals(emptySet<String>(), NatterProjects.deletedHere(emptySet(), setOf("a.txt")))
+    }
+
+    @Test
     fun longToolInputStaysValidJson() {
         val state = JSONObject().put("input", JSONObject().put("filePath", "a.kt").put("content", "x".repeat(9_000)))
         val input = JSONObject(OpencodeClient("http://127.0.0.1", "").toolInput(state))

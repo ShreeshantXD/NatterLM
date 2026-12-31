@@ -25,7 +25,10 @@ Important source files:
 - `app/src/main/kotlin/dev/natter/mobile/integrations/MemoryTool.kt` — lets the model save, update, and forget facts, and picks the ones to send.
 - `app/src/main/kotlin/dev/natter/mobile/agent/ToolCallingLoop.kt` and `tools/ToolRuntime.kt` — the tool loop, its rules (`TOOL_RULES`), input repair, and output limits, following oppi.
 - `app/src/main/kotlin/dev/natter/mobile/ReplyForegroundService.kt` — foreground service used to keep an active reply alive in the background.
-- `app/src/main/kotlin/dev/natter/mobile/ondevice/` — models on the phone. `OnDeviceBackend` picks the engine by file type, `LiteRtEngine` runs LiteRT-LM, `LlamaServer` runs llama.cpp for `.gguf` files, `GgufFile` reads what such a file says about itself, `ModelDownloads` downloads, `PhonePrompt` keeps prompts short and trims long chats, and `PhoneModelsPanel` is the screen. The starter list is `app/src/main/assets/starter-models.json`.
+- `app/src/main/kotlin/dev/natter/mobile/ondevice/` — models on the phone. `OnDeviceBackend` picks the engine by file type, `LiteRtEngine` runs LiteRT-LM, `LlamaServer` runs llama.cpp for `.gguf` files, `GgufFile` reads what such a file says about itself, `ModelDownloads` downloads, `PhonePrompt` keeps prompts short and trims long chats, and `PhoneModelsPanel` is the screen. `HuggingFace` searches and reads repositories, `FindModelsPanel` shows them, and a small `.json` next to each model file keeps where it came from. The starter list is `app/src/main/assets/starter-models.json`.
+- `app/src/main/kotlin/dev/natter/mobile/online/` — `OpenRouter` signs in with PKCE and lists free models, `OnlineServices` has the presets, the agreement per host, and `providerBackend`, the only way to build a client for a saved provider.
+- `app/src/main/kotlin/dev/natter/mobile/ProjectsPanel.kt`, `UsagePanel.kt`, `ReportReply.kt` — projects in Chat, the usage page, and reporting a reply. The folder tools of a project are in `agent/CodingAgentTools.kt`.
+- `app/src/main/kotlin/dev/natter/mobile/icons/` — made by `scripts/convert-mono-icons.mjs`, not by hand.
 - `app/src/main/kotlin/dev/natter/mobile/ErrorSummarizer.kt` — `plainError`, which turns any failure into one sentence and a code for both chats.
 - `scripts/setup-ollama-wifi.ps1` — laptop-side helper for LAN access to Ollama.
 

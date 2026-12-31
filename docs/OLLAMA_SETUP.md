@@ -28,7 +28,15 @@ NatterLM can scan the phone's current Wi-Fi subnet for Ollama on its default por
    .\scripts\setup-ollama-wifi.ps1
    ```
 
-   The helper sets the current user's `OLLAMA_HOST` to `0.0.0.0:11434` and creates a TCP firewall rule limited to the local subnet and the **Private** network profile. It does not change router settings or start Ollama.
+   To let in only your phone, add its address, which the app shows under **Settings → Ollama**:
+
+   ```powershell
+   .\scripts\setup-ollama-wifi.ps1 -Phone 192.168.1.23
+   ```
+
+   Routers can give the phone a new address later. If it stops connecting, look the address up again and repeat the command, or reserve the address in the router.
+
+   The helper sets the current user's `OLLAMA_HOST` to `0.0.0.0:11434` and creates a TCP firewall rule limited to that phone, or to the local subnet when you give no address, and to the **Private** network profile. It does not change router settings or start Ollama.
 
 3. Only if this is a network you trust, set its Windows network profile to **Private**: **Settings → Network & Internet → Wi-Fi → your connected network → Network profile type → Private**. Do not change a public, guest, school, or café network to Private to make the app connect.
 
