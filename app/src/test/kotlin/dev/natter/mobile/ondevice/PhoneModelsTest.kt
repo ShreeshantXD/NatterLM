@@ -36,7 +36,8 @@ class PhoneModelsTest {
     fun engineIsChosenByFileType() {
         assertEquals(PhoneEngine.LITERT, PhoneEngine.forFile("Model.LiteRTLM"))
         assertNull(PhoneEngine.forFile("model.litertlm.part"))
-        assertNull(PhoneEngine.forFile("model.gguf"))
+        assertEquals(PhoneEngine.GGUF, PhoneEngine.forFile("model.Q4_K_M.gguf"))
+        assertNull(PhoneEngine.forFile("model.gguf.part"))
     }
 
     @Test

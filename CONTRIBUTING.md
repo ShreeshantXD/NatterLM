@@ -16,6 +16,8 @@ On Windows use `.\gradlew.bat`. Chat works with nothing else installed.
 
 **NatterCode only:** the on-device coding agent needs runtime binaries that are too large for git. On Windows, run `scripts/fetch-opencode-runtime.ps1` before building. It downloads pinned versions and checks their SHA-256 hashes.
 
+**GGUF models on the phone only:** run `node scripts/fetch-llama-runtime.mjs` before building. Without it the app builds and works, but doesn't offer `.gguf` models.
+
 **Checking speed:** debug builds are always slow. On Windows, `scripts/install-phone.ps1` installs the optimised build on a connected phone.
 
 ## Find your way around

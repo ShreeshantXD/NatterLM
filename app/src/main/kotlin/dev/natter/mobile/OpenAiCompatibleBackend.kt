@@ -40,6 +40,9 @@ class OpenAiCompatibleBackend(
     endpoint: String,
     private val apiKey: String,
     private val supportsReasoningEffort: Boolean = false,
+    /** Known only for a model that runs on this phone; then the reply also reports how full the context is. */
+    private val contextLength: Int? = null,
+    private val extraFields: JSONObject = JSONObject(),
 ) : InferenceBackend {
     private val baseUrl = normalizeOpenAiEndpoint(endpoint)
 
@@ -48,6 +51,8 @@ class OpenAiCompatibleBackend(
     private val client = OkHttpClient.Builder()
         .connectTimeout(10, TimeUnit.SECONDS)
         .readTimeout(0, TimeUnit.MILLISECONDS)
+        // A proxy set for the Wi-Fi must not get to see, or break, traffic inside the phone.
+        .apply { if (URI(baseUrl).host == "127.0.0.1") proxy(java.net.Proxy.NO_PROXY) }
         .build()
 
     override suspend fun listModels(): List<String> = withContext(kotlinx.coroutines.Dispatchers.IO) {
@@ -102,7 +107,8 @@ class OpenAiCompatibleBackend(
                     }
                 }
                 val message = JSONObject().put("role", turn.role).put("content", content)
-                turn.toolName?.let { message.put("name", it) }
+                // Groq refuses messages with this field.
+                turn.toolName?.takeUnless { URI(baseUrl).host == "api.groq.com" }?.let { message.put("name", it) }
                 turn.toolCallId?.let { message.put("tool_call_id", it) }
                 if (sendsReasoningContent && turn.thinking.isNotEmpty()) message.put("reasoning_content", turn.thinking)
                 if (turn.toolCalls.isNotEmpty()) message.put("tool_calls", JSONArray().apply {
@@ -121,14 +127,18 @@ class OpenAiCompatibleBackend(
             .apply {
                 thinkingEffort?.takeIf { supportsReasoningEffort }?.let { put("reasoning_effort", it) }
                 if (toolDefinitions.length() > 0) put("tools", toolDefinitions)
+                if (contextLength != null) put("stream_options", JSONObject().put("include_usage", true))
+                extraFields.keys().forEach { put(it, extraFields.get(it)) }
             }
+        var used: Int? = null
         stream(payload).collect { event ->
+            event.usedTokens?.let { used = it }
             event.thinking?.takeIf(String::isNotEmpty)?.let { onThinking(it) }
             event.toolCalls.forEach { onToolCall(it) }
             event.token?.takeIf(String::isNotEmpty)?.let { onToken(it) }
         }
         // OpenAI-compatible providers do not expose a standard model context limit.
-        return null
+        return contextLength?.let { length -> used?.let { ContextUsage(it, length) } }
     }
 
     private fun request(url: String): Request.Builder = Request.Builder()
@@ -169,6 +179,7 @@ class OpenAiCompatibleBackend(
                                 return
                             }
                             if (parsed.reasoningContent) sendsReasoningContent = true
+                            if (parsed.usedTokens != null) trySend(ApiStreamEvent(usedTokens = parsed.usedTokens))
                             if (parsed.thinking != null && trySend(ApiStreamEvent(thinking = parsed.thinking)).isFailure) {
                                 call.cancel(); return
                             }
@@ -191,6 +202,7 @@ class OpenAiCompatibleBackend(
         val token: String? = null,
         val thinking: String? = null,
         val toolCalls: List<BackendToolCall> = emptyList(),
+        val usedTokens: Int? = null,
     )
 
     private companion object { val JSON_MEDIA_TYPE = "application/json; charset=utf-8".toMediaType() }
@@ -200,7 +212,8 @@ internal fun parseOpenAiSseDataLine(data: String, toolFragments: MutableMap<Int,
     val json = runCatching { JSONObject(data) }.getOrNull() ?: return null
     val error = (json.optJSONObject("error")?.optNonNullString("message") ?: json.opt("error") as? String)?.takeIf { it.isNotBlank() }
     if (error != null) return OpenAiParsedDelta(error = error)
-    val delta = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta") ?: return OpenAiParsedDelta()
+    val usedTokens = json.optJSONObject("usage")?.optInt("total_tokens")?.takeIf { it > 0 }
+    val delta = json.optJSONArray("choices")?.optJSONObject(0)?.optJSONObject("delta") ?: return OpenAiParsedDelta(usedTokens = usedTokens)
     val deltas = delta.optJSONArray("tool_calls")
     if (deltas != null) {
         for (index in 0 until deltas.length()) {
@@ -224,7 +237,7 @@ internal fun parseOpenAiSseDataLine(data: String, toolFragments: MutableMap<Int,
     val thinking = sequenceOf("reasoning_content", "thinking", "reasoning")
         .mapNotNull { field -> delta.optNonNullString(field) }
         .firstOrNull(String::isNotEmpty)
-    return OpenAiParsedDelta(token = token, thinking = thinking, reasoningContent = !delta.optNonNullString("reasoning_content").isNullOrEmpty())
+    return OpenAiParsedDelta(token = token, thinking = thinking, reasoningContent = !delta.optNonNullString("reasoning_content").isNullOrEmpty(), usedTokens = usedTokens)
 }
 
 internal data class OpenAiParsedDelta(
@@ -232,6 +245,7 @@ internal data class OpenAiParsedDelta(
     val thinking: String? = null,
     val reasoningContent: Boolean = false,
     val error: String? = null,
+    val usedTokens: Int? = null,
 )
 
 internal data class OpenAiToolFragment(
