@@ -1,5 +1,7 @@
 [CmdletBinding()]
 param(
+    # The phone's Wi-Fi address, shown in the app under Settings, Ollama. Then only that phone can reach Ollama.
+    [Net.IPAddress]$Phone,
     [switch]$Remove
 )
 
@@ -62,8 +64,14 @@ if ($currentUserHost -and $currentUserHost -ne $ollamaHost) {
     throw "OLLAMA_HOST is already set to '$currentUserHost'. Review that setting before replacing it; no changes were made."
 }
 
-# This rule only permits TCP 11434 from the local subnet while Windows is using
-# the Private profile. It does not create a rule for Public networks.
+$allowed = "LocalSubnet"
+if ($Phone) {
+    if ("$Phone" -notmatch '^(10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.)') { throw "$Phone is not an address on a home network. No changes were made." }
+    $allowed = "$Phone"
+}
+
+# This rule only permits TCP 11434 from the phone, or from the local subnet when no phone is given, while Windows
+# is using the Private profile. It does not create a rule for Public networks.
 Get-NetFirewallRule -Name $ruleName -ErrorAction SilentlyContinue | Remove-NetFirewallRule
 New-NetFirewallRule `
     -Name $ruleName `
@@ -72,14 +80,22 @@ New-NetFirewallRule `
     -Action Allow `
     -Protocol TCP `
     -LocalPort 11434 `
-    -RemoteAddress LocalSubnet `
+    -RemoteAddress $allowed `
     -Profile Private | Out-Null
 
 [Environment]::SetEnvironmentVariable("OLLAMA_HOST", $ollamaHost, "User")
 Send-EnvironmentChange
 
 Write-Host "Configured OLLAMA_HOST=$ollamaHost for your Windows user."
-Write-Host "Added a firewall rule for TCP 11434 from the local subnet on Private networks only."
+if ($Phone) {
+    Write-Host "Added a firewall rule for TCP 11434 from $Phone only, on Private networks only."
+    Write-Host "If the phone stops connecting, its address may have changed: look it up in the app and run this again."
+    $wider = @(Get-NetFirewallRule -Direction Inbound -Action Allow -Enabled True -ErrorAction SilentlyContinue | Where-Object { $_.Name -ne $ruleName -and $_.DisplayName -like "*ollama*" })
+    foreach ($rule in $wider) { Write-Warning "Another rule, '$($rule.DisplayName)', may still let other devices reach Ollama. Check it in Windows Defender Firewall." }
+} else {
+    Write-Host "Added a firewall rule for TCP 11434 from the local subnet on Private networks only."
+    Write-Host "To let in only your phone, run this again with -Phone and the address the app shows under Settings, Ollama."
+}
 Write-Host "Next: quit Ollama from its system-tray menu, then reopen Ollama from Start."
 Write-Host "Use only a trusted home Wi-Fi network. Never expose port 11434 to the public internet."
 
