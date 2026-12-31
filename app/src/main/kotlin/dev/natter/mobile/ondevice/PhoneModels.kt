@@ -24,11 +24,22 @@ internal data class PhoneModel(
 }
 
 internal enum class PhoneEngine {
-    LITERT;
+    LITERT, GGUF;
 
     companion object {
         /** The engine that can run a file, or null when the app has none for it. */
-        fun forFile(name: String): PhoneEngine? = if (name.endsWith(".litertlm", ignoreCase = true)) LITERT else null
+        fun forFile(name: String): PhoneEngine? = when {
+            name.endsWith(".litertlm", ignoreCase = true) -> LITERT
+            name.endsWith(".gguf", ignoreCase = true) -> GGUF
+            else -> null
+        }
+
+        /** Whether that engine is in this build and runs on this Android version. */
+        fun runsHere(context: Context, name: String): Boolean = when (forFile(name)) {
+            LITERT -> true
+            GGUF -> LlamaServer.available(context)
+            null -> false
+        }
     }
 }
 
@@ -57,15 +68,26 @@ internal object PhoneModels {
     /** What the engine prepares for a faster second start. Android may clear it when space is short. */
     fun cache(context: Context, name: String): File = File(context.cacheDir, "models/$name")
 
-    fun installed(context: Context): List<String> = folder(context).list().orEmpty().filter { PhoneEngine.forFile(it) != null }.sorted()
+    fun installed(context: Context): List<String> = folder(context).list().orEmpty().filter { PhoneEngine.runsHere(context, it) }.sorted()
 
     fun takesTools(context: Context, name: String): Boolean = starters(context).firstOrNull { it.file == name }?.tools != false
 
     fun bytesUsed(context: Context): Long = listOf(folder(context), File(context.cacheDir, "models"))
         .sumOf { root -> root.walkTopDown().filter(File::isFile).sumOf(File::length) }
 
-    suspend fun delete(context: Context, name: String) {
+    fun setAppVisible(visible: Boolean) {
+        LiteRtEngine.setAppVisible(visible)
+        LlamaServer.setAppVisible(visible)
+    }
+
+    /** Frees the memory of the loaded model, after the reply it is writing. */
+    suspend fun release() {
         LiteRtEngine.release()
+        LlamaServer.release()
+    }
+
+    suspend fun delete(context: Context, name: String) {
+        release()
         file(context, name).delete()
         cache(context, name).deleteRecursively()
     }

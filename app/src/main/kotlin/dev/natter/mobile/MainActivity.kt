@@ -189,7 +189,6 @@ import dev.natter.mobile.integrations.ReadDocumentTool
 import dev.natter.mobile.integrations.pickMemories
 import dev.natter.mobile.integrations.CLOCK_TOOLS_GUIDE
 import dev.natter.mobile.ondevice.GPU_PREFERENCE
-import dev.natter.mobile.ondevice.LiteRtEngine
 import dev.natter.mobile.ondevice.ModelDownloads
 import dev.natter.mobile.ondevice.ON_DEVICE_ID
 import dev.natter.mobile.ondevice.OnDeviceBackend
@@ -373,12 +372,12 @@ class MainActivity : ComponentActivity() {
     override fun onStart() {
         super.onStart()
         ViewModelProvider(this)[ReplyViewModel::class.java].setAppVisible(true)
-        LiteRtEngine.setAppVisible(true)
+        PhoneModels.setAppVisible(true)
     }
 
     override fun onStop() {
         ViewModelProvider(this)[ReplyViewModel::class.java].setAppVisible(false)
-        LiteRtEngine.setAppVisible(false)
+        PhoneModels.setAppVisible(false)
         super.onStop()
     }
 
@@ -1512,7 +1511,7 @@ private fun NatterScreen(
     }
 
     val refreshNow by rememberUpdatedState(::refreshConnection)
-    LaunchedEffect(onThisPhone) { if (!onThisPhone) LiteRtEngine.release() }
+    LaunchedEffect(onThisPhone) { if (!onThisPhone) PhoneModels.release() }
     LaunchedEffect(Unit) {
         // A finished download shows up in the model list.
         ModelDownloads.states.map { it.keys }.distinctUntilChanged().drop(1).collect { if (activeProviderId == ON_DEVICE_ID) refreshNow() }

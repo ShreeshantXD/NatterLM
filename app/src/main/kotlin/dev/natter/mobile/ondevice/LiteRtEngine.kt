@@ -260,21 +260,25 @@ internal object LiteRtEngine {
         if (!appVisible && loaded != null) idle = scope.launch { delay(IDLE_MILLIS); release() }
     }
 
-    private fun crashMark(context: Context) = context.getSharedPreferences("phone_model", Context.MODE_PRIVATE)
-
     private fun watchMemory(context: Context) {
         if (watchingMemory) return
         watchingMemory = true
-        fun free() { if (!busy.isLocked) scope.launch { release() } }
-        context.applicationContext.registerComponentCallbacks(object : ComponentCallbacks2 {
-            override fun onConfigurationChanged(configuration: Configuration) = Unit
-            @Deprecated("Still sent by older Android versions")
-            override fun onLowMemory() = free()
-            @Suppress("DEPRECATION")
-            override fun onTrimMemory(level: Int) {
-                // Leaving the screen (UI_HIDDEN) is not a shortage; the idle timer covers it.
-                if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL && level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) free()
-            }
-        })
+        onMemoryShortage(context) { if (!busy.isLocked) scope.launch { release() } }
     }
+}
+
+/** Holds the name of a model while it loads, so it is still there if loading takes the app down. */
+internal fun crashMark(context: Context) = context.getSharedPreferences("phone_model", Context.MODE_PRIVATE)
+
+internal fun onMemoryShortage(context: Context, free: () -> Unit) {
+    context.applicationContext.registerComponentCallbacks(object : ComponentCallbacks2 {
+        override fun onConfigurationChanged(configuration: Configuration) = Unit
+        @Deprecated("Still sent by older Android versions")
+        override fun onLowMemory() = free()
+        @Suppress("DEPRECATION")
+        override fun onTrimMemory(level: Int) {
+            // Leaving the screen (UI_HIDDEN) is not a shortage; the idle timer covers it.
+            if (level >= ComponentCallbacks2.TRIM_MEMORY_RUNNING_CRITICAL && level != ComponentCallbacks2.TRIM_MEMORY_UI_HIDDEN) free()
+        }
+    })
 }

@@ -110,7 +110,7 @@ object OpencodeRuntime {
                 prepareFilesystem(ctx)
                 prepareTools(ctx, nativeDir)
                 installGitRuntime(ctx, nativeDir)
-                stopStaleServers()
+                stopStaleServers("libopencode.so")
                 password = randomPassword()
                 port = findFreePort()
                 val log = logFile(ctx).apply {
@@ -363,7 +363,8 @@ object OpencodeRuntime {
             .onFailure { Log.w(TAG, "git helper symlink failed for $name: ${it.message}") }
     }
 
-    private fun stopStaleServers() {
+    /** Servers left over from a time when the app was killed. */
+    internal fun stopStaleServers(binary: String) {
         val myUid = android.os.Process.myUid()
         val myPid = android.os.Process.myPid()
         runCatching {
@@ -371,7 +372,7 @@ object OpencodeRuntime {
                 val pid = dir.name.toIntOrNull() ?: return@forEach
                 if (pid == myPid) return@forEach
                 val cmdline = runCatching { File(dir, "cmdline").readText() }.getOrNull() ?: return@forEach
-                if (!cmdline.contains("libopencode.so")) return@forEach
+                if (!cmdline.contains(binary)) return@forEach
                 val uid = runCatching {
                     File(dir, "status")
                         .readLines()
@@ -381,7 +382,7 @@ object OpencodeRuntime {
                         ?.toIntOrNull()
                 }.getOrNull()
                 if (uid != myUid) return@forEach
-                Log.i(TAG, "stopping stale NatterCode process $pid")
+                Log.i(TAG, "stopping stale $binary process $pid")
                 runCatching { android.os.Process.killProcess(pid) }
             }
         }
@@ -425,12 +426,12 @@ object OpencodeRuntime {
         return env
     }
 
-    private fun randomPassword(): String {
+    internal fun randomPassword(): String {
         val bytes = ByteArray(24).also { SecureRandom().nextBytes(it) }
         return bytes.joinToString("") { (it.toInt() and 0xff).toString(16).padStart(2, '0') }
     }
 
-    private fun findFreePort(): Int =
+    internal fun findFreePort(): Int =
         ServerSocket(0, 1, InetAddress.getByName("127.0.0.1")).use { it.localPort }
 
     private fun readLogTail(file: File, maxBytes: Int = 32_000, maxLines: Int = 80): String = runCatching {

@@ -23,12 +23,21 @@ internal class OnDeviceBackend(context: Context) : InferenceBackend {
     override suspend fun listModels(): List<String> = withContext(Dispatchers.IO) { PhoneModels.installed(context) }
 
     override suspend fun thinkingControls(model: String): ThinkingControls =
-        if (!LiteRtEngine.facts(open(model)).thinking) ThinkingControls()
+        if (!thinks(open(model))) ThinkingControls()
         else ThinkingControls(true, listOf(ThinkingOption("true", "On"), ThinkingOption("false", "Off")), "false", "Off, because it is slow on a phone")
 
-    override suspend fun contextTokens(model: String): Int = LiteRtEngine.facts(open(model)).contextTokens
+    override suspend fun contextTokens(model: String): Int = open(model).let { if (isGguf(it)) LlamaServer.contextTokens(gguf(it)) else LiteRtEngine.facts(it).contextTokens }
 
-    override suspend fun warmUp(model: String) = LiteRtEngine.warmUp(context, open(model), gpu())
+    override suspend fun warmUp(model: String) {
+        val file = open(model)
+        if (isGguf(file)) {
+            LiteRtEngine.release()
+            LlamaServer.warmUp(context, file)
+        } else {
+            LlamaServer.release()
+            LiteRtEngine.warmUp(context, file, gpu())
+        }
+    }
 
     override suspend fun streamChat(
         model: String,
@@ -38,11 +47,18 @@ internal class OnDeviceBackend(context: Context) : InferenceBackend {
         toolDefinitions: JSONArray,
         onToolCall: suspend (BackendToolCall) -> Unit,
         onToken: suspend (String) -> Unit,
-    ): ContextUsage {
+    ): ContextUsage? {
         if (turns.lastOrNull { it.role == "user" }?.imagePaths?.isNotEmpty() == true) {
             throw IOException("Models on this phone can't see pictures yet. Remove them to go on. (Code: PICTURE)")
         }
-        return LiteRtEngine.reply(context, open(model), gpu(), turns, toolDefinitions, thinkingEffort == "true", onThinking, onToolCall, onToken)
+        val file = open(model)
+        // Two models at once don't fit in a phone's memory.
+        if (isGguf(file)) {
+            LiteRtEngine.release()
+            return LlamaServer.reply(context, file, turns, toolDefinitions, thinkingEffort == "true", onThinking, onToolCall, onToken)
+        }
+        LlamaServer.release()
+        return LiteRtEngine.reply(context, file, gpu(), turns, toolDefinitions, thinkingEffort == "true", onThinking, onToolCall, onToken)
     }
 
     private fun gpu() = preferences.getBoolean(GPU_PREFERENCE, false)
@@ -50,9 +66,13 @@ internal class OnDeviceBackend(context: Context) : InferenceBackend {
     private fun open(model: String): File {
         val file = PhoneModels.file(context, File(model).name)
         if (!file.isFile) throw IOException("This model isn't on your phone. Download it or pick another. (Code: MISSING)")
-        return when (PhoneEngine.forFile(file.name)) {
-            PhoneEngine.LITERT -> file
-            null -> throw IOException("This app can't run this kind of file. (Code: FILE-TYPE)")
-        }
+        if (!PhoneEngine.runsHere(context, file.name)) throw IOException("This app can't run this kind of file on your phone. (Code: FILE-TYPE)")
+        return file
     }
+
+    private fun isGguf(file: File) = PhoneEngine.forFile(file.name) == PhoneEngine.GGUF
+
+    private suspend fun gguf(file: File) = withContext(Dispatchers.IO) { readGguf(file) }
+
+    private suspend fun thinks(file: File) = if (isGguf(file)) gguf(file).thinking else LiteRtEngine.facts(file).thinking
 }
