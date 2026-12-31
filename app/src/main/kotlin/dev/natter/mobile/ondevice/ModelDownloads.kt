@@ -9,9 +9,11 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.ServiceInfo
 import android.net.ConnectivityManager
+import android.net.Uri
 import android.os.Build
 import android.os.IBinder
 import android.os.SystemClock
+import android.provider.OpenableColumns
 import android.text.format.Formatter
 import dev.natter.mobile.MainActivity
 import dev.natter.mobile.plainError
@@ -40,6 +42,7 @@ import okhttp3.Request
 import java.io.File
 import java.io.FileOutputStream
 import java.io.IOException
+import java.io.InputStream
 import java.security.MessageDigest
 import java.util.concurrent.TimeUnit
 
@@ -51,6 +54,8 @@ internal data class DownloadState(
     val total: Long,
     val bytesPerSecond: Long = 0,
     val error: String? = null,
+    /** A file being copied from this phone. It can be cancelled but not paused. */
+    val local: Boolean = false,
 ) {
     val active get() = phase != DownloadPhase.PAUSED && phase != DownloadPhase.FAILED
 }
@@ -127,6 +132,8 @@ internal fun isIntact(file: File, bytes: Long, sha256: String?): Boolean {
 /** Downloads models one after another. A download keeps its temporary name until it has passed the checks. */
 internal object ModelDownloads {
     private const val SPARE_BYTES = 500L * 1024 * 1024
+    private const val IMPORT = ".import.part"
+    private const val SAVE_FAILED = "The model couldn't be saved. Try again. (Code: SAVE)"
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val turn = Mutex()
     private val jobs = mutableMapOf<String, Job>()
@@ -136,21 +143,32 @@ internal object ModelDownloads {
     private val mutableStates = MutableStateFlow<Map<String, DownloadState>>(emptyMap())
     val states: StateFlow<Map<String, DownloadState>> = mutableStates
 
-    private fun part(context: Context, model: PhoneModel) = File(PhoneModels.folder(context), "${model.file}.part")
-    private fun set(model: PhoneModel, state: DownloadState?) = mutableStates.update { if (state == null) it - model.file else it + (model.file to state) }
+    private fun part(context: Context, file: String) = File(PhoneModels.folder(context), "$file.part")
+    private fun importPart(context: Context, file: String) = File(PhoneModels.folder(context), "$file$IMPORT")
+    private fun set(file: String, state: DownloadState?) = mutableStates.update { if (state == null) it - file else it + (file to state) }
 
-    /** Shows downloads that were cut off when the app was closed as paused. */
-    fun restore(context: Context) = PhoneModels.starters(context).forEach { model ->
-        val done = part(context, model).length()
-        if (done > 0) mutableStates.update { if (model.file in it) it else it + (model.file to DownloadState(DownloadPhase.PAUSED, done, model.bytes)) }
+    /** Shows downloads that were cut off when the app was closed as paused, and clears copies that were cut off. */
+    @Synchronized
+    fun restore(context: Context) {
+        PhoneModels.folder(context).listFiles().orEmpty()
+            .filter { it.name.endsWith(IMPORT) && jobs[it.name.removeSuffix(IMPORT)]?.isActive != true }.forEach { it.delete() }
+        val starters = PhoneModels.starters(context).map { it.file }.toSet()
+        PhoneModels.known(context).values.forEach { model ->
+            val done = part(context, model.file).length()
+            // A starter has its own row anyway; any other model would be lost without one, even with nothing fetched yet.
+            if ((done > 0 || model.file !in starters) && !PhoneModels.file(context, model.file).exists()) {
+                mutableStates.update { if (model.file in it) it else it + (model.file to DownloadState(DownloadPhase.PAUSED, done, model.bytes)) }
+            }
+        }
+    }
+
+    private fun shortOfSpace(context: Context, bytes: Long): String? {
+        val missing = bytes + SPARE_BYTES - PhoneModels.folder(context).usableSpace
+        return if (missing <= 0) null else "Not enough space. Free up ${Formatter.formatShortFileSize(context, missing)} and try again. (Code: SPACE)"
     }
 
     /** Null when there is room, otherwise what to tell the user. */
-    fun spaceProblem(context: Context, model: PhoneModel): String? {
-        val folder = PhoneModels.folder(context)
-        val missing = model.bytes - part(context, model).length() + SPARE_BYTES - folder.usableSpace
-        return if (missing <= 0) null else "Not enough space. Free up ${Formatter.formatShortFileSize(context, missing)} and try again. (Code: SPACE)"
-    }
+    fun spaceProblem(context: Context, model: PhoneModel): String? = shortOfSpace(context, model.bytes - part(context, model.file).length())
 
     fun onMobileData(context: Context): Boolean = context.getSystemService(ConnectivityManager::class.java).isActiveNetworkMetered
 
@@ -158,54 +176,148 @@ internal object ModelDownloads {
     fun start(context: Context, model: PhoneModel, mobileDataAllowed: Boolean) {
         val app = context.applicationContext
         if (jobs[model.file]?.isActive == true) return
-        set(model, DownloadState(DownloadPhase.QUEUED, part(app, model).length(), model.bytes))
+        if (runCatching { PhoneModels.saveRecord(app, model) }.isFailure) {
+            set(model.file, DownloadState(DownloadPhase.FAILED, 0, model.bytes, error = SAVE_FAILED))
+            return
+        }
+        set(model.file, DownloadState(DownloadPhase.QUEUED, part(app, model.file).length(), model.bytes))
         jobs[model.file] = scope.launch {
             try {
                 turn.withLock { download(app, model, mobileDataAllowed) }
-                set(model, null)
+                set(model.file, null)
             } catch (cancelled: CancellationException) {
                 throw cancelled
             } catch (failure: Exception) {
-                set(model, DownloadState(DownloadPhase.FAILED, part(app, model).length(), model.bytes, error = plainError(failure)))
+                set(model.file, DownloadState(DownloadPhase.FAILED, part(app, model.file).length(), model.bytes, error = plainError(failure)))
             }
         }
-        runCatching { app.startForegroundService(Intent(app, ModelDownloadService::class.java)) }
+        startService(app)
     }
 
-    fun pause(context: Context, model: PhoneModel) = stop(context, model, keep = true)
-    fun cancel(context: Context, model: PhoneModel) = stop(context, model, keep = false)
+    private fun startService(context: Context) {
+        runCatching { context.startForegroundService(Intent(context, ModelDownloadService::class.java)) }
+    }
 
-    @Synchronized
-    private fun stop(context: Context, model: PhoneModel, keep: Boolean) {
+    /** Copies a picked file in. Returns why it can't, or null once the copy is under way. */
+    suspend fun add(context: Context, uri: Uri): String? = withContext(Dispatchers.IO) {
         val app = context.applicationContext
-        val job = jobs.remove(model.file)
-        scope.launch {
-            job?.cancelAndJoin()
-            if (!keep) part(app, model).delete()
-            val done = part(app, model).length()
-            // It may have finished just before the tap.
-            set(model, if (keep && !PhoneModels.file(app, model.file).exists()) DownloadState(DownloadPhase.PAUSED, done, model.bytes) else null)
+        try {
+            var shown = ""
+            var size = -1L
+            app.contentResolver.query(uri, arrayOf(OpenableColumns.DISPLAY_NAME, OpenableColumns.SIZE), null, null, null)?.use {
+                if (it.moveToFirst()) {
+                    shown = it.getString(0).orEmpty()
+                    if (!it.isNull(1)) size = it.getLong(1)
+                }
+            }
+            val wanted = cleanName(shown)
+            when {
+                PhoneEngine.forFile(wanted) == null -> "Pick a file whose name ends in .gguf or .litertlm. (Code: FILE-TYPE)"
+                !PhoneEngine.runsHere(app, wanted) -> "This app can't run this kind of file on your phone. (Code: FILE-TYPE)"
+                size <= 0 -> "This file's size can't be read. Copy it to your Downloads folder and try again. (Code: SIZE)"
+                else -> shortOfSpace(app, size) ?: run {
+                    copy(app, wanted, size, app.contentResolver.openInputStream(uri) ?: throw IOException("No file"))
+                    null
+                }
+            }
+        } catch (_: Exception) {
+            "This file couldn't be opened. Try again. (Code: OPEN)"
         }
     }
 
-    fun pauseAll(context: Context) = PhoneModels.starters(context).filter { states.value[it.file]?.active == true }.forEach { pause(context, it) }
+    @Synchronized
+    private fun copy(context: Context, wanted: String, size: Long, input: InputStream) {
+        val starters = PhoneModels.starters(context)
+        val name = uniqueName(wanted, "added") { name ->
+            PhoneModels.file(context, name).exists() || PhoneModels.recordFile(context, name).exists() || part(context, name).exists() ||
+                name in states.value || starters.any { it.file == name && it.bytes != size }
+        }
+        val part = importPart(context, name)
+        fun state(phase: DownloadPhase, done: Long, speed: Long = 0, error: String? = null) =
+            set(name, DownloadState(phase, done, size, speed, error, local = true))
+        state(DownloadPhase.RUNNING, 0)
+        val job = scope.launch {
+            // Cancelling must not wait for a read that hangs.
+            val stopper = launch { try { awaitCancellation() } finally { runCatching { input.close() } } }
+            try {
+                var done = 0L
+                var shown = SystemClock.elapsedRealtime()
+                part.outputStream().use { output ->
+                    val buffer = ByteArray(1 shl 20)
+                    while (true) {
+                        ensureActive()
+                        val count = input.read(buffer)
+                        if (count < 0) break
+                        done += count
+                        if (done > size) break
+                        output.write(buffer, 0, count)
+                        if (SystemClock.elapsedRealtime() - shown >= 700) {
+                            shown = SystemClock.elapsedRealtime()
+                            state(DownloadPhase.RUNNING, done)
+                        }
+                    }
+                }
+                ensureActive()
+                if (done != size) throw IOException("The file didn't copy completely. Try again. (Code: SIZE)")
+                state(DownloadPhase.CHECKING, size)
+                modelProblem(part, name)?.let { throw IOException(it) }
+                if (!part.renameTo(PhoneModels.file(context, name))) throw IOException(SAVE_FAILED)
+                PhoneModels.takesTools(context, name)
+                set(name, null)
+            } catch (cancelled: CancellationException) {
+                throw cancelled
+            } catch (failure: Exception) {
+                ensureActive()
+                val message = failure.message.orEmpty().takeIf { "(Code: " in it } ?: "The file couldn't be copied. Try again. (Code: COPY)"
+                state(DownloadPhase.FAILED, 0, error = message)
+            } finally {
+                stopper.cancel()
+                part.delete()
+            }
+        }
+        job.invokeOnCompletion { runCatching { input.close() } }
+        jobs[name] = job
+        startService(context)
+    }
+
+    fun pause(context: Context, file: String) = stop(context, file, keep = true)
+    fun cancel(context: Context, file: String) = stop(context, file, keep = false)
+
+    @Synchronized
+    private fun stop(context: Context, file: String, keep: Boolean) {
+        val app = context.applicationContext
+        val job = jobs.remove(file)
+        scope.launch {
+            job?.cancelAndJoin()
+            // It may have finished just before the tap.
+            val finished = PhoneModels.file(app, file).exists()
+            if (!keep) {
+                part(app, file).delete()
+                if (!finished) PhoneModels.recordFile(app, file).delete()
+            }
+            val total = states.value[file]?.total
+            set(file, if (keep && !finished && total != null) DownloadState(DownloadPhase.PAUSED, part(app, file).length(), total) else null)
+        }
+    }
+
+    fun pauseAll(context: Context) = states.value.filterValues { it.active && !it.local }.keys.forEach { pause(context, it) }
 
     private suspend fun download(context: Context, model: PhoneModel, mobileDataAllowed: Boolean) {
-        val part = part(context, model)
+        val part = part(context, model.file)
         val network = context.getSystemService(ConnectivityManager::class.java)
         var failures = 0
         while (part.length() < model.bytes) {
             spaceProblem(context, model)?.let { throw IOException(it) }
             // Checked before every try, so losing Wi-Fi doesn't quietly go on over mobile data.
             while (network.activeNetwork == null || !mobileDataAllowed && network.isActiveNetworkMetered) {
-                set(model, DownloadState(DownloadPhase.WAITING, part.length(), model.bytes))
+                set(model.file, DownloadState(DownloadPhase.WAITING, part.length(), model.bytes))
                 delay(2_000)
             }
             val before = part.length()
             var since = SystemClock.elapsedRealtime()
             var counted = before
             var speed = 0L
-            set(model, DownloadState(DownloadPhase.RUNNING, before, model.bytes))
+            set(model.file, DownloadState(DownloadPhase.RUNNING, before, model.bytes))
             try {
                 fetchRest(client, model.url, part, model.bytes) { done ->
                     val now = SystemClock.elapsedRealtime()
@@ -214,7 +326,7 @@ internal object ModelDownloads {
                         speed = if (speed == 0L) latest else (speed * 2 + latest) / 3
                         since = now
                         counted = done
-                        set(model, DownloadState(DownloadPhase.RUNNING, done, model.bytes, speed))
+                        set(model.file, DownloadState(DownloadPhase.RUNNING, done, model.bytes, speed))
                     }
                 }
             } catch (refused: DownloadRefused) {
@@ -223,16 +335,21 @@ internal object ModelDownloads {
                 currentCoroutineEnsureActive()
                 failures = if (part.length() > before) 0 else failures + 1
                 if (failures >= 8 && network.activeNetwork != null) throw failure
-                set(model, DownloadState(DownloadPhase.WAITING, part.length(), model.bytes))
+                set(model.file, DownloadState(DownloadPhase.WAITING, part.length(), model.bytes))
                 delay(minOf(30_000L, 1_000L shl failures))
             }
         }
-        set(model, DownloadState(DownloadPhase.CHECKING, model.bytes, model.bytes))
+        set(model.file, DownloadState(DownloadPhase.CHECKING, model.bytes, model.bytes))
         if (!isIntact(part, model.bytes, model.sha256)) {
             part.delete()
             throw IOException("The download was damaged. Start it again. (Code: CHECK)")
         }
-        if (!part.renameTo(PhoneModels.file(context, model.file))) throw IOException("The model couldn't be saved. Try again. (Code: SAVE)")
+        modelProblem(part, model.file)?.let {
+            part.delete()
+            throw IOException(it)
+        }
+        if (!part.renameTo(PhoneModels.file(context, model.file))) throw IOException(SAVE_FAILED)
+        PhoneModels.takesTools(context, model.file)
     }
 
     private suspend fun currentCoroutineEnsureActive() = kotlin.coroutines.coroutineContext.ensureActive()
@@ -287,18 +404,18 @@ class ModelDownloadService : Service() {
     private fun notification(states: Map<String, DownloadState>): Notification {
         val state = states.values.filter { it.active }.minByOrNull { it.phase == DownloadPhase.QUEUED }
         val file = states.entries.firstOrNull { it.value === state }?.key
-        val name = PhoneModels.starters(this).firstOrNull { it.file == file }?.name ?: "a model"
+        val name = file?.let { PhoneModels.known(this)[it]?.name ?: modelName(it) } ?: "a model"
         val open = PendingIntent.getActivity(this, 0, Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         val pause = PendingIntent.getService(this, 1, Intent(this, ModelDownloadService::class.java).setAction(ACTION_PAUSE), PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE)
         return Notification.Builder(this, CHANNEL)
             .setSmallIcon(android.R.drawable.stat_sys_download)
-            .setContentTitle("Downloading $name")
+            .setContentTitle(if (state?.local == true) "Adding $name" else "Downloading $name")
             .setContentText(state?.let { downloadText(this, it) }.orEmpty())
             .setContentIntent(open)
             .setOngoing(true)
             .setOnlyAlertOnce(true)
             .setProgress(1_000, state?.let { (it.done * 1_000 / it.total).toInt() } ?: 0, state == null || state.phase == DownloadPhase.CHECKING)
-            .addAction(Notification.Action.Builder(null, "Pause", pause).build())
+            .apply { if (state?.local != true) addAction(Notification.Action.Builder(null, "Pause", pause).build()) }
             .build()
     }
 

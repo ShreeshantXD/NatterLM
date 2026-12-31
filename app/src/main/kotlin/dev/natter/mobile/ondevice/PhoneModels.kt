@@ -2,7 +2,10 @@ package dev.natter.mobile.ondevice
 
 import android.content.Context
 import org.json.JSONArray
+import okhttp3.HttpUrl.Companion.toHttpUrl
+import org.json.JSONObject
 import java.io.File
+import java.util.concurrent.ConcurrentHashMap
 
 /** The fixed id of the "On this phone" source. Blank means Ollama, so this must never be blank. */
 internal const val ON_DEVICE_ID = "on-device"
@@ -18,10 +21,38 @@ internal data class PhoneModel(
     val file: String,
     val bytes: Long,
     val sha256: String,
+    /** Where the file is in the repository. [file] is its name on this phone. */
+    val path: String = file,
 ) {
     // Pinned to a commit, so the file always matches the size and SHA-256 in the list.
-    val url get() = "https://huggingface.co/$repo/resolve/$commit/$file"
+    val url get() = "https://huggingface.co/$repo/resolve/$commit".toHttpUrl().newBuilder()
+        .apply { path.split('/').forEach(::addPathSegment) }.build().toString()
 }
+
+internal fun modelName(file: String): String = file.substringBeforeLast('.')
+
+/** What is kept about a model that isn't a starter, so its download survives a restart. */
+internal fun recordJson(model: PhoneModel): String = JSONObject().put("name", model.name).put("repo", model.repo).put("commit", model.commit)
+    .put("file", model.path).put("localFile", model.file).put("bytes", model.bytes).put("sha256", model.sha256).put("licence", model.licence).toString()
+
+/** Null for anything that isn't a whole, sensible record. */
+internal fun parseRecord(json: String): PhoneModel? = runCatching {
+    val item = JSONObject(json)
+    PhoneModel(
+        item.getString("name"), "", true, 0, item.getString("licence"), item.getString("repo"), item.getString("commit"),
+        item.getString("localFile"), item.getLong("bytes"), item.getString("sha256"), item.getString("file"),
+    ).takeIf { it.file == cleanName(it.file) && PhoneEngine.forFile(it.file) != null && isRepoId(it.repo) && isCommit(it.commit) && isSha256(it.sha256) && it.bytes > 0 }
+}.getOrNull()
+
+/** Null when the file really is a model this app can chat with, otherwise why not. [name] says which kind it should be. */
+internal fun modelProblem(file: File, name: String): String? = runCatching {
+    if (PhoneEngine.forFile(name) == PhoneEngine.GGUF) ggufProblem(readGguf(file).architecture)
+    else {
+        val start = ByteArray(8)
+        file.inputStream().use { java.io.DataInputStream(it).readFully(start) }
+        if (String(start, Charsets.US_ASCII) == "LITERTLM") null else "This isn't a model file, so it can't be used. (Code: READ)"
+    }
+}.getOrElse { "This model file can't be read, so it can't be used. (Code: READ)" }
 
 internal enum class PhoneEngine {
     LITERT, GGUF;
@@ -68,9 +99,32 @@ internal object PhoneModels {
     /** What the engine prepares for a faster second start. Android may clear it when space is short. */
     fun cache(context: Context, name: String): File = File(context.cacheDir, "models/$name")
 
-    fun installed(context: Context): List<String> = folder(context).list().orEmpty().filter { PhoneEngine.runsHere(context, it) }.sorted()
+    fun files(context: Context): List<String> = folder(context).list().orEmpty().filter { PhoneEngine.runsHere(context, it) }.sorted()
 
-    fun takesTools(context: Context, name: String): Boolean = starters(context).firstOrNull { it.file == name }?.tools != false
+    /** [files], with what [takesTools] needs read ahead. Call it away from the main thread. */
+    fun installed(context: Context): List<String> = files(context).onEach { takesTools(context, it) }
+
+    private val templateTools = ConcurrentHashMap<String, Boolean>()
+
+    fun takesTools(context: Context, name: String): Boolean {
+        starters(context).firstOrNull { it.file == name }?.let { return it.tools }
+        if (PhoneEngine.forFile(name) != PhoneEngine.GGUF) return true
+        val file = file(context, name)
+        return templateTools.getOrPut("${file.path}:${file.length()}") { runCatching { readGguf(file).chatTemplate?.contains("tools") == true }.getOrDefault(false) }
+    }
+
+    fun recordFile(context: Context, name: String): File = File(folder(context), "$name.json")
+
+    fun saveRecord(context: Context, model: PhoneModel) {
+        if (starters(context).none { it.file == model.file }) recordFile(context, model.file).writeText(recordJson(model))
+    }
+
+    /** Every model the app has details of, by its name on this phone. */
+    fun known(context: Context): Map<String, PhoneModel> = (
+        folder(context).listFiles().orEmpty().filter { it.name.endsWith(".json") && it.length() < 10_000 }
+            .mapNotNull { record -> runCatching { parseRecord(record.readText()) }.getOrNull()?.takeIf { "${it.file}.json" == record.name } } +
+            starters(context)
+        ).associateBy { it.file }
 
     fun bytesUsed(context: Context): Long = listOf(folder(context), File(context.cacheDir, "models"))
         .sumOf { root -> root.walkTopDown().filter(File::isFile).sumOf(File::length) }
@@ -89,6 +143,7 @@ internal object PhoneModels {
     suspend fun delete(context: Context, name: String) {
         release()
         file(context, name).delete()
+        recordFile(context, name).delete()
         cache(context, name).deleteRecursively()
     }
 }
