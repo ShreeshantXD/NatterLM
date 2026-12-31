@@ -9,6 +9,7 @@ const RIPGREP = "15.1.0"
 const BUN = "bun-v1.4.2"
 const LITERT_LM = "0.21.0"
 const LITERT = "2.5.0"
+const LLAMA = "b13865"
 const LICENCE = /^(un)?licen[cs]e|^copying|^notice|^copyright/i
 
 async function get(url) {
@@ -178,6 +179,16 @@ const files = {
     fromLibrary("litertlm/litertlm-android", LITERT_LM, "LICENSE").then((body) => `LiteRT-LM ${LITERT_LM} and LiteRT ${LITERT}\n\n${body}`),
     fromLibrary("litertlm/litertlm-android", LITERT_LM, "THIRD_PARTY_NOTICE.txt").then((body) => `Parts of LiteRT-LM\n\n${body}`),
     fromLibrary("litert/litert-ynnpack", LITERT, "THIRD_PARTY_NOTICE.txt").then((body) => `Parts of LiteRT\n\n${body}`),
+  ]),
+  "llama.txt": titled([
+    [`llama.cpp ${LLAMA}, with ggml`, "ggml-org/llama.cpp", LLAMA, "LICENSE"],
+    ["JSON for Modern C++", "ggml-org/llama.cpp", LLAMA, "licenses/LICENSE-jsonhpp"],
+    ["cpp-httplib", "ggml-org/llama.cpp", LLAMA, "vendor/cpp-httplib/LICENSE"],
+    ["Wuffs", "ggml-org/llama.cpp", LLAMA, "vendor/wuffs/LICENSE"],
+    ["xxHash", "ggml-org/llama.cpp", LLAMA, "vendor/hash/xxhash/LICENSE"],
+    ["miniaudio", "mackron/miniaudio", "HEAD", "LICENSE"],
+    ["subprocess.h", "sheredom/subprocess.h", "HEAD", "LICENSE"],
+    ["BoringSSL", "google/boringssl", "HEAD", "LICENSE"],
   ]),
   "android.txt": titled([
     ["AndroidX, Jetpack Compose, Material Icons, Kotlin, kotlinx.coroutines, kotlinx.serialization, OkHttp, Okio, PdfBox-Android, Gson, Guava ListenableFuture, JSpecify and JetBrains annotations", "https://www.apache.org/licenses/LICENSE-2.0.txt"],
