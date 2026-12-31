@@ -14,7 +14,7 @@ NatterLM embeds the real OpenCode v2.3.2 harness as a native arm64 Android proce
 - `OpencodeStorage.kt` — sizes and deletion. It never follows links, and a Documents project is synced up before its copy is removed.
 - `app/src/main/assets/natter-tools/` — runtime plugin that repairs the tool calls of small models (wrong field names, lists sent as text, flat questions). Check it with `node scripts/check-natter-tools.mjs`.
 - `NatterProjects.kt` — project/workspace manager. Keeps a local workspace plus a SAF-picked `Documents/NatterLM` tree; each immediate subfolder is a project mirrored under `files/opencode/home/projects/<slug>`. Syncs SAF → mirror when opening a project, and mirror → SAF after tool completions, execution end, project switch, and Activity stop. Generated dirs (`.git`, `node_modules`, `build`, `.gradle`, `.idea`, `.cxx`, `__pycache__`, `.dart_tool`, `target`, `.venv`, `venv`) stay on-device and are not synced. Sync is capped at 5,000 files / 250 MB per pass. Deletions in Documents propagate to the mirror; agent deletions are not yet propagated back to Documents.
-- `CodeActivity.kt` — self-contained Compose screen launched from the drawer entry "Code agent · beta". It auto-starts the runtime when UI is visible and stopped (Stop/Cancel, Resume after manual stop, Retry on error, no Start button), has a NatterLM-style navigation drawer (New session, Projects, Back to chat, Recent sessions), a project pill + project sheet (choose `Documents/NatterLM`, create/switch project), a model pill + bottom sheet (Ollama, Natter API providers), logs, agent chips, session chips, message/tool/reasoning cards, live streaming text, and permission cards. New sessions default to the same model selected in Natter chat when available, and remember the last Code model in `natter_code` prefs. It is portrait-locked for now.
+- `CodeActivity.kt` and `CodeUi.kt` — the Compose screen, opened with the Chat and Code switch in the side menu. It starts the runtime by itself while the screen is visible, with a dot-matrix animation until it is ready, and offers Resume after a manual stop and Retry after an error. It shares the side menu, panels, dialogs and message field with Chat (`NatterPanels.kt`). New sessions use the model selected in Chat when there is one, and the last Code model is kept in `natter_code` prefs. It is portrait-locked for now.
 - `app/src/main/assets/nattercode-system-prompt.md` — OpenCode v2.3.2 Build prompt extracted from the binary and lightly rebranded to NatterCode/NatterLM chat UI.
 - `scripts/fetch-opencode-runtime.ps1` — downloads the pinned arm64 package and companion APK, verifies SHA256 hashes, and stages binaries into `app/src/main/jniLibs/arm64-v8a/` and `app/src/main/assets/git-runtime.zip`. Those staged files are gitignored.
 
@@ -77,7 +77,7 @@ Important SSE detail: v2.3.2 sends only `data: {json}` frames (plus `: heartbeat
 - Runtime-generated `providers` config: Ollama models are discovered natively by v2.3.2 (`/api/tags`), and `natter-*` models appear in `/api/model` and the Code model picker from the explicit `models` written by `OpencodeConfig`. `POST /api/session/{id}/model` switches models on an existing session.
 - Reloading models in the picker re-fetches each API provider's `/models` list, rewrites `opencode.json`, reloads the runtime, and keeps the selected source/model (falling back to the source's first model only when the previous model disappeared).
 
-## Pending on-device verification (implemented offline, phone was disconnected)
+## Still to verify on a phone
 
 - Whether `agents.build.system` overrides the Build prompt in v2.3.2 (asset length 7,646 chars; includes tool-usage and formatting sections).
 - SAF flow: choose `Documents/NatterLM`, create a project, confirm two-way sync (file edits by agent appear in Documents; Documents changes appear in mirror on next open), and that switching projects restarts the runtime with the new working directory and shows only that project's sessions.
@@ -87,9 +87,9 @@ Important SSE detail: v2.3.2 sends only `data: {json}` frames (plus `: heartbeat
 ## Limitations / next steps
 
 - OpenCode's built-in UI model picker is replaced by a compact sheet. Thinking levels appear only for models that report them.
-- The navigation drawer is a lightweight NatterLM-style sidebar (new session, projects, back to chat, recent sessions) rather than full chat-drawer parity; settings/profile/search and incognito are not present in Code.
+- There are no incognito sessions in Code, and models on the phone (LiteRT-LM) are only for Chat.
 - Agent file deletions are not synced back to SQLite/Documents projects; only creations/modifications are pushed. No conflict resolution when a file changes both in Documents and in the mirror between syncs.
 - All projects share one OpenCode server/DB; the server restarts on project switch, which interrupts any running execution. Switching is therefore disabled while `projectSwitching` but not yet blocked while `busy`.
-- Tool output is plain text; diff/file previews and syntax highlighting are future work.
+- Changed files open in the in-app viewer, and `/diff` lists the changes. Tool output itself is plain text.
 - A runtime kill mid-tool can leave a stale `running` tool part in the UI until the next turn.
 - The 207 MB debug APK carries all runtime binaries; prune unused libs or use per-ABI splits for release.

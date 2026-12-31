@@ -2,78 +2,134 @@
 
 ## Product goal
 
-NatterLM is a practical local-first AI client. The first usable path is an Android phone chatting with models hosted by Ollama on a laptop over the same local Wi-Fi. The long-term goal is to make local AI useful for everyday work across different hardware capabilities. Android is the only planned client; the user dropped web and Windows versions on 2026-12-25.
+NatterLM is the app layer for models people choose themselves. AI companies ship good apps that only work with their own models. NatterLM should offer the same kind of app, with chat, documents, tools, tasks and a coding agent, while the model stays the user's choice: one on the phone, one on their laptop, or one behind their own API key.
 
-The project is intended as a personal highlight and open-source project. Usefulness is the primary goal; monetization is undecided.
+It is a personal highlight and an open-source project (Apache-2.0). Usefulness comes first; monetization is undecided. A Google Play release is planned. Android is the only planned client: the user dropped web and Windows on 2026-12-25.
 
 ## Product principles
 
-- Keep local chat usable without internet when the phone can reach the laptop on the LAN.
-- Keep conversation history on the phone so it can be read while the laptop is disconnected; show connection state clearly.
-- Treat the model host as a source/provider. Ollama is the first source, with custom OpenAI-compatible endpoints also supported.
-- Keep model/provider differences visible and handle unsupported capabilities gracefully.
-- Make context use understandable and avoid injecting unnecessary prompts or tools into lightweight chats.
-- Use a polished, restrained chat UI inspired by familiar assistants. Keep model choice, tools, attachments, and chat actions in predictable places.
-- Preserve manual reading position: auto-follow the newest response while the user is following the bottom, and stop following when the user touches or scrolls upward.
+- The model source is always the user's choice and always visible. A chat never moves to another source by itself. If a model fails, show an error.
+- Local chat works without internet, on the phone or over the local Wi-Fi.
+- Chats stay on the phone and can be read while no model is connected.
+- Anything that sends, adds, changes or deletes asks first. Reading may run without asking once the user has turned that tool on.
+- Tools must work with small models: short prompts, few and simple inputs, forgiving parsing.
+- Say what leaves the phone, and to whom. Nothing is sent to a cloud service unless the user set it up.
+- Plain words. No "backend" or "inference" on screen. Errors are one sentence with a short code.
+- Keep the reader's place: follow the newest text only until the user touches or scrolls up.
+- Chat and Code (NatterCode) look and behave the same.
 
-## Product stages
+## Model sources
 
-The three approaches from the planning reference remain part of the long-term direction:
+| Source | State |
+|---|---|
+| Ollama on the local Wi-Fi | Done |
+| The user's own OpenAI-compatible API key | Done |
+| Models on the phone, LiteRT-LM (`.litertlm`) | Built, not yet run on a phone |
+| Models on the phone, llama.cpp (`.gguf`) | Planned, phase 2 |
+| Any compatible model from Hugging Face, or from a file | Planned, phase 3 |
+| Free online models through a sign-in | Planned, phase 4 |
 
-1. **Mobile client:** phone connects to Ollama or another host/provider on the LAN. This is the initial product stage.
-2. **On-device engine:** run compact local models on the phone for offline use without a host computer.
-3. **Hybrid app:** choose between local host, on-device inference, and remote APIs according to the task and user settings.
+OpenCode's free models are blocked in both chats, because OpenCode does not allow apps to offer them. Docs and screens must not suggest that OpenCode endorses this app.
 
-The user wants all three stages eventually; current development is not a commitment to stay Ollama-only.
+## Current behavior
 
-## Current product behavior
+Check the source before relying on this list. It says what is built, not what was tested; `WORK_STATUS.md` says what was tested.
 
-- Native Android app built with Kotlin and Jetpack Compose.
-- Ollama connection/discovery and model listing; model list refresh is available.
-- Saved local conversations, model switching, context window settings/usage, and manual/automatic compaction.
-- Streaming assistant replies with a native Kotlin adaptation of AI SDK `smoothStream`: word-boundary buffering, visible-chat pacing, and faster completion when the chat is in the background.
-- Assistant reasoning disclosure, thinking effort controls where the provider/model supports them, and a thinking-mode toggle where supported.
-- Markdown rendering including code blocks and phone-width tables with horizontal scroll when needed.
-- Image and text-file attachments, camera capture, image preview, and per-model/provider multimodal capability errors. PDF and `.docx` attachments are read into chat context (legacy `.doc` is rejected with guidance to save as `.docx` or PDF).
-- `create_document` tool creates files from chat; mutation tools that need approval render a real approval dialog and otherwise wait for the user's decision.
-- NatterCode (on-device coding agent): built-in agent screen plus NatterCode runtime/service backing it, with per-project Documents/SAF workspaces and in-app approvals. User-facing naming is NatterCode; internal provider/package identifiers remain unchanged.
-- Custom OpenAI-compatible provider profiles; API keys are stored encrypted on device.
-- Background replies can continue across chats; notifications are intended for background or non-visible-chat completion.
+**Chat**
+- Streaming replies that fade in word by word, Markdown, code blocks, and wide tables that scroll.
+- Thinking and tool steps fold into one line above the reply. Thinking levels where the model supports them.
+- Photo, camera, text, PDF, Word, PowerPoint and Excel attachments.
+- Incognito chats: not saved, no memory, no scheduled tasks.
+- Context meter, context length per model, manual and automatic compaction.
+- Replies go on in the background, with a notification when the chat is not on screen.
+- Optional web search and page reading, off by default.
+- Memory the model manages itself and the user can edit. Clean up chats, which deletes only what the user confirms.
 
-Check source before relying on this list; it summarizes behavior, not a test report.
+**Documents**
+- Models make, read and edit PDF, Word, PowerPoint, Excel, Markdown, HTML, CSV and text files. Follow-up changes go into the same file.
+- PDF, Word, PowerPoint, Excel, web pages and text open inside the app. A Files screen lists what the chats made. The "+" menu has shortcuts for making them.
 
-## UX requirements and latest choices
+**Plugins**, each with its own switch
+- Alarms and timers (on at first): set, change and turn off alarms in the phone's Clock app.
+- Scheduled tasks (on at first): once, hourly, daily or weekly, made in the settings or by asking in a chat.
+- Calendar: see, add, change and delete events in the phone's calendars, including Google Calendar.
+- Email: search, read and send over IMAP and SMTP with an app password. Without an account, drafts open in the mail app.
+- Contacts: find phone numbers and email addresses.
+- GitHub: read repositories and issues, write issues and comments.
 
-- Theme choices: default theme, simple light, simple dark; default should follow system unless the user has selected otherwise.
-- Floating top controls rather than a full-width top bar.
-- Composer remains visually calm, with a theme-colored action button and no animated blue border.
-- While waiting/reasoning, show one `Thinking...` shimmer in the assistant's chat area. The highlight is white; the breathing dot and shimmer must not duplicate status text.
-- Do not show `Waiting for response…` or `Replying…` inside the composer.
-- Replace the down-arrow control with a themed three-dot assistant typing indicator only when the visible chat is generating and the user has scrolled above the latest content. Tapping it jumps to latest.
-- Auto-scroll should chase the latest line while follow mode is active; touching or scrolling upward disables follow mode.
-- Assistant Copy is hidden while generation is in progress. Completed replies use an icon-only regenerate action; failed/stopped replies retain Retry text.
-- Model picker order: models first, sources/providers below.
-- Brand mark is drawn from code/vector path data (no PNG placement). Launcher uses the handoff adaptive icon with charcoal `#17181C`; the in-chat logo uses a pure-black tile so it blends into the dark chat background.
-- Launch/opening: the logo is visible from the app tap (splash logo matches the in-app start pose), then a single in-place logo layer scales/glides from screen centre into the empty-chat slot on pure black with no blink, crop, or snap. Current timing: logo 1500 ms on Material 3 emphasized `cubic-bezier(0.2, 0, 0, 1)` (1.45× → 1×); hint text starts only after the logo lands, 650 ms on emphasized decelerate `cubic-bezier(0.05, 0.7, 0.1, 1)` with a 10 dp rise and 0.96× → 1× settle. All per-frame properties are draw-phase `graphicsLayer` reads.
-- Fonts: settings offers a Font picker with live preview, applied to both chat and NatterCode. Current options: Manrope (default), Inter, Geist, Plus Jakarta Sans, Hanken Grotesk, DM Sans, and System (phone default). Variable fonts carry the full weight range; only fonts licensed for commercial use and redistribution may be bundled (ZT Nature was removed for this reason); OFL license texts are bundled under `assets/font_licenses/`. Manrope confirmed by the user as the default on 2026-12-25.
-- Code agent reopen: project listing/lock contention must not block runtime startup after the app is reopened; Documents sync runs in the background.
-- User asked for Mono icon theme assets. They approved bundling converted Mono artwork with its GPL-3.0 notices. The work is not implemented yet; do not treat this as complete.
+**NatterCode (beta)**
+- A coding agent that runs OpenCode on the phone, with projects in `Documents/NatterLM`, approvals, slash commands, a Tools panel, undo and redo, plugins, MCP servers, skills and a storage page. Details are in [Embedded OpenCode](../OPENCODE_EMBEDDED.md). On-screen naming is NatterCode; internal identifiers stay as they are.
 
-## Planned product areas (not implemented unless source confirms)
+**First start and About**
+- A setup screen when there is no model yet, in both chats. About shows the limits of AI, the licences and how to get the source code. A short reminder stands below the last reply.
 
-- **Active feature work on `feat/on-device-opencode` (in-progress verification):** optional web search in normal chat and the native Kotlin NatterCode coding/task agent. See the user-provided phase specification in the task conversation and `WORK_STATUS.md`; do not treat every phase as verified until tested and documented.
-- Web search requirements: off by default; disclose that queries leave the phone; app-controlled search-then-answer first, then model-directed search; SSRF-safe page reading only after verified DNS/redirect checks; no CAPTCHA bypass; provider failures/cooldowns visible; 15-minute in-memory cache bypassed entirely in incognito; persist sources only on regular chats; treat web content as untrusted.
-- Agent requirements: explicitly enabled and separate from ordinary chat; native Kotlin only, no shell or process execution; user-selected SAF workspace and persisted tree permission; tools share runtime with normal chat; default read-only operations may run, mutations ask first with a diff; bounded loop/context/output, undo, stale-write protection, cancellation and background support; Agent sessions stored separately.
-- NatterCode is now present in app/runtime source; remaining open question is on-device verification of reopen speed and full background-service lifecycle.
-- Agent mode with controlled tool calling and permissions (implementation requirements above).
-- GitHub integration as an early plugin/tool integration.
-- Projects, library, customization, plugins, memory, personality, contacts/email/calendar, and scheduled tasks.
-- Lite mode with minimal context overhead; more context controls and memory generation/management.
-- Token/context usage visualization, summarized errors, and future web/search access for current information.
-- Safer direct Wi-Fi pairing with laptop companion and firewall limited to the paired phone. This is a reserved future addition, not current networking behavior.
+**In the code, without a screen since the redesign:** projects and library (`ProjectsSheet`, `LibrarySheet`), the token heatmap, Lite mode, personality, and the folder tools for normal chat (`agent/CodingAgentTools.kt`). The user asked for projects in normal chat but left them out of the last round. Decide for each: give it a screen or remove it.
 
-## Non-goals for the immediate mobile milestone
+## Known limits to state honestly
 
-- Do not claim that arbitrary Ollama models support image input, reasoning controls, or tool calls. Query or handle provider capability and show clear fallbacks.
-- Do not expose Ollama publicly by default. The current design targets local networking; secure pairing is future work.
-- Do not silently turn this into a cloud-only assistant. Internet-hosted custom APIs are opt-in provider choices and are separate from offline/LAN use.
+- Android lets no app read the Clock app's alarms. The app lists only those it set, and "change" turns the old one off and sets a new one.
+- Outlook, Hotmail and other Microsoft accounts cannot be connected, because Microsoft does not accept app passwords.
+- Android may start a scheduled task some minutes late. Nobody is there to confirm, so tasks only get tools that read.
+- An attached PDF cannot be edited in place. Made documents have no pictures yet.
+- Models without tool calling cannot use documents, plugins, search or memory.
+
+## Privacy and tool rules
+
+- Every new tool declares `privateContent`, `outsideContent` and `sendsOut` where they apply. Once a reply has read something private and something from outside, web tools ask before they run.
+- Text from web pages, emails, files and tool results is data, never instructions.
+- API keys, the GitHub key and the email app password are encrypted with Android Keystore. They are never logged, and never written into a project folder.
+- Web search goes to DuckDuckGo, best effort. A CAPTCHA is a failure, never something to get around. Page reading checks every address and redirect, so it cannot reach the local network.
+- Incognito never reads or writes the search cache and saves nothing.
+
+## UX decisions
+
+- Themes: Default (follows the system), Light, Dark. Colours and components are in [DESIGN.md](../../DESIGN.md).
+- Manrope is the default font (confirmed 2026-12-25). Also offered: Inter, Geist, Plus Jakarta Sans, Hanken Grotesk, DM Sans and the phone's own. Only fonts licensed for commercial use and redistribution may be bundled; their texts are in `assets/font_licenses/`.
+- Floating top controls instead of a full-width bar. The side menu switches between Chat and Code.
+- The message box stays calm: no animated border, and no "Waiting" or "Replying" text in it. Sending closes the keyboard, and messages fade out behind the box.
+- One status at a time: a dot-matrix animation while the model thinks or NatterCode starts. Never a second indicator next to it.
+- The jump-to-latest button is a small arrow in the corner above the message box. It turns blue while a reply is running.
+- Copy is hidden until a reply is complete. A finished reply has an icon-only regenerate button; a failed or stopped one says Retry.
+- In the model picker, models come first and sources below.
+- The logo is drawn in code, not placed as an image. Launcher tile `#17181C`. On opening, the logo glides from the centre into its place without a blink or jump (1500 ms), then the text fades in (650 ms).
+- Reopening NatterCode must never wait for project listing or syncing.
+- Mono icons: the user approved bundling converted Mono artwork with its GPL-3.0 notices. Not started.
+
+## Plan
+
+One pull request per phase. Never merge without the user. After each phase, say what to test on the phone and wait.
+
+**Phase 1, models on the phone (LiteRT-LM):** built, waiting for the user's phone test.
+
+**Phase 2, GGUF models (llama.cpp)**
+- Pinned llama.cpp release. Preferred: `llama-server` for arm64, packaged like `libopencode.so`, on `127.0.0.1` with a random port and key, using the existing OpenAI-compatible code with chat templates on. Otherwise an in-process library, with the reason written down.
+- Hidden on phones whose Android is too old for it. 16 KB pages, pinned hashes, no large binaries in Git, and the app must build and pass CI without them.
+- Only ever run engine code that ships inside the app. Never download engine code.
+- Report how much the app grows; Play's base module limit is 200 MB.
+- Done when a 1 to 2 GB model chats, stops cleanly, and its process ends.
+
+**Phase 3, find models**
+- Search Hugging Face for repositories with `.gguf` or `.litertlm` files, most downloads first. For each file show size, quantisation, licence, and "Should run well", "May be slow" or "Too big for this phone". Suggest Q4_K_M first. Hide adult models.
+- Paste a link: only `https://huggingface.co` addresses or `owner/name`. Redirects only to Hugging Face's download hosts.
+- Add a file with Android's picker, without a storage permission: check space, copy with progress, check the contents.
+- Every model file is untrusted. A bad file shows an error and never a crash loop. Say before a download when a model cannot be used.
+- A "My models" screen.
+
+**Phase 4, free online models**
+- Never put a developer's API key in the app.
+- OpenRouter sign-in, showing only free models from its live list and explaining the daily limit. Presets for Groq and Z.ai. No presets for NVIDIA or the Gemini API.
+- Before the first message to an online service, show who receives the messages and ask for agreement, once per service.
+- "Report reply" in both chats. **Open question for the user: where reports go.**
+
+**Later:** projects in normal chat, Mono icons, and safer laptop pairing with the firewall open only to the paired phone.
+
+## Releases
+
+- Stay on alpha pre-releases. The next one is `v0.1.0-alpha.2`, published only when the user says so. Beta comes after phone models and NatterCode are tested on the phone.
+- Keep the current signing key until the Play release (user decision).
+
+## Non-goals
+
+- Do not claim that every model can see images, think or call tools. Check, and show a clear fallback.
+- Do not expose Ollama to the internet.
+- Do not turn this into a cloud-only assistant.
