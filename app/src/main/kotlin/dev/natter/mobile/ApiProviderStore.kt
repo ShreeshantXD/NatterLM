@@ -18,37 +18,40 @@ data class ApiProviderProfile(
     val name: String,
     val endpoint: String,
     val supportsReasoningEffort: Boolean = false,
+    /** Signed in for free models: paid ones are neither listed nor sent. */
+    val freeOnly: Boolean = false,
 )
+
+internal fun parseProviderRows(json: String?): List<ApiProviderProfile> {
+    val rows = runCatching { JSONArray(json ?: "[]") }.getOrNull() ?: return emptyList()
+    return (0 until rows.length()).mapNotNull { index ->
+        val row = rows.optJSONObject(index) ?: return@mapNotNull null
+        val id = row.optString("id")
+        val name = row.optString("name")
+        val endpoint = row.optString("endpoint")
+        if (id.isBlank() || name.isBlank() || endpoint.isBlank()) null
+        else ApiProviderProfile(id, name, endpoint, row.optBoolean("supportsReasoningEffort", false), row.optBoolean("freeOnly", false))
+    }
+}
 
 /** Stores provider configuration locally and encrypts credentials with an Android Keystore key. */
 class ApiProviderStore(context: Context) {
     private val preferences = context.applicationContext.getSharedPreferences("api_providers", Context.MODE_PRIVATE)
 
-    fun load(): List<ApiProviderProfile> {
-        val rows = runCatching { JSONArray(preferences.getString(PROVIDERS_KEY, "[]")) }.getOrNull() ?: JSONArray()
-        return buildList {
-            for (index in 0 until rows.length()) {
-                val row = rows.optJSONObject(index) ?: continue
-                val id = row.optString("id")
-                val name = row.optString("name")
-                val endpoint = row.optString("endpoint")
-                if (id.isNotBlank() && name.isNotBlank() && endpoint.isNotBlank()) {
-                    add(ApiProviderProfile(id, name, endpoint, row.optBoolean("supportsReasoningEffort", false)))
-                }
-            }
-        }
-    }
+    fun load(): List<ApiProviderProfile> = parseProviderRows(preferences.getString(PROVIDERS_KEY, "[]"))
 
-    fun save(name: String, endpoint: String, apiKey: String, supportsReasoningEffort: Boolean): ApiProviderProfile {
+    fun save(name: String, endpoint: String, apiKey: String, supportsReasoningEffort: Boolean, freeOnly: Boolean = false): ApiProviderProfile {
         val cleanName = name.trim().take(60)
         require(cleanName.isNotBlank()) { "Enter a name for this provider." }
         require(endpoint.trim().isNotBlank()) { "Enter the provider's OpenAI-compatible base URL." }
         require(apiKey.isNotBlank() || !isOpenCodeHost(endpoint)) { "OpenCode needs your own API key." }
-        val profile = ApiProviderProfile(UUID.randomUUID().toString(), cleanName, endpoint.trim().trimEnd('/'), supportsReasoningEffort)
+        // Signing in again replaces the signed-in provider, under the same id so choices made for it stay.
+        val replaced = if (freeOnly) load().firstOrNull { it.freeOnly }?.id else null
+        val profile = ApiProviderProfile(replaced ?: UUID.randomUUID().toString(), cleanName, endpoint.trim().trimEnd('/'), supportsReasoningEffort, freeOnly)
         val rows = JSONArray()
         val currentRows = loadRows()
         for (index in 0 until currentRows.length()) {
-            currentRows.optJSONObject(index)?.let(rows::put)
+            currentRows.optJSONObject(index)?.takeIf { it.optString("id") != replaced }?.let(rows::put)
         }
         rows.put(
             JSONObject()
@@ -56,6 +59,7 @@ class ApiProviderStore(context: Context) {
                 .put("name", profile.name)
                 .put("endpoint", profile.endpoint)
                 .put("supportsReasoningEffort", profile.supportsReasoningEffort)
+                .put("freeOnly", profile.freeOnly)
                 .put("secret", encrypt(apiKey.trim())),
         )
         preferences.edit().putString(PROVIDERS_KEY, rows.toString()).apply()

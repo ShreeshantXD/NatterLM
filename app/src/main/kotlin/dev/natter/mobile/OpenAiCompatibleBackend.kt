@@ -1,5 +1,8 @@
 package dev.natter.mobile
 
+import dev.natter.mobile.online.FREE_LIMIT_MESSAGE
+import dev.natter.mobile.online.builtInModels
+import dev.natter.mobile.online.freeModelIds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.channels.awaitClose
@@ -43,7 +46,12 @@ class OpenAiCompatibleBackend(
     /** Known only for a model that runs on this phone; then the reply also reports how full the context is. */
     private val contextLength: Int? = null,
     private val extraFields: JSONObject = JSONObject(),
+    private val freeOnly: Boolean = false,
+    /** Why nothing may be sent right now, or null. */
+    private val refusal: () -> String? = { null },
 ) : InferenceBackend {
+    /** The free models as last listed, and when; a free-only provider sends to nothing else. */
+    @Volatile private var free: Pair<Set<String>, Long>? = null
     private val baseUrl = normalizeOpenAiEndpoint(endpoint)
 
     /** Some services reject this field, so it goes back only to one that sent it. */
@@ -59,7 +67,9 @@ class OpenAiCompatibleBackend(
         val request = request("$baseUrl/models").get().build()
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
+            if (!response.isSuccessful) builtInModels(baseUrl, response.code)?.let { return@use it }
             if (!response.isSuccessful) throw IOException("Provider returned HTTP ${response.code}: ${body.take(500)}")
+            if (freeOnly) return@use freeModelIds(body).also { free = it.toSet() to System.nanoTime() }
             val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
             buildList { for (i in 0 until data.length()) data.optJSONObject(i)?.optString("id")?.takeIf(String::isNotBlank)?.let(::add) }.distinct().filterNot { isOpenCodeFreeModel(baseUrl, it) }
         }
@@ -93,6 +103,12 @@ class OpenAiCompatibleBackend(
         onToken: suspend (String) -> Unit,
     ): ContextUsage? {
         if (isOpenCodeFreeModel(baseUrl, model)) throw IOException("OpenCode's free models can't be used in this app. Choose another model.")
+        refusal()?.let { throw IOException(it) }
+        if (freeOnly) {
+            // Asked again after a while, so a model that stopped being free is not sent from an old list.
+            if (free?.let { System.nanoTime() - it.second < TimeUnit.MINUTES.toNanos(10) } != true) listModels()
+            if (model !in free?.first.orEmpty()) throw IOException("This model isn't free any more, so choose another one. (Code: NOT-FREE)")
+        }
         val messages = JSONArray()
         withContext(Dispatchers.IO) {
             turns.forEach { turn ->
@@ -158,6 +174,10 @@ class OpenAiCompatibleBackend(
             override fun onResponse(call: Call, response: Response) {
                 response.use {
                     if (!response.isSuccessful) {
+                        if (freeOnly && response.code == 429) {
+                            close(IOException(FREE_LIMIT_MESSAGE))
+                            return
+                        }
                         close(IOException("Provider returned HTTP ${response.code}: ${response.body?.string().orEmpty().take(500)}"))
                         return
                     }
