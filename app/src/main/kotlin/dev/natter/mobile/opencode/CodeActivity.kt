@@ -94,10 +94,10 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.BugReport
-import androidx.compose.material.icons.filled.ExpandMore
-import androidx.compose.material.icons.filled.Folder
+import dev.natter.mobile.icons.filled.ExpandMore
+import dev.natter.mobile.icons.filled.Folder
 import androidx.compose.material.icons.filled.Public
-import androidx.compose.material.icons.filled.Search
+import dev.natter.mobile.icons.filled.Search
 import androidx.compose.material3.Icon
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.focus.FocusRequester
@@ -124,9 +124,9 @@ import dev.natter.mobile.ContextUsage
 import dev.natter.mobile.OllamaBackend
 import dev.natter.mobile.RenameDialog
 import dev.natter.mobile.shareLocalFile
-import androidx.compose.material.icons.filled.ContentCopy
-import androidx.compose.material.icons.filled.Delete
-import androidx.compose.material.icons.filled.Edit
+import dev.natter.mobile.icons.filled.ContentCopy
+import dev.natter.mobile.icons.filled.Delete
+import dev.natter.mobile.icons.filled.Edit
 import dev.natter.mobile.PanelField
 import dev.natter.mobile.PanelNote
 import dev.natter.mobile.natterTextScale

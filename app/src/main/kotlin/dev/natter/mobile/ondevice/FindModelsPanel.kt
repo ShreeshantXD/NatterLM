@@ -2,9 +2,9 @@ package dev.natter.mobile.ondevice
 
 import android.text.format.Formatter
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.automirrored.filled.ArrowBack
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.Refresh
+import dev.natter.mobile.icons.automirrored.filled.ArrowBack
+import dev.natter.mobile.icons.filled.Download
+import dev.natter.mobile.icons.filled.Refresh
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState

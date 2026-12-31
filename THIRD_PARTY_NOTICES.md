@@ -20,6 +20,8 @@ NatterLM's own code is licensed under the [Apache License 2.0](LICENSE). It also
 
 llama.cpp is not stored in this repository. `scripts/fetch-llama-runtime.mjs` downloads the project's own Android build, checks its SHA-256, removes the debugging data and makes the program look for its libraries in its own folder.
 
+Most icons are converted from the [Mono icon theme](https://github.com/witalihirsch/Mono-icon-theme) at commit 5c69fc5, licensed under GPL-3.0. `scripts/convert-mono-icons.mjs` makes the files in `app/src/main/kotlin/dev/natter/mobile/icons/`; those files are GPL-3.0, not Apache-2.0. Icons without a match are Google's Material Icons (Apache-2.0).
+
 The rules for how models use tools follow [oppi](https://github.com/huggingface/oppi) (Apache-2.0) and are written separately in Kotlin.
 
 The word-by-word reply pacing follows the idea of `smoothStream` in the [AI SDK](https://github.com/vercel/ai) and is written separately in Kotlin.
