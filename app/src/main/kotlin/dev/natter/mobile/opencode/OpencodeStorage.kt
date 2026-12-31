@@ -122,7 +122,10 @@ internal object OpencodeStorage {
                 val project = project(context, name)
                 check(project.slug != NatterProjects.active(context).slug) { "Open another project first." }
                 // Work that has not reached Documents yet is saved there, and nothing is deleted when that fails.
-                if (!project.isLocal) NatterProjects.syncUp(context, project)
+                if (!project.isLocal) {
+                    NatterProjects.syncUp(context, project)
+                    NatterProjects.forgetSync(project)
+                }
                 deleteInside(project.directory)
             }
         }
