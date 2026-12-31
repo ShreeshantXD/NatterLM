@@ -5,10 +5,10 @@ Status of NatterLM release readiness. Items marked **decision** need owner input
 ## Build and signing
 
 - [ ] **Decision: upload keystore.** Create/obtain Play upload keystore, add `keystore.properties` (ignored by git), configure `signingConfigs.release`, and enroll Play App Signing. Do not commit keystore or passwords.
-- [ ] Bump `versionCode` / `versionName` for the first Play release (currently `2` / `0.1.0-alpha.2`).
+- [ ] Bump `versionCode` / `versionName` for the first Play release (currently `3` / `0.1.0-alpha.3`).
 - [x] Release build is shrunk by R8, with keep rules in `proguard-rules.pro`. Debug build stays unminified.
 - [ ] Try the parts R8 could break on a release build: email (Jakarta Mail finds its classes by name), LiteRT-LM and PDF import.
-- [ ] Build signed `bundleRelease` (AAB). The last measured AAB was 183,700,652 bytes, before phone models and email were added. The alpha.2 APK is about 191 MB, so measure the AAB again: Play's base module limit is 200 MB, and phase 2 adds another engine.
+- [ ] Build signed `bundleRelease` (AAB). The last measured AAB was 183,700,652 bytes, before phone models and email were added. The alpha.2 APK was about 191 MB, and llama.cpp adds about 16 MB. Measure the AAB again: Play's base module limit is 200 MB. If it is over, move the NatterCode runtime or one engine into a feature module.
 - [ ] Verify 16 KB page-size support on a 16 KB device/emulator. Zip alignment passes `zipalign -c -P 16 4`; ELF LOAD alignment is 16 KB for `libopencode.so`, `libopencode-crhandler.so`, `libbun.so`, `libgit.so`, `libgit-remote-http.so`, but **`librg.so` is 4 KB-only** and should be replaced with a 16 KB-built ripgrep or dropped/patched. `zipalign` check command: `build-tools/36.1.0/zipalign.exe -c -P 16 4 app-debug.apk`.
 
 ## Manifest, policy, permissions
@@ -23,7 +23,7 @@ Status of NatterLM release readiness. Items marked **decision** need owner input
 ## OpenCode runtime and standalone behavior
 
 - [x] Everything except the model stays on the phone, and the model can too in Chat: runtime binaries, git/rg/bun, workspace, sessions in `files/opencode/home`. No laptop/remote harness.
-- [x] **Workspace location decided and implemented offline (verify on device):** `Documents/NatterLM` via SAF folder picker; each immediate subfolder is a project mirrored under `files/opencode/home/projects/<slug>`, synced with Documents around turns and on Activity stop. Local workspace remains as fallback. Note: scoped storage prevents direct POSIX access, hence mirroring; generated dirs (`.git`, `node_modules`, `build`, etc.) stay on-device; agent deletions are not pushed back yet.
+- [x] **Workspace location decided and implemented offline (verify on device):** `Documents/NatterLM` via SAF folder picker; each immediate subfolder is a project mirrored under `files/opencode/home/projects/<slug>`, synced with Documents around turns and on Activity stop. Local workspace remains as fallback. Note: scoped storage prevents direct POSIX access, hence mirroring; generated dirs (`.git`, `node_modules`, `build`, etc.) stay on-device; files deleted on the phone are deleted in Documents too, unless they changed there since the last sync.
 - [x] **Model/provider configuration decided and implemented offline (verify on device):** Code model picker sheet lists Ollama (from Natter's `endpoint` pref), and Natter API profiles from `ApiProviderStore` (keys decrypted from Android Keystore at config-generation time, never logged). Runtime config uses `providers` (`@opencode/ai/providers/openai-compatible`, `settings.baseURL`/`apiKey`, `discovery.format=openai`) and `providers.ollama.settings.baseURL`. New sessions default to Natter chat's selected model; last Code model is remembered.
 - [x] **System prompt customization decided and implemented offline:** rebranded OpenCode v2.3.2 Build prompt lives in `app/src/main/assets/nattercode-system-prompt.md` and is written to `agents.build.system` before each runtime start (light edits only).
 - [x] **Code UI integration decided and implemented offline:** separate `CodeActivity`, restyled with a NatterLM-style navigation drawer, composer with model pill, model picker bottom sheet, project pill/sheet, and auto-start (Stop/Resume/Retry remain). Still portrait-locked; verify layout and polish on device.
@@ -32,9 +32,10 @@ Status of NatterLM release readiness. Items marked **decision** need owner input
 
 - [x] Licence texts for OpenCode, its packages, Bun, Git, Git's libraries, ripgrep and the Android libraries, in the app under Settings, About (`scripts/collect-licences.mjs`).
 - [ ] For every release with the runtime, run `node scripts/fetch-runtime-sources.mjs` and attach the files to the release, as in [third-party notices](../THIRD_PARTY_NOTICES.md). **Decision: the app promises the source for three years; legal review before publishing.**
+- [ ] **Legal review:** most icons are GPL-3.0 artwork (Mono icon theme). Check that they may ship in one app with the EPL-2.0 mail library, or go back to Material Icons by changing the imports.
 - [ ] Decide how to get a verified OpenCode build. See [runtime provenance](RUNTIME_PROVENANCE.md).
 - [ ] Ensure Play Data safety matches actual behavior.
-- [ ] Google Play asks apps with AI-generated content for a way to report offensive replies inside the app. Planned as "Report reply" in phase 4; the user still has to decide where reports go. Check the current policy.
+- [ ] Google Play asks apps with AI-generated content for a way to report offensive replies inside the app. "Report reply" is in both chats and opens a public GitHub issue. Confirm that this is where reports should go, and check the current policy.
 
 ## Testing before upload
 

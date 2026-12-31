@@ -25,9 +25,9 @@ It is a personal highlight and an open-source project (Apache-2.0). Usefulness c
 | Ollama on the local Wi-Fi | Done |
 | The user's own OpenAI-compatible API key | Done |
 | Models on the phone, LiteRT-LM (`.litertlm`) | Built, not yet run on a phone |
-| Models on the phone, llama.cpp (`.gguf`) | Planned, phase 2 |
-| Any compatible model from Hugging Face, or from a file | Planned, phase 3 |
-| Free online models through a sign-in | Planned, phase 4 |
+| Models on the phone, llama.cpp (`.gguf`) | Built, runs on the emulator, not yet on a phone |
+| Any compatible model from Hugging Face, or from a file | Built, not yet on a phone |
+| Free online models through a sign-in (OpenRouter), presets for Groq and Z.ai | Built, not yet tried with a real account |
 
 OpenCode's free models are blocked in both chats, because OpenCode does not allow apps to offer them. Docs and screens must not suggest that OpenCode endorses this app.
 
@@ -44,6 +44,9 @@ Check the source before relying on this list. It says what is built, not what wa
 - Replies go on in the background, with a notification when the chat is not on screen.
 - Optional web search and page reading, off by default.
 - Memory the model manages itself and the user can edit. Clean up chats, which deletes only what the user confirms.
+- Projects: chats that share instructions and an optional folder. The folder tools read freely and ask before every change. Not for models on the phone, which handle tools with many inputs badly.
+- Reply styles, Lite mode (sends only the messages) and a Usage page with estimated tokens per day and model.
+- Before the first message to an online service, a dialog names the service and asks once per host. "Report reply" is in both chats.
 
 **Documents**
 - Models make, read and edit PDF, Word, PowerPoint, Excel, Markdown, HTML, CSV and text files. Follow-up changes go into the same file.
@@ -63,14 +66,14 @@ Check the source before relying on this list. It says what is built, not what wa
 **First start and About**
 - A setup screen when there is no model yet, in both chats. About shows the limits of AI, the licences and how to get the source code. A short reminder stands below the last reply.
 
-**In the code, without a screen since the redesign:** projects and library (`ProjectsSheet`, `LibrarySheet`), the token heatmap, Lite mode, personality, and the folder tools for normal chat (`agent/CodingAgentTools.kt`). The user asked for projects in normal chat but left them out of the last round. Decide for each: give it a screen or remove it.
-
 ## Known limits to state honestly
 
 - Android lets no app read the Clock app's alarms. The app lists only those it set, and "change" turns the old one off and sets a new one.
 - Outlook, Hotmail and other Microsoft accounts cannot be connected, because Microsoft does not accept app passwords.
 - Android may start a scheduled task some minutes late. Nobody is there to confirm, so tasks only get tools that read.
 - An attached PDF cannot be edited in place. Made documents have no pictures yet.
+- A project folder in Chat is read and changed directly. There is no undo button for those changes.
+- Models on the phone under 1 GB get no tools: they then refused simple questions.
 - Models without tool calling cannot use documents, plugins, search or memory.
 
 ## Privacy and tool rules
@@ -93,7 +96,7 @@ Check the source before relying on this list. It says what is built, not what wa
 - In the model picker, models come first and sources below.
 - The logo is drawn in code, not placed as an image. Launcher tile `#17181C`. On opening, the logo glides from the centre into its place without a blink or jump (1500 ms), then the text fades in (650 ms).
 - Reopening NatterCode must never wait for project listing or syncing.
-- Mono icons: the user approved bundling converted Mono artwork with its GPL-3.0 notices. Not started.
+- Mono icons: most icons are converted Mono artwork, with its GPL-3.0 notices, as the user approved. They keep the Material names, so only imports differ. Icons without a good match stay Material. To add one, edit `scripts/convert-mono-icons.mjs` and run it.
 
 ## Plan
 
@@ -101,31 +104,31 @@ One pull request per phase. Never merge without the user. After each phase, say 
 
 **Phase 1, models on the phone (LiteRT-LM):** built, waiting for the user's phone test.
 
-**Phase 2, GGUF models (llama.cpp)**
+**Phase 2, GGUF models (llama.cpp):** built, waiting for the user's phone test. The requirements were:
 - Pinned llama.cpp release. Preferred: `llama-server` for arm64, packaged like `libopencode.so`, on `127.0.0.1` with a random port and key, using the existing OpenAI-compatible code with chat templates on. Otherwise an in-process library, with the reason written down.
 - Hidden on phones whose Android is too old for it. 16 KB pages, pinned hashes, no large binaries in Git, and the app must build and pass CI without them.
 - Only ever run engine code that ships inside the app. Never download engine code.
 - Report how much the app grows; Play's base module limit is 200 MB.
 - Done when a 1 to 2 GB model chats, stops cleanly, and its process ends.
 
-**Phase 3, find models**
+**Phase 3, find models:** built, waiting for the user's phone test. The requirements were:
 - Search Hugging Face for repositories with `.gguf` or `.litertlm` files, most downloads first. For each file show size, quantisation, licence, and "Should run well", "May be slow" or "Too big for this phone". Suggest Q4_K_M first. Hide adult models.
 - Paste a link: only `https://huggingface.co` addresses or `owner/name`. Redirects only to Hugging Face's download hosts.
 - Add a file with Android's picker, without a storage permission: check space, copy with progress, check the contents.
 - Every model file is untrusted. A bad file shows an error and never a crash loop. Say before a download when a model cannot be used.
 - A "My models" screen.
 
-**Phase 4, free online models**
+**Phase 4, free online models:** built, waiting for the user's phone test. The requirements were:
 - Never put a developer's API key in the app.
 - OpenRouter sign-in, showing only free models from its live list and explaining the daily limit. Presets for Groq and Z.ai. No presets for NVIDIA or the Gemini API.
 - Before the first message to an online service, show who receives the messages and ask for agreement, once per service.
-- "Report reply" in both chats. **Open question for the user: where reports go.**
+- "Report reply" in both chats. Reports open a prepared public GitHub issue (`REPORT_TARGET` in `ReportReply.kt`), chosen without the user. **Confirm this with the user.**
 
-**Later:** projects in normal chat, Mono icons, and safer laptop pairing with the firewall open only to the paired phone.
+**Also built:** projects in normal chat, Mono icons, and a laptop firewall rule for one phone only (`scripts/setup-ollama-wifi.ps1 -Phone`).
 
 ## Releases
 
-- Stay on alpha pre-releases. The next one is `v0.1.0-alpha.2`, published only when the user says so. Beta comes after phone models and NatterCode are tested on the phone.
+- Stay on alpha pre-releases. The next one is `v0.1.0-alpha.3`, published only when the user says so. Beta comes after phone models and NatterCode are tested on the phone.
 - Keep the current signing key until the Play release (user decision).
 
 ## Non-goals

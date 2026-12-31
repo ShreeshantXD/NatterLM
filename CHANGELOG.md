@@ -5,6 +5,13 @@
 ### Added
 - Models that run on the phone itself, without a laptop, and without internet after the download. Four models to start with, and a download manager with pause, resume and a check of the finished file. New, and not tested on many phones yet
 - GGUF models run on the phone too, with llama.cpp. Needs Android 9 or newer
+- Find models: search Hugging Face, paste a link, or add a file from the phone. Every file shows its size, licence and whether it should run well here. Downloads survive a restart
+- Free online models: sign in with OpenRouter and use only its free models, without typing a key. Groq and Z.ai are ready to pick when adding an API provider
+- Before the first message to an online service, the app says who receives your messages and asks once
+- Report reply, in both chats. It opens a prepared GitHub issue, and nothing is sent until you submit it there
+- Projects in Chat: chats that share instructions and, if you like, a folder the model can read. It asks before it changes a file there
+- Reply styles, Lite mode, and a Usage page with an estimate of what your chats used
+- The Ollama setup script for Windows can open the firewall for only your phone, and the app shows the phone's address
 - NatterCode, a coding agent that runs on the phone (beta)
 - Optional web search and page reading, off by default
 - PDF, Word, PowerPoint and Excel attachments
@@ -27,6 +34,9 @@
 - An About page with the limits of AI, all open-source licences and how to get the source code, and a short reminder below replies
 
 ### Changed
+- Most icons are now from the Mono icon theme
+- Files deleted on the phone in NatterCode are now deleted in Documents too, unless they were changed there since
+- Phone models under 1 GB chat without tools, because tools made them refuse simple questions
 - Errors are one plain sentence with a short code, in both chats. The server's own words are shown only when "Summarized errors" is off
 - NatterCode uses only your own models: Ollama or your API key. OpenCode's free models are gone, because OpenCode does not allow apps to offer them. Old sessions stay readable and continue with the model you choose
 - The app connects and picks your last model by itself, and looks for new models on its own

@@ -1,6 +1,6 @@
 # NatterLM
 
-**A local-first Android chat client for the models you choose.** Bring your own: Ollama on your laptop over trusted local Wi-Fi, or your own API key.
+**A local-first Android chat client for the models you choose.** Bring your own: a model on the phone itself, Ollama on your laptop over trusted local Wi-Fi, or an online service you choose.
 
 [![Android](https://img.shields.io/badge/platform-Android-3DDC84?logo=android&logoColor=white)](https://www.android.com/)
 [![Release](https://img.shields.io/badge/release-0.1.0--alpha.1-orange)](https://github.com/ShreeshantXD/NatterLM/releases/tag/v0.1.0-alpha.1)
@@ -17,6 +17,9 @@ Android may ask you to allow installation from the app used to open the APK. The
 
 ## What works today
 
+- **Run models on the phone.** Pick a starter model, search Hugging Face, or add a `.gguf` or `.litertlm` file. Works without internet after the download.
+- **Use free online models if you like.** Sign in with OpenRouter; only its free models are shown. The app says who receives your messages before the first one.
+- **Group chats in projects** with shared instructions and an optional folder.
 - **Chat with Ollama over your local network.** Discover Ollama on the current Wi-Fi or enter the laptop's private address, browse installed models, refresh the list, and receive streamed replies.
 - **Keep conversations on your phone.** Chats remain available while the laptop is offline. Incognito chats are not saved and do not use saved memories.
 - **Use compatible API services when you choose.** Add an OpenAI-compatible endpoint and optional key. NatterLM does not switch to a hosted service automatically.
@@ -27,7 +30,7 @@ Android may ask you to allow installation from the app used to open the APK. The
 - **Try NatterCode (beta).** A coding agent that runs on the phone and works in a folder you choose. It uses the same models as the chat: your Ollama server or your own API key. No model or key comes with the app. Your code and prompts go to the model provider you select.
 - **Continue generation in the background.** Android shows progress and completion notifications for responses that continue outside the app.
 
-PDF and Word attachments, web search and NatterCode are newer than the v0.1.0-alpha.1 download, so [build from source](#build-from-source) to try them. See the [changelog](CHANGELOG.md).
+Models on the phone, OpenRouter sign-in, projects, PDF and Word attachments, web search and NatterCode are newer than the v0.1.0-alpha.1 download, so [build from source](#build-from-source) to try them. See the [changelog](CHANGELOG.md).
 
 Some options depend on the model or provider. For example, vision, reasoning controls, and context information are not supported uniformly. See [current limitations](#limitations).
 
