@@ -35,10 +35,8 @@ enum class Plugin(val onAtStart: Boolean = false) { CLOCK(true), CALENDAR, EMAIL
 
 data class NatterFeatureSettings(
     val liteMode: Boolean = false,
-    val agentModeEnabled: Boolean = false,
     val webSearchEnabled: Boolean = false,
     val memoriesEnabled: Boolean = true,
-    val autoGenerateMemory: Boolean = false,
     val personalityEnabled: Boolean = false,
     val personalityPreset: PersonalityPreset = PersonalityPreset.BALANCED,
     val customSystemPrompt: String = "",
@@ -46,8 +44,6 @@ data class NatterFeatureSettings(
     val plugins: Set<Plugin> = Plugin.entries.filter { it.onAtStart }.toSet(),
     val tokenHeatmapEnabled: Boolean = true,
     val summarizedErrorsEnabled: Boolean = true,
-    val activeProjectId: String? = null,
-    val agentWorkspaceUri: String? = null,
 ) {
     val runsTasks get() = Plugin.TASKS in plugins && !liteMode
 }
@@ -62,7 +58,6 @@ class FeatureSettingsStore(context: Context) {
         val preset = runCatching { PersonalityPreset.valueOf(presetName) }.getOrDefault(PersonalityPreset.BALANCED)
         return NatterFeatureSettings(
             liteMode = prefs.getBoolean("lite_mode", false),
-            agentModeEnabled = prefs.getBoolean("agent_mode_enabled", false),
             webSearchEnabled = if (prefs.contains("web_search_enabled")) {
                 prefs.getBoolean("web_search_enabled", false)
             } else {
@@ -73,7 +68,6 @@ class FeatureSettingsStore(context: Context) {
             } else {
                 legacyPrefs.getBoolean("use_memories", true)
             },
-            autoGenerateMemory = prefs.getBoolean("auto_generate_memory", false),
             personalityEnabled = prefs.getBoolean("personality_enabled", false),
             personalityPreset = preset,
             customSystemPrompt = prefs.getString("custom_system_prompt", null)
@@ -83,18 +77,14 @@ class FeatureSettingsStore(context: Context) {
             plugins = Plugin.entries.filter { prefs.getBoolean("plugin_${it.name.lowercase()}", it.onAtStart) }.toSet(),
             tokenHeatmapEnabled = prefs.getBoolean("token_heatmap_enabled", true),
             summarizedErrorsEnabled = prefs.getBoolean("summarized_errors_enabled", true),
-            activeProjectId = prefs.getString("active_project_id", null)?.takeIf { it.isNotBlank() },
-            agentWorkspaceUri = prefs.getString("agent_workspace_uri", null)?.takeIf { it.isNotBlank() },
         )
     }
 
     fun save(settings: NatterFeatureSettings) {
         prefs.edit()
             .putBoolean("lite_mode", settings.liteMode)
-            .putBoolean("agent_mode_enabled", settings.agentModeEnabled)
             .putBoolean("web_search_enabled", settings.webSearchEnabled)
             .putBoolean("memories_enabled", settings.memoriesEnabled)
-            .putBoolean("auto_generate_memory", settings.autoGenerateMemory)
             .putBoolean("personality_enabled", settings.personalityEnabled)
             .putString("personality_preset", settings.personalityPreset.name)
             .putString("custom_system_prompt", settings.customSystemPrompt)
@@ -102,8 +92,6 @@ class FeatureSettingsStore(context: Context) {
             .apply { Plugin.entries.forEach { putBoolean("plugin_${it.name.lowercase()}", it in settings.plugins) } }
             .putBoolean("token_heatmap_enabled", settings.tokenHeatmapEnabled)
             .putBoolean("summarized_errors_enabled", settings.summarizedErrorsEnabled)
-            .putString("active_project_id", settings.activeProjectId ?: "")
-            .putString("agent_workspace_uri", settings.agentWorkspaceUri ?: "")
             .apply()
 
         // Keep legacy keys mirrored for existing preferences callers.

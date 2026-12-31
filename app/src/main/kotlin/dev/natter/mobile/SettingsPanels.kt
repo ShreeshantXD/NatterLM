@@ -34,6 +34,7 @@ import androidx.compose.material.icons.filled.Public
 import androidx.compose.material.icons.filled.Refresh
 import androidx.compose.material.icons.filled.Tune
 import androidx.compose.material.icons.filled.Wifi
+import androidx.compose.material.icons.outlined.BarChart
 import androidx.compose.material.icons.outlined.CleaningServices
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.outlined.Folder
@@ -82,7 +83,9 @@ internal fun SettingsPanel(
     onPhoneModels: () -> Unit,
     onAppearance: () -> Unit,
     onMemory: () -> Unit,
+    instructionsStatus: String,
     onInstructions: () -> Unit,
+    onUsage: () -> Unit,
     chatCount: Int,
     onPlugins: () -> Unit,
     onTasks: () -> Unit,
@@ -106,7 +109,8 @@ internal fun SettingsPanel(
         PanelGroup {
             PanelRow("Appearance", subtitle = "Theme, text and font", icon = Icons.Default.Palette, opensPanel = true, onClick = onAppearance)
             PanelRow("Memory", subtitle = memoryStatus, icon = Icons.Default.Bookmark, opensPanel = true, onClick = onMemory)
-            PanelRow("Instructions", subtitle = "How Natter should reply", icon = Icons.Default.Tune, opensPanel = true, onClick = onInstructions)
+            PanelRow("Instructions", subtitle = instructionsStatus, icon = Icons.Default.Tune, opensPanel = true, onClick = onInstructions)
+            PanelRow("Usage", subtitle = "How much your chats used", icon = Icons.Outlined.BarChart, opensPanel = true, onClick = onUsage)
         }
         if (chatCount > 0) PanelGroup {
             PanelRow("Clean up chats", subtitle = "Let AI find chats you don't need", icon = Icons.Outlined.CleaningServices, opensPanel = true, onClick = onCleanup)
@@ -136,6 +140,7 @@ internal fun OllamaPanel(
     onDismiss: () -> Unit,
     onCloseAll: (() -> Unit)?,
 ) {
+    val context = LocalContext.current
     NatterPanel(
         "Ollama", onDismiss, "Models running on your laptop", onCloseAll,
         footer = { PanelButton(if (connected) "Refresh models" else "Connect", onConnect, enabled = endpoint.isNotBlank(), loading = connecting) },
@@ -166,7 +171,8 @@ internal fun OllamaPanel(
                 onClick = onDiscover,
             )
         }
-        PanelNote("Keep your phone and laptop on the same Wi-Fi. Chats never leave your network.")
+        val address = remember { phoneWifiAddress(context) }
+        PanelNote("Keep your phone and laptop on the same Wi-Fi. Chats never leave your network." + address?.let { " This phone's address is $it." }.orEmpty())
     }
 }
 
@@ -342,12 +348,16 @@ internal fun InstructionsPanel(
     customPrompt: String,
     webToolsEnabled: Boolean,
     webToolsPromptOverride: String,
-    onSave: (String, String) -> Unit,
+    style: PersonalityPreset,
+    liteMode: Boolean,
+    onSave: (String, String, PersonalityPreset, Boolean) -> Unit,
     onDismiss: () -> Unit,
     onCloseAll: (() -> Unit)?,
 ) {
     var customDraft by rememberSaveable(customPrompt) { mutableStateOf(customPrompt) }
     var webDraft by rememberSaveable(webToolsPromptOverride) { mutableStateOf(webToolsPromptOverride.ifBlank { DEFAULT_WEB_TOOLS_PROMPT }) }
+    var styleDraft by rememberSaveable(style) { mutableStateOf(style) }
+    var liteDraft by rememberSaveable(liteMode) { mutableStateOf(liteMode) }
     var showWebPrompt by remember { mutableStateOf(false) }
     val builtInWebPrompt = webDraft.trim() == DEFAULT_WEB_TOOLS_PROMPT.trim()
     NatterPanel(
@@ -355,11 +365,14 @@ internal fun InstructionsPanel(
         footer = {
             PanelButtonPair(
                 { PanelButton("Clear", { customDraft = ""; webDraft = DEFAULT_WEB_TOOLS_PROMPT }, it, PanelButtonKind.QUIET) },
-                { PanelButton("Save", { onSave(customDraft, if (builtInWebPrompt) "" else webDraft.trim()) }, it) },
+                { PanelButton("Save", { onSave(customDraft, if (builtInWebPrompt) "" else webDraft.trim(), styleDraft, liteDraft) }, it) },
             )
         },
     ) {
         PanelField(customDraft, { customDraft = it.take(4_000) }, "Your instructions", "Be concise and explain trade-offs.", minLines = 4, maxLines = 8)
+        PanelLabel("Reply style")
+        PanelGroup { PersonalityPreset.entries.forEach { PanelRow(it.label, subtitle = it.summary, chosen = it == styleDraft, onClick = { styleDraft = it }) } }
+        PanelGroup { PanelSwitchRow("Lite mode", "Sends only your messages: no instructions, memories, web search or tools", liteDraft) { liteDraft = it } }
         PanelGroup {
             PanelRow(
                 "Web search prompt",
@@ -489,7 +502,7 @@ internal fun ThinkingSection(controls: ThinkingControls, loading: Boolean, effor
         return
     }
     PanelChoices(listOf<Pair<String?, String>>(null to "Default") + controls.options.map { it.value to it.label }, effort, onSelect = onChange)
-    PanelNote("How long the model reasons before it replies. Default is the ${controls.defaultLabel.replaceFirstChar(Char::lowercase)}.")
+    PanelNote("How long the model reasons before it replies. Default means: ${controls.defaultLabel.replaceFirstChar(Char::lowercase)}.")
 }
 
 @Composable

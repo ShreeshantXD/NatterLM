@@ -75,6 +75,7 @@ import androidx.compose.material.icons.outlined.PictureAsPdf
 import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.Icons
 import dev.natter.mobile.online.AgreementDialog
 import dev.natter.mobile.online.AgreementRequest
@@ -564,8 +565,11 @@ private fun NatterScreen(
     val showTasks by openTasks.collectAsState()
     var projects by remember { mutableStateOf(emptyList<LocalProject>()) }
     var tokenUsageEntries by remember { mutableStateOf(emptyList<TokenUsageEntry>()) }
-    var generatingMemories by remember { mutableStateOf(false) }
-    var folderPickCallback by remember { mutableStateOf<((String) -> Unit)?>(null) }
+    /** The project the open chat belongs to. */
+    var projectId by rememberSaveable { mutableStateOf<String?>(null) }
+    var showProjects by remember { mutableStateOf(false) }
+    var showUsage by remember { mutableStateOf(false) }
+    var movingChat by remember { mutableStateOf<HistoryEntry?>(null) }
     var customSystemPrompt by rememberSaveable { mutableStateOf(featureSettings.customSystemPrompt) }
     var webToolsPromptOverride by rememberSaveable { mutableStateOf(featureSettings.webToolsPromptOverride) }
     var chatActionMenu by remember { mutableStateOf(false) }
@@ -669,29 +673,8 @@ private fun NatterScreen(
         }
     }
 
-    val workspaceTreeLauncher = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocumentTree()) { uri ->
-        val callback = folderPickCallback
-        folderPickCallback = null
-        if (uri != null) {
-            runCatching {
-                context.contentResolver.takePersistableUriPermission(
-                    uri,
-                    android.content.Intent.FLAG_GRANT_READ_URI_PERMISSION or android.content.Intent.FLAG_GRANT_WRITE_URI_PERMISSION,
-                )
-            }
-            val uriString = uri.toString()
-            if (callback != null) {
-                callback(uriString)
-            } else {
-                updateFeatureSettings(featureSettings.copy(agentWorkspaceUri = uriString, agentModeEnabled = true))
-                android.widget.Toast.makeText(context, "Workspace folder linked for Coding Agent", android.widget.Toast.LENGTH_SHORT).show()
-            }
-        }
-    }
-    val workspaceSession = remember(featureSettings.agentWorkspaceUri, featureSettings.activeProjectId, projects) {
-        val activeProject = projects.firstOrNull { it.id == featureSettings.activeProjectId }
-        val effectiveUri = activeProject?.workspaceUri ?: featureSettings.agentWorkspaceUri
-        effectiveUri?.let { raw -> runCatching { WorkspaceSessionState(android.net.Uri.parse(raw), safWorkspace) }.getOrNull() }
+    val workspaceSession = remember(projectId, projects) {
+        projects.firstOrNull { it.id == projectId }?.workspaceUri?.let { WorkspaceSessionState(android.net.Uri.parse(it), safWorkspace) }
     }
 
     val photoPicker = rememberLauncherForActivityResult(
@@ -865,8 +848,8 @@ private fun NatterScreen(
             contextLength = contextUsage?.contextLength,
             compactedSummary = compactedSummary,
             compactedThroughMessageId = compactedThroughMessageId,
-            projectId = featureSettings.activeProjectId,
-            isAgentSession = featureSettings.agentModeEnabled && !featureSettings.liteMode,
+            projectId = projectId,
+            isAgentSession = workspaceSession != null && !featureSettings.liteMode,
             workspaceUri = workspaceSession?.workspaceUri?.toString(),
         )
         scope.launch(Dispatchers.IO) { chatStore.save(snapshot) }
@@ -1046,11 +1029,12 @@ private fun NatterScreen(
         generating = true
         error = null
         val isLite = featureSettings.liteMode
-        val activeProject = projects.firstOrNull { it.id == featureSettings.activeProjectId }
+        val activeProject = projects.firstOrNull { it.id == projectId }
         val onPhone = activeProviderId == ON_DEVICE_ID
         val phoneTools = !onPhone || PhoneModels.takesTools(context, model)
         val useWeb = !isLite && webSearchEnabled && phoneTools
-        val useAgent = !isLite && featureSettings.agentModeEnabled && workspaceSession != null
+        // Reading a file takes more inputs than the small models on a phone handle well.
+        val useAgent = !isLite && !onPhone && workspaceSession != null
 
         val allTools = buildList {
             if (useAgent && workspaceSession != null) {
@@ -1134,52 +1118,6 @@ private fun NatterScreen(
         )
     }
 
-    fun generateMemoriesFromCurrentChat() {
-        val engine = backend
-        if (engine == null || selectedModel.isBlank() || generatingMemories || incognitoChat || messages.none { it.role == "user" }) {
-            android.widget.Toast.makeText(context, "Open a saved chat with a connected model first.", android.widget.Toast.LENGTH_SHORT).show()
-            return
-        }
-        if (waitsForAgreement { generateMemoriesFromCurrentChat() }) return
-        generatingMemories = true
-        scope.launch {
-            try {
-                val transcript = messages.takeLast(14).joinToString("\n") { msg ->
-                    "${msg.role}: ${msg.content.take(800)}"
-                }
-                val extractTurns = listOf(
-                    ChatTurn(
-                        "system",
-                        "Extract up to 4 concise, durable user facts or preferences from this chat (one short sentence per line, starting with '- '). Skip temporary questions or assistant phrasing. If none exist, reply NONE.",
-                    ),
-                    ChatTurn("user", transcript),
-                )
-                val out = StringBuilder()
-                engine.streamChat(model = selectedModel, turns = extractTurns, onToken = { out.append(it) })
-                val candidates = out.toString().lines()
-                    .map { it.trim().removePrefix("- ").removePrefix("* ").trim() }
-                    .filter { it.length in 6..240 && !it.equals("NONE", ignoreCase = true) }
-                    .take(4)
-                var addedCount = 0
-                withContext(Dispatchers.IO) {
-                    candidates.forEach { fact ->
-                        if (chatStore.addMemory(fact) != null) addedCount++
-                    }
-                }
-                memories = withContext(Dispatchers.IO) { chatStore.loadMemories() }
-                android.widget.Toast.makeText(
-                    context,
-                    if (addedCount > 0) "Saved $addedCount new memories" else "No new durable memories found",
-                    android.widget.Toast.LENGTH_SHORT,
-                ).show()
-            } catch (failure: Exception) {
-                android.widget.Toast.makeText(context, plainError(failure), android.widget.Toast.LENGTH_LONG).show()
-            } finally {
-                generatingMemories = false
-            }
-        }
-    }
-
     /** An incognito chat cannot be reopened, so its files and any running reply go with it. */
     fun leaveIncognitoChat() {
         if (!incognitoChat) return
@@ -1187,7 +1125,7 @@ private fun NatterScreen(
         messages.flatMap { it.attachments }.forEach { discardLocalAttachment(context, it) }
     }
 
-    fun startNewChat(incognito: Boolean = false) {
+    fun startNewChat(incognito: Boolean = false, project: String? = null) {
         persistCurrentChat()
         followLatest = true
         jumpButtonVisible = false
@@ -1202,6 +1140,7 @@ private fun NatterScreen(
         compactionError = null
         messages.clear()
         incognitoChat = incognito
+        projectId = project
         error = null
     }
 
@@ -1214,6 +1153,7 @@ private fun NatterScreen(
         incognitoChat = false
         val chatReply = replyViewModel.reply.value?.takeIf { it.chatId == conversation.id }
         conversationId = conversation.id
+        projectId = conversation.projectId
         conversationTitle = conversation.title
         conversationUpdatedAt = conversation.updatedAt
         contextUsage = if (activeProviderId.isBlank() && conversation.promptTokens != null && conversation.contextLength != null) {
@@ -1249,6 +1189,24 @@ private fun NatterScreen(
             conversations = conversations.map { if (it.id == id) it.copy(title = title) else it }
             if (conversationId == id) conversationTitle = title
         }
+    }
+
+    fun moveChat(id: String, project: String?) {
+        if (conversationId == id) projectId = project
+        conversations = conversations.map { if (it.id == id) it.copy(projectId = project) else it }
+        scope.launch(Dispatchers.IO) { chatStore.setProject(id, project) }
+    }
+
+    fun saveProject(project: LocalProject) {
+        projects = if (projects.any { it.id == project.id }) projects.map { if (it.id == project.id) project else it } else listOf(project) + projects
+        scope.launch(Dispatchers.IO) { chatStore.saveProject(project) }
+    }
+
+    fun deleteProject(project: LocalProject) {
+        if (projectId == project.id) projectId = null
+        projects = projects - project
+        conversations = conversations.map { if (it.projectId == project.id) it.copy(projectId = null) else it }
+        scope.launch(Dispatchers.IO) { chatStore.deleteProject(project.id) }
     }
 
     fun deleteChat(id: String) {
@@ -1298,7 +1256,7 @@ private fun NatterScreen(
 
     LaunchedEffect(Unit) {
         snapshotFlow {
-            listOf(conversationId, conversationTitle, conversationUpdatedAt, selectedModel, messages.toList(), contextUsage, compactedSummary, compactedThroughMessageId, incognitoChat, featureSettings.activeProjectId, featureSettings.agentModeEnabled)
+            listOf(conversationId, conversationTitle, conversationUpdatedAt, selectedModel, messages.toList(), contextUsage, compactedSummary, compactedThroughMessageId, incognitoChat, projectId)
         }.collectLatest {
             if (incognitoChat) return@collectLatest
             val id = conversationId ?: return@collectLatest
@@ -1314,8 +1272,8 @@ private fun NatterScreen(
                 contextLength = contextUsage?.contextLength,
                 compactedSummary = compactedSummary,
                 compactedThroughMessageId = compactedThroughMessageId,
-                projectId = featureSettings.activeProjectId,
-                isAgentSession = featureSettings.agentModeEnabled && !featureSettings.liteMode,
+                projectId = projectId,
+                isAgentSession = workspaceSession != null && !featureSettings.liteMode,
                 workspaceUri = workspaceSession?.workspaceUri?.toString(),
             )
             withContext(Dispatchers.IO) { chatStore.save(conversation) }
@@ -1706,7 +1664,10 @@ private fun NatterScreen(
         drawerContent = {
             NatterDrawer(
                 isCode = false,
-                entries = remember(conversations) { conversations.map { HistoryEntry(it.id, it.title, "${it.title} ${it.model}", it.updatedAt) } },
+                entries = remember(conversations, projects) {
+                    val names = projects.associate { it.id to it.name }
+                    conversations.map { HistoryEntry(it.id, it.title, "${it.title} ${it.model} ${names[it.projectId].orEmpty()}", it.updatedAt) }
+                },
                 selectedId = conversationId,
                 onSwitchApp = {
                     scope.launch { drawerState.close() }
@@ -1736,8 +1697,10 @@ private fun NatterScreen(
                 },
                 onSettings = { scope.launch { drawerState.close() }; showSettingsHub = true },
                 onCleanup = { scope.launch { drawerState.close() }; openCleanup() },
+                onProjects = { scope.launch { drawerState.close() }; showProjects = true },
                 entryMenu = { entry, close ->
                     NatterMenuItem("Rename", Icons.Default.Edit) { close(); renamingChat = entry }
+                    if (projects.isNotEmpty()) NatterMenuItem("Move to project", Icons.Outlined.Folder) { close(); movingChat = entry }
                     NatterMenuItem("Delete chat", Icons.Default.Delete, destructive = true) { close(); deletingChat = entry }
                 },
             )
@@ -1868,7 +1831,7 @@ private fun NatterScreen(
                                 )
                             } else {
                                 // The logo itself is drawn by the opening animation, which lands on this slot.
-                                NatterHero("How can I help?", mark = { Box(Modifier.size(84.dp).onGloballyPositioned { launchLogoSlotCenter = it.boundsInWindow().center }) })
+                                NatterHero("How can I help?", subtitle = projects.firstOrNull { it.id == projectId }?.let { "In the project “${it.name}”" }, mark = { Box(Modifier.size(84.dp).onGloballyPositioned { launchLogoSlotCenter = it.boundsInWindow().center }) })
                             }
                         }
                     } else {
@@ -1928,13 +1891,14 @@ private fun NatterScreen(
                 modifier = Modifier.align(Alignment.TopCenter),
                 canDeleteChat = conversationId != null && !incognitoChat,
                 incognito = incognitoChat,
+                project = projects.firstOrNull { it.id == projectId }?.name,
                 contextUsage = contextUsage.takeIf { activeProviderId.isBlank() },
                 onOpenChats = { scope.launch { drawerState.open() } },
                 onShowModelSettings = { contextDetailsVisible = true },
                 onIncognito = { startNewChat(incognito = !incognitoChat) },
                 actionsExpanded = chatActionMenu,
                 onActionsExpandedChange = { chatActionMenu = it },
-                onNewChat = { chatActionMenu = false; startNewChat() },
+                onNewChat = { chatActionMenu = false; startNewChat(project = projectId) },
                 onShowModels = { chatActionMenu = false; showModelPicker = true },
                 onShowSystemPrompt = { chatActionMenu = false; showSystemPrompt = true },
                 onShowSettings = { chatActionMenu = false; showSettingsHub = true },
@@ -1945,7 +1909,7 @@ private fun NatterScreen(
         val closeAll: (() -> Unit)? = if (!showSettingsHub) null else {
             {
                 showSettingsHub = false; showModelPicker = false; showSettings = false
-                showAppearance = false; showMemories = false; showSystemPrompt = false; showApiProviderSheet = false; showSignIn = false; showCleanup = false; showAbout = false; showPhoneModels = false; showPlugins = false; showFiles = false; openTasks.value = false
+                showAppearance = false; showMemories = false; showSystemPrompt = false; showApiProviderSheet = false; showSignIn = false; showCleanup = false; showAbout = false; showPhoneModels = false; showPlugins = false; showFiles = false; showUsage = false; openTasks.value = false
             }
         }
         if (showSettingsHub) {
@@ -1959,7 +1923,9 @@ private fun NatterScreen(
                 onPhoneModels = { showPhoneModels = true },
                 onAppearance = { showAppearance = true },
                 onMemory = { showMemories = true },
+                instructionsStatus = if (featureSettings.liteMode) "Lite mode is on" else "How Natter should reply",
                 onInstructions = { showSystemPrompt = true },
+                onUsage = { showUsage = true },
                 chatCount = conversations.size,
                 onPlugins = { showPlugins = true },
                 onTasks = { openTasks.value = true },
@@ -1986,6 +1952,23 @@ private fun NatterScreen(
             onCloseAll = closeAll,
         )
         if (showFiles) FilesPanel({ showFiles = false }, closeAll)
+        if (showUsage) UsagePanel(
+            entries = tokenUsageEntries,
+            counting = featureSettings.tokenHeatmapEnabled,
+            onCountingChange = { updateFeatureSettings(featureSettings.copy(tokenHeatmapEnabled = it)) },
+            onClear = { tokenUsageEntries = emptyList(); scope.launch(Dispatchers.IO) { chatStore.clearTokenUsage() } },
+            onDismiss = { showUsage = false },
+            onCloseAll = closeAll,
+        )
+        if (showProjects) ProjectsPanel(
+            projects, conversations, ::saveProject, ::deleteProject,
+            onNewChat = { showProjects = false; startNewChat(project = it.id) },
+            onOpenChat = { showProjects = false; openChat(it) },
+            onDismiss = { showProjects = false },
+        )
+        movingChat?.let { entry ->
+            MoveChatDialog(projects, conversations.firstOrNull { it.id == entry.id }?.projectId, { moveChat(entry.id, it); movingChat = null }, { movingChat = null })
+        }
         if (showAbout) AboutPanel(onDismiss = { showAbout = false }, onCloseAll = closeAll)
         if (showCleanup) {
             ChatCleanupPanel(
@@ -2119,7 +2102,9 @@ private fun NatterScreen(
                 customPrompt = customSystemPrompt,
                 webToolsEnabled = webSearchEnabled,
                 webToolsPromptOverride = webToolsPromptOverride,
-                onSave = { custom, webOverride ->
+                style = if (featureSettings.personalityEnabled) featureSettings.personalityPreset else PersonalityPreset.BALANCED,
+                liteMode = featureSettings.liteMode,
+                onSave = { custom, webOverride, style, lite ->
                     customSystemPrompt = custom.trim()
                     webToolsPromptOverride = webOverride.trim()
                     // Loading prefers this store; saving elsewhere would bring an older prompt back after a restart.
@@ -2128,6 +2113,9 @@ private fun NatterScreen(
                         webToolsPromptOverride = webToolsPromptOverride,
                         webSearchEnabled = webSearchEnabled,
                         memoriesEnabled = useMemories,
+                        personalityEnabled = style != PersonalityPreset.BALANCED,
+                        personalityPreset = style,
+                        liteMode = lite,
                     )
                     featureSettingsStore.save(featureSettings)
                     showSystemPrompt = false
@@ -2300,6 +2288,7 @@ private fun FloatingChatControls(
     modifier: Modifier = Modifier,
     canDeleteChat: Boolean,
     incognito: Boolean,
+    project: String?,
     contextUsage: ContextUsage?,
     onOpenChats: () -> Unit,
     onShowModelSettings: () -> Unit,
@@ -2319,12 +2308,13 @@ private fun FloatingChatControls(
         horizontalArrangement = Arrangement.SpaceBetween,
     ) {
         TopCircleButton(Icons.Default.Menu, "Open menu", onOpenChats)
-        if (incognito) {
-            Surface(shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
+        val label = if (incognito) "Incognito" else project
+        if (label != null) {
+            Surface(Modifier.weight(1f, fill = false).padding(horizontal = 8.dp), shape = CircleShape, color = MaterialTheme.colorScheme.surfaceVariant, border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)) {
                 Row(Modifier.padding(horizontal = 12.dp, vertical = 7.dp), verticalAlignment = Alignment.CenterVertically) {
-                    Icon(Icons.Default.VisibilityOff, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
+                    Icon(if (incognito) Icons.Default.VisibilityOff else Icons.Outlined.Folder, contentDescription = null, tint = MaterialTheme.colorScheme.primary, modifier = Modifier.size(15.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Incognito", color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium)
+                    Text(label, color = MaterialTheme.colorScheme.onSurfaceVariant, style = MaterialTheme.typography.labelMedium, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
             }
         }

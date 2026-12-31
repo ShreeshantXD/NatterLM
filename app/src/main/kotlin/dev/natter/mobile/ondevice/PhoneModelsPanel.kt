@@ -106,7 +106,7 @@ internal fun PhoneModelsPanel(
                     PanelRow(
                         name(file),
                         subtitle = (if (file == activeModel) "In use" else "Ready. Tap to use") + " · ${size(bytes)}" +
-                            known[file]?.licence?.let { " · $it" }.orEmpty(),
+                            known[file]?.licence?.let { " · $it" }.orEmpty() + if (PhoneModels.takesTools(context, file)) "" else " · Chat only, no tools",
                         chosen = file == activeModel,
                         trailing = { ModelAction(Icons.Default.Delete, "Delete ${name(file)}", !busy) { deleting = file } },
                         onClick = if (!busy) ({ onUse(file) }) else null,

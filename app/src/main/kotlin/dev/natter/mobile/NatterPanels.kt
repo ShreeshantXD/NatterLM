@@ -40,6 +40,7 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.outlined.CleaningServices
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.automirrored.filled.ArrowBack
 import androidx.compose.material.icons.automirrored.filled.KeyboardArrowRight
 import androidx.compose.material.icons.filled.Add
@@ -473,6 +474,7 @@ internal fun NatterDrawer(
     onStatus: () -> Unit,
     onSettings: () -> Unit,
     onCleanup: (() -> Unit)? = null,
+    onProjects: (() -> Unit)? = null,
     entryMenu: (@Composable ColumnScope.(HistoryEntry, () -> Unit) -> Unit)? = null,
 ) {
     val colors = MaterialTheme.colorScheme
@@ -502,6 +504,7 @@ internal fun NatterDrawer(
                     contentAlignment = Alignment.Center,
                 ) { Icon(sideIcon, contentDescription = sideLabel, modifier = Modifier.size(20.dp)) }
             }
+            if (onProjects != null) PanelGroup { PanelRow("Projects", icon = Icons.Outlined.Folder, opensPanel = true, onClick = onProjects) }
             PanelSearch(query, { query = it }, "Search $noun")
             if (groups.isEmpty()) {
                 Text(
