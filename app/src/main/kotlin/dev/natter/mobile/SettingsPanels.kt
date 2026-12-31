@@ -65,6 +65,9 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import dev.natter.mobile.agent.DEFAULT_WEB_TOOLS_PROMPT
 import dev.natter.mobile.ondevice.ON_DEVICE_ID
+import dev.natter.mobile.online.FreeLimitNote
+import dev.natter.mobile.online.SERVICE_PRESETS
+import dev.natter.mobile.online.openLink
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.launch
 
@@ -169,11 +172,12 @@ internal fun OllamaPanel(
 
 /** Shown instead of an empty chat until there is a model to talk to. */
 @Composable
-internal fun SetupScreen(onOllama: () -> Unit, onApiKey: () -> Unit, modifier: Modifier = Modifier, onPhone: (() -> Unit)? = null, mark: @Composable () -> Unit) {
+internal fun SetupScreen(onOllama: () -> Unit, onApiKey: () -> Unit, modifier: Modifier = Modifier, onPhone: (() -> Unit)? = null, onFreeModels: () -> Unit, mark: @Composable () -> Unit) {
     EmptyChat(emptyList(), {}, modifier) {
         NatterHero("Connect a model", subtitle = "Natter works with the models you choose.", mark = mark) {
             PanelGroup {
                 if (onPhone != null) PanelRow("Run one on this phone", subtitle = "Free and private, works without internet", icon = Icons.Default.PhoneAndroid, opensPanel = true, onClick = onPhone)
+                PanelRow("Free online models", subtitle = "Sign in with OpenRouter, no key to type", icon = Icons.Default.Public, opensPanel = true, onClick = onFreeModels)
                 PanelRow("Add an API key", subtitle = "From any OpenAI-compatible provider", icon = Icons.Default.Cloud, opensPanel = true, onClick = onApiKey)
                 PanelRow("Use Ollama", subtitle = "Free and private, on your Wi-Fi", icon = Icons.Default.Laptop, opensPanel = true, onClick = onOllama)
             }
@@ -404,6 +408,7 @@ internal fun ModelPanel(
     error: String?,
     onSelectSource: (String) -> Unit,
     onAddProvider: () -> Unit,
+    onSignIn: () -> Unit,
     onDeleteProvider: (ApiProviderProfile) -> Unit,
     onDismiss: () -> Unit,
     onCloseAll: (() -> Unit)?,
@@ -437,6 +442,7 @@ internal fun ModelPanel(
         if (onPhoneModels != null && activeSourceId == ON_DEVICE_ID) PanelGroup {
             PanelRow("Get more models", icon = Icons.Default.Add, opensPanel = true, onClick = onPhoneModels)
         }
+        sources.firstOrNull { it.id == activeSourceId }?.profile?.takeIf { it.freeOnly }?.let { FreeLimitNote(it) }
         thinking()
         PanelLabel("Source")
         PanelGroup {
@@ -462,6 +468,7 @@ internal fun ModelPanel(
                 )
             }
             PanelRow("Add API provider", icon = Icons.Default.Add, enabled = sourcesEnabled, onClick = onAddProvider)
+            PanelRow("Sign in with OpenRouter", subtitle = "Free online models", icon = Icons.Default.Public, enabled = sourcesEnabled, opensPanel = true, onClick = onSignIn)
         }
     }
     pendingDeletion?.let { provider ->
@@ -497,12 +504,24 @@ internal fun ApiProviderPanel(
     // Not saveable: the key must not be written into the saved screen state.
     var apiKey by remember { mutableStateOf("") }
     var supportsReasoningEffort by rememberSaveable { mutableStateOf(false) }
+    var presetName by rememberSaveable { mutableStateOf("Other") }
+    val preset = SERVICE_PRESETS.firstOrNull { it.name == presetName }
+    val context = LocalContext.current
     NatterPanel(
         "Add API provider", onDismiss, "Works with any OpenAI-compatible service", onCloseAll,
         footer = {
             PanelButton("Save and load models", { onSave(name, endpoint, apiKey, supportsReasoningEffort) }, enabled = name.isNotBlank() && endpoint.isNotBlank())
         },
     ) {
+        PanelChoices((SERVICE_PRESETS.map { it.name } + "Other").map { it to it }, presetName) { chosen ->
+            presetName = chosen
+            val picked = SERVICE_PRESETS.firstOrNull { it.name == chosen }
+            name = picked?.name.orEmpty()
+            endpoint = picked?.endpoint.orEmpty()
+            // A key typed for one service must not be saved for another.
+            apiKey = ""
+        }
+        if (preset != null) PanelGroup { PanelRow("Get a key", subtitle = "Opens ${preset.name} in your browser", icon = Icons.Default.Public, onClick = { openLink(context, preset.keysUrl) }) }
         PanelField(name, { name = it.take(60) }, "Name", "OpenRouter", keyboardOptions = KeyboardOptions(imeAction = ImeAction.Next))
         PanelField(
             endpoint, { endpoint = it.take(400) }, "Base URL", "https://api.example.com/v1",

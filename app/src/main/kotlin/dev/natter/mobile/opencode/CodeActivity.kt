@@ -72,6 +72,12 @@ import androidx.lifecycle.compose.LocalLifecycleOwner
 import dev.natter.mobile.requestHighestRefreshRate
 import dev.natter.mobile.ApiProviderProfile
 import dev.natter.mobile.ApiProviderStore
+import dev.natter.mobile.ReportReplyDialog
+import dev.natter.mobile.reportService
+import dev.natter.mobile.online.AgreementDialog
+import dev.natter.mobile.online.AgreementRequest
+import dev.natter.mobile.online.SignInPanel
+import dev.natter.mobile.online.agreementRequest
 import dev.natter.mobile.DocumentViewer
 import dev.natter.mobile.followEnd
 import dev.natter.mobile.messageBoxShade
@@ -259,6 +265,9 @@ private fun CodeScreen(onBack: () -> Unit) {
     }
     var showModelPicker by remember { mutableStateOf(false) }
     var showApiProviderSheet by remember { mutableStateOf(false) }
+    var showSignIn by remember { mutableStateOf(false) }
+    var agreement by remember { mutableStateOf<AgreementRequest?>(null) }
+    var reporting by remember { mutableStateOf<OpencodeMessage?>(null) }
     var showOllama by remember { mutableStateOf(false) }
     var apiProviderError by remember { mutableStateOf<String?>(null) }
     var projects by remember { mutableStateOf(emptyList<CodeProject>()) }
@@ -879,6 +888,20 @@ private fun CodeScreen(onBack: () -> Unit) {
         }
     }
 
+    fun useCodeProvider(saved: ApiProviderProfile) {
+        reloadApiProviders()
+        activeProviderId = saved.id
+        codePrefs.edit()
+            .putString("provider_source", saved.id)
+            .apply()
+        apiProviderError = null
+        error = ""
+        showApiProviderSheet = false
+        showSignIn = false
+        showModelPicker = true
+        refreshModels()
+    }
+
     fun saveCodeApiProvider(name: String, endpoint: String, apiKey: String, supportsReasoningEffort: Boolean) {
         if (busy || projectSwitching) {
             apiProviderError = "Wait for the current task to finish before changing providers."
@@ -888,17 +911,7 @@ private fun CodeScreen(onBack: () -> Unit) {
             require(OpencodeConfig.normalizeEndpoint(endpoint) != null) {
                 "Enter a valid API base URL. Use HTTPS, or HTTP only for a local/private-network server."
             }
-            val saved = apiProviderStore.save(name, endpoint, apiKey, supportsReasoningEffort)
-            reloadApiProviders()
-            activeProviderId = saved.id
-            codePrefs.edit()
-                .putString("provider_source", saved.id)
-                .apply()
-            apiProviderError = null
-            error = ""
-            showApiProviderSheet = false
-            showModelPicker = true
-            refreshModels()
+            useCodeProvider(apiProviderStore.save(name, endpoint, apiKey, supportsReasoningEffort))
         } catch (t: Throwable) {
             apiProviderError = t.message ?: "Could not save this provider."
         }
@@ -1110,7 +1123,20 @@ private fun CodeScreen(onBack: () -> Unit) {
         }
     }
 
-    fun compactSession() = onSession { c, id ->
+    /** Every call that makes the model read passes here first; true when it has to wait for the user's agreement. */
+    fun waitsForAgreement(send: () -> Unit): Boolean {
+        agreement = agreementRequest(context, apiProviders.firstOrNull { it.id == activeProviderId }, send)
+        return agreement != null
+    }
+
+    /** The session may still be on a model from another source, which the user was not asked about here. */
+    suspend fun useShownModel(c: OpencodeClient, id: String) {
+        val model = selectedModel ?: throw IOException("Choose a model first. (Code: MODEL)")
+        c.setModel(id, model, variantOf(model))
+    }
+
+    fun compactSession(): Unit = if (waitsForAgreement { compactSession() }) Unit else onSession { c, id ->
+        useShownModel(c, id)
         compacting = true
         c.session(id, "POST", "/compact")
     }
@@ -1142,7 +1168,8 @@ private fun CodeScreen(onBack: () -> Unit) {
             "btw" -> when {
                 sessionId.isBlank() -> error = "Start a session first."
                 text.isBlank() -> askFor(command)
-                else -> showReport("By the way") { c.session(sessionId, "POST", "/generate", JSONObject().put("prompt", text), patient = true).optJSONObject("data")?.optString("text").orEmpty().ifBlank { "The model gave no answer." } }
+                waitsForAgreement { runAppCommand(command, text) } -> Unit
+                else -> showReport("By the way") { useShownModel(c, sessionId); c.session(sessionId, "POST", "/generate", JSONObject().put("prompt", text), patient = true).optJSONObject("data")?.optString("text").orEmpty().ifBlank { "The model gave no answer." } }
             }
             "terminal" -> if (text.isBlank()) askFor(command) else scope.launch {
                 followLatest = true
@@ -1213,6 +1240,7 @@ private fun CodeScreen(onBack: () -> Unit) {
             }
         } else null
         if (needsSetup) { showModelPicker = true; return }
+        if (waitsForAgreement { sendPrompt() }) return
         // Set before the first network call, so a second tap cannot send twice.
         prompt = ""
         busy = true
@@ -1231,7 +1259,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                 val known = id.isNotBlank()
                 id = ensureSession(c)
                 matchOllamaContext(c, model, load = true)
-                if (known) runCatching { c.setModel(id, model, variantOf(model)) }
+                if (known) c.setModel(id, model, variantOf(model))
                 if (command != null) c.runCommand(id, command.name, text.substringAfter(" ", "").trim()) else c.prompt(id, text)
                 if (sessions.firstOrNull { it.id == id }?.title == UNTITLED) runCatching { c.rename(id, sessionTitle(text)) }
                 loadSessions(c)
@@ -1368,7 +1396,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                         },
                     ) { messageBox ->
                     if (!hasConversationContent && needsSetup) {
-                        SetupScreen({ showOllama = true }, { apiProviderError = null; showApiProviderSheet = true }, Modifier.padding(messageBox), mark = { NatterMark(84.dp, logo) })
+                        SetupScreen({ showOllama = true }, { apiProviderError = null; showApiProviderSheet = true }, Modifier.padding(messageBox), onFreeModels = { showSignIn = true }, mark = { NatterMark(84.dp, logo) })
                     } else if (!hasConversationContent) {
                         EmptyChat(CODE_STARTERS, { prompt = it; composerFocus.requestFocus() }, Modifier.padding(messageBox)) {
                             NatterHero("What should we build?", mark = { NatterMark(84.dp, logo) }) {
@@ -1406,6 +1434,8 @@ private fun CodeScreen(onBack: () -> Unit) {
                                     workspaceDir = activeProject?.directory,
                                     onCopy = { copyText(message.text) },
                                     onCopyCode = { copyText(it) },
+                                    onReport = { reporting = message },
+                                    freeOnly = apiProviders.any { it.id == activeProviderId && it.freeOnly },
                                 )
                             }
                             if (compacting) item(key = "compacting") { CodeWaitingRow(label = "Summarising older messages") }
@@ -1477,7 +1507,7 @@ private fun CodeScreen(onBack: () -> Unit) {
     // A panel opened from Settings sits on top of it, so going back lands on Settings again.
     val closeAll: (() -> Unit)? = if (!showSettingsHub) null else {
         {
-            showSettingsHub = false; showModelPicker = false; showApiProviderSheet = false; showProjects = false
+            showSettingsHub = false; showModelPicker = false; showApiProviderSheet = false; showSignIn = false; showProjects = false
             showWorkspace = false; showAgentSettings = false; showRuntimeSheet = false; showAddOns = false; showStorage = false; showContext = false
         }
     }
@@ -1523,6 +1553,7 @@ private fun CodeScreen(onBack: () -> Unit) {
                 apiProviderError = null
                 showApiProviderSheet = true
             },
+            onSignIn = { error = ""; showSignIn = true },
             onDeleteProvider = { profile -> deleteCodeApiProvider(profile) },
             onDismiss = { showModelPicker = false },
             onCloseAll = closeAll,
@@ -1540,6 +1571,13 @@ private fun CodeScreen(onBack: () -> Unit) {
             },
             onDismiss = { showOllama = false },
         )
+    }
+
+    if (showSignIn) SignInPanel(::useCodeProvider, { showSignIn = false }, closeAll)
+    agreement?.let { AgreementDialog(it) { agreement = null } }
+    reporting?.let { message ->
+        val endpoint = apiProviders.firstOrNull { it.id == activeProviderId }?.endpoint
+        ReportReplyDialog(message.text, selectedModel?.id.orEmpty(), reportService(false, endpoint)) { reporting = null }
     }
 
     if (showApiProviderSheet) {

@@ -4,6 +4,8 @@ import android.content.Context
 import dev.natter.mobile.ApiProviderProfile
 import dev.natter.mobile.ApiProviderStore
 import dev.natter.mobile.isOpenCodeFreeModel
+import dev.natter.mobile.online.builtInModels
+import dev.natter.mobile.online.freeModelIds
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
@@ -73,7 +75,8 @@ internal object OpencodeModelCatalog {
             val key = runCatching { store.apiKey(profile.id) }.getOrNull().orEmpty()
             val entry = read(app, profile.id) ?: return@filter true
             if (entry.signature != signature(baseUrl, key)) return@filter true
-            entry.ids.isEmpty() && now - entry.updatedAt >= EMPTY_RETRY_MS
+            // What is free changes, so a free-only list is not trusted for long.
+            (entry.ids.isEmpty() || profile.freeOnly) && now - entry.updatedAt >= EMPTY_RETRY_MS
         }
         if (pending.isEmpty()) return 0
         return runBlocking {
@@ -90,7 +93,7 @@ internal object OpencodeModelCatalog {
         val baseUrl = OpencodeConfig.normalizeEndpoint(profile.endpoint) ?: return false
         val key = runCatching { store.apiKey(profile.id) }.getOrNull().orEmpty()
         val sig = signature(baseUrl, key)
-        val ids = runCatching { fetchIds(baseUrl, key) }.getOrNull()
+        val ids = runCatching { fetchIds(baseUrl, key, profile.freeOnly) }.getOrNull()
         if (ids == null) {
             val previous = read(app, profile.id)?.takeIf { it.signature == sig }?.ids.orEmpty()
             write(app, profile.id, Entry(sig, previous, System.currentTimeMillis()))
@@ -100,7 +103,7 @@ internal object OpencodeModelCatalog {
         return true
     }
 
-    private fun fetchIds(baseUrl: String, apiKey: String): List<String> {
+    private fun fetchIds(baseUrl: String, apiKey: String, freeOnly: Boolean): List<String> {
         val request = Request.Builder()
             .url("$baseUrl/models")
             .header("Accept", "application/json")
@@ -109,7 +112,8 @@ internal object OpencodeModelCatalog {
             .build()
         client.newCall(request).execute().use { response ->
             val body = response.body?.string().orEmpty()
-            if (!response.isSuccessful) error("Provider returned HTTP ${response.code}")
+            if (!response.isSuccessful) return builtInModels(baseUrl, response.code) ?: error("Provider returned HTTP ${response.code}")
+            if (freeOnly) return freeModelIds(body)
             val data = JSONObject(body).optJSONArray("data") ?: JSONArray()
             val ids = LinkedHashSet<String>()
             for (index in 0 until data.length()) {

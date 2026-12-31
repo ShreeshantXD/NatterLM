@@ -30,7 +30,7 @@ import dev.natter.mobile.integrations.EmailSearchTool
 import dev.natter.mobile.integrations.MailAccounts
 import dev.natter.mobile.MainActivity
 import dev.natter.mobile.OllamaBackend
-import dev.natter.mobile.OpenAiCompatibleBackend
+import dev.natter.mobile.online.providerBackend
 import dev.natter.mobile.ScheduledTaskRecord
 import dev.natter.mobile.agent.ToolCallingLoop
 import dev.natter.mobile.agent.buildChatSystemPrompt
@@ -171,11 +171,8 @@ object ScheduledTaskRunner {
             val providerStore = ApiProviderStore(context)
             val profile = providerStore.load().firstOrNull { it.id == activeProviderId }
             if (profile != null) {
-                return OpenAiCompatibleBackend(
-                    profile.endpoint,
-                    providerStore.apiKey(profile.id).orEmpty(),
-                    profile.supportsReasoningEffort,
-                ) to savedModel
+                // Refuses to send without the user's agreement; the task's result then says to open the app.
+                return providerBackend(context, profile, providerStore.apiKey(profile.id).orEmpty()) to savedModel
             }
         }
         val endpoint = prefs.getString("endpoint", "").orEmpty()
