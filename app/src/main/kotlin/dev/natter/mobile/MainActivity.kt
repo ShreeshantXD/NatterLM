@@ -76,6 +76,11 @@ import androidx.compose.material.icons.outlined.Description
 import androidx.compose.material.icons.outlined.TableChart
 import androidx.compose.material.icons.outlined.Extension
 import androidx.compose.material.icons.Icons
+import dev.natter.mobile.online.AgreementDialog
+import dev.natter.mobile.online.AgreementRequest
+import dev.natter.mobile.online.SignInPanel
+import dev.natter.mobile.online.agreementRequest
+import dev.natter.mobile.online.providerBackend
 import androidx.compose.material.icons.automirrored.filled.Send
 import androidx.compose.material.icons.automirrored.filled.InsertDriveFile
 import androidx.compose.material.icons.filled.Check
@@ -609,6 +614,9 @@ private fun NatterScreen(
     var renamingChat by remember { mutableStateOf<HistoryEntry?>(null) }
     var deletingChat by remember { mutableStateOf<HistoryEntry?>(null) }
     var showApiProviderSheet by remember { mutableStateOf(false) }
+    var showSignIn by remember { mutableStateOf(false) }
+    var agreement by remember { mutableStateOf<AgreementRequest?>(null) }
+    var reporting by remember { mutableStateOf<ChatMessage?>(null) }
     var apiProviders by remember { mutableStateOf(apiProviderStore.load()) }
     var activeProviderId by rememberSaveable { mutableStateOf(preferences.getString("active_provider_id", "") ?: "") }
     val onThisPhone = activeProviderId == ON_DEVICE_ID
@@ -1019,6 +1027,12 @@ private fun NatterScreen(
         }
     }
 
+    /** Every chat send passes here before anything changes; true when it has to wait for the user's agreement. */
+    fun waitsForAgreement(send: () -> Unit): Boolean {
+        agreement = agreementRequest(context, apiProviders.firstOrNull { it.id == activeProviderId }, send)
+        return agreement != null
+    }
+
     fun startReply(
         chatId: String,
         assistantId: String,
@@ -1126,6 +1140,7 @@ private fun NatterScreen(
             android.widget.Toast.makeText(context, "Open a saved chat with a connected model first.", android.widget.Toast.LENGTH_SHORT).show()
             return
         }
+        if (waitsForAgreement { generateMemoriesFromCurrentChat() }) return
         generatingMemories = true
         scope.launch {
             try {
@@ -1326,11 +1341,7 @@ private fun NatterScreen(
                 } else if (profile == null) {
                     OllamaBackend(endpoint, ollamaContextWindow.takeIf { it > 0 })
                 } else {
-                    OpenAiCompatibleBackend(
-                        profile.endpoint,
-                        apiProviderStore.apiKey(profile.id).orEmpty(),
-                        profile.supportsReasoningEffort,
-                    )
+                    providerBackend(context, profile, apiProviderStore.apiKey(profile.id).orEmpty())
                 }
                 val found = connection.listModels()
                 if (found.isEmpty()) {
@@ -1415,15 +1426,19 @@ private fun NatterScreen(
         connect()
     }
 
+    fun useProvider(saved: ApiProviderProfile) {
+        apiProviders = apiProviderStore.load()
+        activeProviderId = saved.id
+        preferences.edit().putString("active_provider_id", saved.id).apply()
+        showApiProviderSheet = false
+        showSignIn = false
+        showModelPicker = true
+        connectTo(saved)
+    }
+
     fun saveApiProvider(name: String, baseUrl: String, apiKey: String, supportsReasoningEffort: Boolean) {
         try {
-            val saved = apiProviderStore.save(name, baseUrl, apiKey, supportsReasoningEffort)
-            apiProviders = apiProviderStore.load()
-            activeProviderId = saved.id
-            preferences.edit().putString("active_provider_id", saved.id).apply()
-            showApiProviderSheet = false
-            showModelPicker = true
-            connectTo(saved)
+            useProvider(apiProviderStore.save(name, baseUrl, apiKey, supportsReasoningEffort))
         } catch (exception: Exception) {
             error = exception.message ?: "Could not save this provider."
         }
@@ -1538,6 +1553,11 @@ private fun NatterScreen(
         return busy
     }
 
+    /** The clean-up panel reads chats with the model as soon as it opens, so agreement comes first. */
+    fun openCleanup() {
+        if (!connected || !waitsForAgreement { showCleanup = true }) showCleanup = true
+    }
+
     fun sendMessage() {
         val typedPrompt = messageText.trim()
         val attachments = pendingAttachments.toList()
@@ -1547,7 +1567,7 @@ private fun NatterScreen(
             searchDisclosureVisible = true
             return
         }
-        if (otherChatIsReplying()) return
+        if (waitsForAgreement { sendMessage() } || otherChatIsReplying()) return
         val previousUsage = contextUsage
         val shouldAutoCompact = activeProviderId.isBlank() && previousUsage != null &&
             previousUsage.promptTokens.toFloat() / previousUsage.contextLength.toFloat() >= AUTO_COMPACTION_THRESHOLD
@@ -1592,7 +1612,7 @@ private fun NatterScreen(
     }
 
     fun regenerateReply(messageId: String) {
-        if (generating || compacting || !connected || otherChatIsReplying()) return
+        if (generating || compacting || !connected || otherChatIsReplying() || waitsForAgreement { regenerateReply(messageId) }) return
         val chatId = conversationId ?: return
         val index = messages.indexOfFirst { it.id == messageId }
         if (index < 0 || messages[index].role != "assistant") return
@@ -1612,7 +1632,7 @@ private fun NatterScreen(
 
     fun editAndResend(messageId: String, revisedText: String) {
         val prompt = revisedText.trim()
-        if (generating || compacting || !connected || prompt.isBlank() || otherChatIsReplying()) return
+        if (generating || compacting || !connected || prompt.isBlank() || otherChatIsReplying() || waitsForAgreement { editAndResend(messageId, revisedText) }) return
         val chatId = conversationId ?: return
         val index = messages.indexOfFirst { it.id == messageId }
         if (index < 0 || messages[index].role != "user") return
@@ -1715,7 +1735,7 @@ private fun NatterScreen(
                     if (activeProviderId.isNotBlank()) showModelPicker = true else showSettings = true
                 },
                 onSettings = { scope.launch { drawerState.close() }; showSettingsHub = true },
-                onCleanup = { scope.launch { drawerState.close() }; showCleanup = true },
+                onCleanup = { scope.launch { drawerState.close() }; openCleanup() },
                 entryMenu = { entry, close ->
                     NatterMenuItem("Rename", Icons.Default.Edit) { close(); renamingChat = entry }
                     NatterMenuItem("Delete chat", Icons.Default.Delete, destructive = true) { close(); deletingChat = entry }
@@ -1824,6 +1844,7 @@ private fun NatterScreen(
                             { error = null; showSettings = true }, { error = null; showApiProviderSheet = true },
                             Modifier.padding(messageBox).graphicsLayer { alpha = launchHintAlpha.value },
                             onPhone = { showPhoneModels = true },
+                            onFreeModels = { error = null; showSignIn = true },
                             mark = { Box(Modifier.size(84.dp).onGloballyPositioned { launchLogoSlotCenter = it.boundsInWindow().center }) },
                         )
                     } else if (chatIsEmpty) {
@@ -1878,6 +1899,7 @@ private fun NatterScreen(
                                         onCopy = { copyText("Natter message", message.content) },
                                         onCopyCode = { code -> copyText("Natter code", code) },
                                         onRemember = { rememberMessage(message) },
+                                        onReport = { reporting = message },
                                         onRetry = {
                                             if (index < messages.lastIndex) regeneratingMessage = message
                                             else regenerateReply(message.id)
@@ -1923,7 +1945,7 @@ private fun NatterScreen(
         val closeAll: (() -> Unit)? = if (!showSettingsHub) null else {
             {
                 showSettingsHub = false; showModelPicker = false; showSettings = false
-                showAppearance = false; showMemories = false; showSystemPrompt = false; showApiProviderSheet = false; showCleanup = false; showAbout = false; showPhoneModels = false; showPlugins = false; showFiles = false; openTasks.value = false
+                showAppearance = false; showMemories = false; showSystemPrompt = false; showApiProviderSheet = false; showSignIn = false; showCleanup = false; showAbout = false; showPhoneModels = false; showPlugins = false; showFiles = false; openTasks.value = false
             }
         }
         if (showSettingsHub) {
@@ -1942,7 +1964,7 @@ private fun NatterScreen(
                 onPlugins = { showPlugins = true },
                 onTasks = { openTasks.value = true },
                 onFiles = { showFiles = true },
-                onCleanup = { showCleanup = true },
+                onCleanup = { openCleanup() },
                 onAbout = { showAbout = true },
                 onDisconnect = { stopGeneration(); disconnectedByUser = true; connected = false; models = emptyList(); backend = null },
                 onDismiss = { showSettingsHub = false },
@@ -2014,6 +2036,7 @@ private fun NatterScreen(
                 error = error,
                 onSelectSource = ::selectProvider,
                 onAddProvider = { error = null; showApiProviderSheet = true },
+                onSignIn = { error = null; showSignIn = true },
                 onDeleteProvider = ::deleteApiProvider,
                 onDismiss = { showModelPicker = false },
                 onCloseAll = closeAll,
@@ -2060,6 +2083,7 @@ private fun NatterScreen(
                 onSave = ::saveApiProvider,
             )
         }
+        if (showSignIn) SignInPanel(::useProvider, { showSignIn = false }, closeAll)
         if (showMemories) {
             MemoryPanel(
                 memories = memories,
@@ -2166,6 +2190,11 @@ private fun NatterScreen(
                 { regenerateReply(message.id); regeneratingMessage = null },
                 "The reply and everything after it will be replaced.",
             )
+        }
+        agreement?.let { AgreementDialog(it) { agreement = null } }
+        reporting?.let { message ->
+            val endpoint = apiProviders.firstOrNull { it.id == activeProviderId }?.endpoint
+            ReportReplyDialog(message.content, message.model.orEmpty(), reportService(onThisPhone, endpoint)) { reporting = null }
         }
         pendingToolApproval?.let { pending ->
             ToolApprovalDialog(
@@ -2341,6 +2370,7 @@ private fun MessageBubble(
     onRemember: () -> Unit,
     onRetry: () -> Unit,
     onEdit: () -> Unit,
+    onReport: () -> Unit,
 ) {
     val Muted = MaterialTheme.colorScheme.onSurfaceVariant
     val SoftPanel = MaterialTheme.colorScheme.surfaceVariant
@@ -2488,6 +2518,7 @@ private fun MessageBubble(
                             }
                         }
                     }
+                    if (!isUser && message.content.isNotBlank() && message.status in setOf(MessageStatus.COMPLETE, MessageStatus.STOPPED)) ReportButton(onReport)
                     if (!isUser && message.model != null) {
                         Text(message.model, color = Muted, style = MaterialTheme.typography.labelSmall, modifier = Modifier.padding(start = 6.dp), maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }

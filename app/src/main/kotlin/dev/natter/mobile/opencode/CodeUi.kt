@@ -37,6 +37,8 @@ import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Build
 import androidx.compose.material.icons.filled.Close
 import androidx.compose.material.icons.filled.ContentCopy
+import dev.natter.mobile.ReportButton
+import dev.natter.mobile.online.codeReplyError
 import androidx.compose.material.icons.filled.Description
 import androidx.compose.material.icons.filled.ExpandLess
 import androidx.compose.material.icons.filled.ExpandMore
@@ -252,6 +254,8 @@ internal fun CodeMessageCard(
     workspaceDir: File? = null,
     onCopy: () -> Unit,
     onCopyCode: (String) -> Unit,
+    onReport: () -> Unit,
+    freeOnly: Boolean = false,
 ) {
     val colors = MaterialTheme.colorScheme
     val muted = colors.onSurfaceVariant
@@ -345,7 +349,7 @@ internal fun CodeMessageCard(
             }
             if (message.error.isNotBlank()) {
                 Text(
-                    plainError(message.error),
+                    codeReplyError(message.error, freeOnly),
                     color = colors.error,
                     style = MaterialTheme.typography.bodyMedium,
                     modifier = Modifier.padding(top = 8.dp),
@@ -363,6 +367,7 @@ internal fun CodeMessageCard(
                     IconButton(onClick = onCopy, modifier = Modifier.size(36.dp)) {
                         Icon(Icons.Default.ContentCopy, contentDescription = "Copy message", tint = muted, modifier = Modifier.size(18.dp))
                     }
+                    ReportButton(onReport)
                 }
             }
         }
