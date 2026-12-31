@@ -41,7 +41,7 @@ internal fun UsagePanel(entries: List<TokenUsageEntry>, counting: Boolean, onCou
         if (entries.isEmpty()) PanelNote(if (counting) "Nothing yet. It fills up as you chat." else "Counting is off.")
         else {
             PanelGroup {
-                PanelRow("About ${"%,d".format(entries.sumOf { it.tokens() })} tokens", subtitle = "${"%,d".format(entries.size)} replies on ${days.size} day${if (days.size == 1) "" else "s"}")
+                PanelRow("About ${"%,d".format(entries.sumOf { it.tokens() })} tokens", subtitle = "${"%,d".format(entries.size)} ${if (entries.size == 1) "reply" else "replies"} on ${days.size} day${if (days.size == 1) "" else "s"}")
             }
             // Oldest week left, today at the end of the last column. The numbers above say the same to a screen reader.
             Row(Modifier.fillMaxWidth().clearAndSetSemantics { contentDescription = "Busiest day: about $busiest tokens" }, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
