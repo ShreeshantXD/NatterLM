@@ -4,6 +4,7 @@
 
 ### Added
 - Models that run on the phone itself, without a laptop, and without internet after the download. Four models to start with, and a download manager with pause, resume and a check of the finished file. New, and not tested on many phones yet
+- GGUF models run on the phone too, with llama.cpp. Needs Android 9 or newer
 - NatterCode, a coding agent that runs on the phone (beta)
 - Optional web search and page reading, off by default
 - PDF, Word, PowerPoint and Excel attachments
